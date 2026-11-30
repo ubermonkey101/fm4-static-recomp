@@ -9,7 +9,6 @@
 #include <chrono>
 #include <cstdlib>
 #include <filesystem>
-#include <fstream>
 #include <memory>
 #include <mutex>
 #include <span>
@@ -26,7 +25,6 @@
 #include <rex/system/gpu_plugin.h>
 #include <rex/system/xmemory.h>
 #include <rex/ui/flags.h>
-#include <rex/ui/imgui_dialog.h>
 #include <rex/ui/keybinds.h>
 #include <rex/ui/overlay/achievement_notification.h>
 #include <rex/ui/overlay/debug_overlay.h>
@@ -59,8 +57,6 @@
 #include "ui/graphics_page.h"
 #include "ui/guest_frame_stats.h"
 #include "ui/hostui/host_ui.h"
-#include "hud_mod_debug.h"
-#include "ui/hostui/ui_archive.h"
 #include "ui/hostui/ui_fonts.h"
 
 REXCVAR_DECLARE(std::string, fm4_config_root);
@@ -69,8 +65,6 @@ REXCVAR_DECLARE(std::string, fm4_dump_disc_shaders);
 REXCVAR_DECLARE(std::string, fm4_build_shader_cache);
 REXCVAR_DECLARE(std::string, fm4_shader_list_dir);
 REXCVAR_DECLARE(std::string, fm4_export_ui_fonts);
-REXCVAR_DECLARE(std::string, fm4_export_ui_members);
-REXCVAR_DECLARE(std::string, fm4_export_ui_filter);
 REXCVAR_DECLARE(bool, fm4_show_fps);
 REXCVAR_DECLARE(bool, controller_vibration);
 
@@ -133,8 +127,7 @@ class Fm4App final : public rex::ReXApp {
     const fm4_static_recomp::ToolMode mode = fm4_static_recomp::CurrentToolMode();
     if (mode == fm4_static_recomp::ToolMode::kInstall ||
         mode == fm4_static_recomp::ToolMode::kShaderCache ||
-        mode == fm4_static_recomp::ToolMode::kUiFonts ||
-        mode == fm4_static_recomp::ToolMode::kUiMembers) {
+        mode == fm4_static_recomp::ToolMode::kUiFonts) {
       config.gpu_plugin.clear();
       config.audio_factory = nullptr;
       config.tool_mode = true;
@@ -209,35 +202,6 @@ class Fm4App final : public rex::ReXApp {
       } else {
         REXLOG_ERROR("UI fonts: {}", error);
       }
-      return true;
-    }
-    if (fm4_static_recomp::CurrentToolMode() == fm4_static_recomp::ToolMode::kUiMembers) {
-      const std::filesystem::path out_dir = std::string(REXCVAR_GET(fm4_export_ui_members));
-      const std::string filter = REXCVAR_GET(fm4_export_ui_filter);
-      const auto archive =
-          fm4_static_recomp::hostui::UiArchive::Open(paths.game_data_root / "Media" / "UI.zip");
-      if (!archive) {
-        REXLOG_ERROR("UI members: cannot open UI.zip");
-        return true;
-      }
-      size_t written = 0;
-      for (const std::string& name : archive->MemberNames()) {
-        if (!filter.empty() && name.find(filter) == std::string::npos) {
-          continue;
-        }
-        const auto data = archive->Read(name);
-        if (!data) {
-          REXLOG_ERROR("UI members: cannot read {}", name);
-          continue;
-        }
-        const std::filesystem::path path = out_dir / name;
-        std::error_code ec;
-        std::filesystem::create_directories(path.parent_path(), ec);
-        std::ofstream file(path, std::ios::binary | std::ios::trunc);
-        file.write(reinterpret_cast<const char*>(data->data()), std::streamsize(data->size()));
-        written += file ? 1 : 0;
-      }
-      REXLOG_INFO("UI members: wrote {} to {}", written, out_dir.string());
       return true;
     }
     if (fm4_static_recomp::CurrentToolMode() == fm4_static_recomp::ToolMode::kNone &&
@@ -329,14 +293,6 @@ class Fm4App final : public rex::ReXApp {
     // The HUD mod's Lap time and position toggle: F8 does what the right stick's click does.
     rex::ui::RegisterBind("bind_hud_timers_toggle", "F8", "Show or hide Lap time and position",
                           [] { fm4_static_recomp::PressHudTimersToggleKey(); });
-    // The HUD mod's debug window (Rev 1 hooks): F9 opens and closes it.
-    rex::ui::RegisterBind("bind_hud_mod_debug", "F9", "Toggle the HUD mod debug window", [this] {
-      if (hud_mod_dialog_) {
-        hud_mod_dialog_.reset();
-      } else if (imgui_drawer()) {
-        hud_mod_dialog_ = fm4_static_recomp::hudmod::CreateHudModDialog(imgui_drawer());
-      }
-    });
     // The SDK's pad_chord_game_menu runs the bind of this name.
     rex::ui::RegisterBind("bind_game_menu", "F6", "Toggle the GRAPHICS page", [this] {
       // A START pressed before BACK has already closed the page by itself.
@@ -354,9 +310,7 @@ class Fm4App final : public rex::ReXApp {
   void OnShutdown() override {
     rex::ui::UnregisterBind("bind_toggle_fullscreen");
     rex::ui::UnregisterBind("bind_game_menu");
-    rex::ui::UnregisterBind("bind_hud_mod_debug");
     rex::ui::UnregisterBind("bind_hud_timers_toggle");
-    hud_mod_dialog_.reset();
     fm4_static_recomp::ShutdownCustomMusic();
     fm4_static_recomp::SetInputTick(nullptr);
     fm4_static_recomp::SetPromptTextSource(nullptr);
@@ -646,7 +600,6 @@ class Fm4App final : public rex::ReXApp {
     host_ui_->Open(std::move(tabs), 0);
   }
 
-  std::unique_ptr<rex::ui::ImGuiDialog> hud_mod_dialog_;
   std::unique_ptr<fm4_static_recomp::config::HostConfig> graphics_config_;
   std::unique_ptr<fm4_static_recomp::config::HostConfig> controls_config_;
   std::unique_ptr<fm4_static_recomp::config::HostConfig> gameplay_config_;

@@ -624,74 +624,38 @@
 0x8280B770 = { size = 0x8 }
 0x8280B778 = { size = 0x14 }
 
-# HUD mod (Rev 1 only; no 1.0 addresses known). The race HUD's options pass
-# (sub_82522F40, r3 = the HUD scene): it reads the Options/* bindings and sends
-# HIDE_* events for the HUD parts that are off.
-[[midasm_hook]]
-address = 0x82522F40
-name = "Fm4HudOptionsApply"
-registers = ["r3"]
+# HUD mod (Rev 1 only; no 1.0 addresses known): Lap time and position starts hidden while
+# driving and the right stick's click shows and hides it (src/game_hooks.cpp).
 
-# In that pass, r3 = Options/Timers just read; 0 sends HIDE_MINI_SCOREBOARD (the
-# online mini scoreboard, not the lap time and position panel).
-[[midasm_hook]]
-address = 0x82523014
-name = "Fm4HudTimersOption"
-registers = ["r3"]
-
-# The HUD components' setup (sub_82645130): r3 = Options/Timers ("Lap time and
-# position") just read; 0 sends HIDE_TIMERS, which hides that panel.
-[[midasm_hook]]
-address = 0x82645634
-name = "Fm4HudTimersComponent"
-registers = ["r3", "r31"]
-
-# The HUD components' setup's entry (r3 = the HUD; r4, r5 its arguments), for the HUD
-# mod's debug window, which can run it again.
+# The HUD components' setup's entry (sub_82645130, r3 = the HUD).
 [[midasm_hook]]
 address = 0x82645130
 name = "Fm4HudComponentsSetup"
-context = true
-registers = ["r1", "r3", "r4", "r5"]
+registers = ["r3"]
 
-# The UI event send every control's goes through (r3 = the scene, r4 = the event name's
-# hash), logged when the debug window asks.
+# In that setup, r3 = Options/Timers ("Lap time and position") just read; 0 sends
+# HIDE_TIMERS, which hides that panel. The toggle replaces it.
 [[midasm_hook]]
-address = 0x822B1D58
-name = "Fm4UiEventSent"
-registers = ["r3", "r4"]
+address = 0x82645634
+name = "Fm4HudTimersComponent"
+registers = ["r3"]
 
-# The race HUD screen (947_HUD): its constructor's and sub_824BC738's entries (r3 = the
-# screen), and every screen's activation (sub_829878A8, r3 = the screen), logged with their
-# callers to find what rebuilds the HUD's scene when the game unpauses.
+# The UI system's screen creation (sub_829920A8: r3 = the UI manager, r4 = the screen's
+# description, r5, r6).
+[[midasm_hook]]
+address = 0x829920A8
+name = "Fm4UiCreateScreen"
+registers = ["r3", "r4", "r5", "r6"]
+
+# The race HUD screen's (947_HUD) constructor's entry, r3 = the screen.
 [[midasm_hook]]
 address = 0x824BC678
 name = "Fm4HudScreenCreated"
 context = true
 registers = ["r1", "r3"]
 
-[[midasm_hook]]
-address = 0x824BC738
-name = "Fm4HudScreenOther"
-context = true
-registers = ["r1", "r3"]
-
-[[midasm_hook]]
-address = 0x829878A8
-name = "Fm4ScreenActivated"
-context = true
-registers = ["r1", "r3"]
-
-# The UI system's screen creation (sub_829920A8: r3 = the UI manager, r4 = the screen's
-# description, r5, r6), and the layer processor storing the screen it created in its layer
-# node (after stw r29,12(r30) in sub_8239AB30; r31 = the layer). The HUD mod's debug window
-# replays both to rebuild the race HUD screen as resuming from pause does.
-[[midasm_hook]]
-address = 0x829920A8
-name = "Fm4UiCreateScreen"
-context = true
-registers = ["r3", "r4", "r5", "r6"]
-
+# The layer processor storing the screen it created in its layer node (after
+# stw r29,12(r30) in sub_8239AB30; r31 = the layer).
 [[midasm_hook]]
 address = 0x8239ADBC
 name = "Fm4UiLayerScreenStored"
@@ -699,7 +663,7 @@ registers = ["r29", "r30", "r31"]
 
 # The UI update (sub_82997298, r31 = the UI manager): just before its removal pass (which
 # removes the screens with byte +77 set) and just after it, before the layers create their
-# screens. The HUD mod's rebuild marks the race HUD screen before, and creates it again after.
+# screens. Showing the panel rebuilds the race HUD screen there, as pausing and resuming do.
 [[midasm_hook]]
 address = 0x8299731C
 name = "Fm4UiBeforeRemovalPass"
@@ -712,8 +676,8 @@ context = true
 registers = ["r1", "r31"]
 
 # The game's three pad reads (after each call of its XInputGetState wrapper, sub_82C827E0:
-# r3 = the result, the state at r1+80 or r1+144). The HUD mod's Lap time and position toggle
-# takes the right stick's click while driving, so the game does not see it there.
+# r3 = the result, the state at r1+80 or r1+144): the right stick's click is the toggle's
+# while driving.
 [[midasm_hook]]
 address = 0x828D3838
 name = "Fm4PadReadA"

@@ -42,8 +42,6 @@
 #include "custom_music.h"
 #include "car_dirt.h"
 #include "game_hooks.h"
-#include "hud_diff.h"
-#include "hud_mod_debug.h"
 #include "hud_mod_events.h"
 #include "hud_toggle.h"
 #include "guest_addresses.h"
@@ -64,10 +62,6 @@ REXCVAR_DEFINE_BOOL(fm4_hud_timers_toggle, true, "Forza Motorsport 4",
                     "Lap time and position starts hidden while driving; clicking the right "
                     "stick (or F8) shows and hides it. The click no longer reaches the game "
                     "while driving");
-REXCVAR_DEFINE_INT32(fm4_hud_timers_force, -1, "Forza Motorsport 4",
-                     "Diagnostics: Lap time and position (Options/Timers) as the race HUD reads "
-                     "it: -1 the player's option, 0 hidden, 1 shown")
-    .range(-1, 1);
 REXCVAR_DEFINE_BOOL(fm4_depth_of_field, true, "Forza Motorsport 4",
                     "Depth of field where the game uses it (showroom, pre-race and replay "
                     "cameras, photo mode); a change applies from the next screen");
@@ -334,7 +328,7 @@ std::u16string ReadElementText(const uint8_t* base, uint32_t element) {
 // Calls a guest function from a hook on a copy of the live context, below the
 // hooked frame's stack, leaving the hooked code's registers as they were.
 uint32_t CallGuest(PPCContext& ctx, uint8_t* base, uint32_t stack, uint32_t address,
-                   std::initializer_list<uint32_t> args, double f1 = 0.0) {
+                   std::initializer_list<uint32_t> args) {
   PPCFunc* const function = rex::runtime::ResolveIndirectFunction(address);
   if (!function) {
     return 0;
@@ -350,7 +344,6 @@ uint32_t CallGuest(PPCContext& ctx, uint8_t* base, uint32_t stack, uint32_t addr
   for (uint32_t arg : args) {
     registers[index++]->u64 = arg;
   }
-  nested.f1.f64 = f1;
   function(nested, base);
   ctx.fpscr.csr = saved_csr;
   ctx.fpscr.setcsr(saved_csr);
@@ -766,31 +759,22 @@ void ApplyPixelShaderConstantOverride() {
 }
 }  // namespace
 
-// HUD mod debug window (Rev 1): the requests it queues run here, on the game thread, while
-// driving (the HUD is rebuilt after menus).
+// The HUD mod (Rev 1): Lap time and position starts hidden while driving, and the right
+// stick's click (or F8) shows and hides it. Hiding sends HIDE_TIMERS to the HUD. The game only
+// shows that panel again on a fresh HUD scene, which it builds when the race HUD screen is
+// created (resuming from pause); showing therefore rebuilds that screen the same way, and the
+// HUD's setup then reads the toggle instead of the player's option.
 namespace {
-constexpr uint32_t kHudTimersComponent = 112;
-constexpr uint32_t kHudMinimapComponent = 116;
-constexpr uint32_t kSendUiEvent = 0x823989C0;       // (control, event name hash), Rev 1
-constexpr uint32_t kHudComponentsSetup = 0x82645130;  // (HUD, r4, r5), Rev 1
-constexpr uint32_t kBindSceneNode = 0x8299A810;  // (control, name, handle) -> bound, Rev 1
-// (scene, node, property name hash, f1 value), Rev 1; the property hash is the scene name hash
-// (Rev 1 0x82998C58), the UI event hash with five top bits cleared.
-constexpr uint32_t kSetNodeProperty = 0x822FECC0;
-
-// The node the debug window last bound: a 12-byte handle, +4 the node, +8 the scene.
-uint32_t g_hud_mod_node = 0;
-uint32_t g_hud_mod_node_scene = 0;
-
-// The race HUD screen as the game last created it, for the debug window's rebuild: the UI
-// manager, the arguments of its creation (sub_829920A8), the screen, and its layer and the
-// layer node word holding it.
+constexpr uint32_t kSendUiEvent = 0x823989C0;  // (control, event name hash)
 constexpr uint32_t kCreateScreen = 0x829920A8;  // (UI manager, description, r5, r6) -> screen
-constexpr uint32_t kNotifyLayerScreen = 0x8299A940;  // (layer, screen id, 0), Rev 1
-// (description, request): sets the description's reference-counted screen request (+28);
-// the layer clears it with 0 once it has created the screen. Rev 1.
+constexpr uint32_t kNotifyLayerScreen = 0x8299A940;  // (layer, screen id, 0)
+// (description, request): sets the description's reference-counted screen request (+28); the
+// layer clears it with 0 once it has created the screen.
 constexpr uint32_t kSetScreenRequest = 0x828F9D20;
 constexpr uint32_t kScreenRequest = 28;
+constexpr uint32_t kScreenRemove = 77;  // byte: the UI update's removal pass removes the screen
+constexpr uint32_t kScreenId = 12;      // halfword
+
 struct UiCreateArgs {
   uint32_t manager = 0;
   uint32_t description = 0;
@@ -799,6 +783,22 @@ struct UiCreateArgs {
   uint32_t request = 0;  // the description's screen request at the creation
 };
 
+// The game thread's state: the HUD the components' setup last ran on, the race HUD screen and
+// how the game last created it (with a reference held on its request, which the layer releases
+// after the creation), the layer node word holding it, and a pending rebuild (1 = mark the
+// screen for the removal pass, 2 = create it again after the pass).
+uint32_t g_hud = 0;
+UiCreateArgs g_last_create;
+UiCreateArgs g_hud_create;
+uint32_t g_hud_screen = 0;
+uint32_t g_hud_layer = 0;
+uint32_t g_hud_slot = 0;
+int g_hud_rebuild = 0;
+uint32_t g_hud_rebuild_old = 0;
+fm4_static_recomp::HudTimersToggle g_hud_toggle;
+// Set by the toggle key's binding on the UI thread.
+std::atomic<bool> g_hud_toggle_key{false};
+
 // Calls a reference-counted guest object's AddRef (vtable +4) or Release (vtable +8).
 void GuestRefCall(PPCContext& ctx, uint8_t* base, uint32_t stack, uint32_t object,
                   uint32_t slot) {
@@ -806,65 +806,10 @@ void GuestRefCall(PPCContext& ctx, uint8_t* base, uint32_t stack, uint32_t objec
     CallGuest(ctx, base, stack, LoadGuestWord(base, LoadGuestWord(base, object) + slot), {object});
   }
 }
-UiCreateArgs g_last_create;
-UiCreateArgs g_hud_create;
-uint32_t g_hud_screen = 0;
-uint32_t g_hud_layer = 0;
-uint32_t g_hud_slot = 0;
-// Set by the debug window's rebuild; the UI update's hooks do it: 1 = mark the screen for the
-// removal pass, 2 = marked, create it again after the pass.
-int g_hud_rebuild = 0;
-uint32_t g_hud_rebuild_old = 0;
 
-// The Lap time and position toggle (fm4_hud_timers_toggle), stepped once per main loop
-// iteration on the game thread; the toggle key's binding runs on the UI thread.
-fm4_static_recomp::HudTimersToggle g_hud_toggle;
-std::atomic<bool> g_hud_toggle_key{false};
-
-// The debug window's memory diff of an event: copy, wait, copy (bytes changing on their own),
-// send the event, wait for its animation, copy (the event's changes), wait, copy (drop what
-// still changes). Runs on the game thread, while driving.
-enum class DiffStage { kIdle, kNoise, kSettle, kCheck };
-constexpr uint64_t kDiffFirst = 0x00010000;  // the 64 KB page heap holds the scene objects
-constexpr uint64_t kDiffEnd = 0xA0000000;
-constexpr size_t kDiffRunLimit = 20000;
-constexpr size_t kDiffLogLimit = 3000;
-DiffStage g_diff_stage = DiffStage::kIdle;
-std::chrono::steady_clock::time_point g_diff_time;
-fm4_static_recomp::hudmod::Request g_diff_request;
-fm4_static_recomp::GuestSnapshot g_diff_copy;
-fm4_static_recomp::ChangeMask g_diff_noise;
-std::vector<fm4_static_recomp::ByteRun> g_diff_runs;
-
-std::string HexRun(const std::vector<uint8_t>& bytes) {
-  std::string text;
-  for (size_t i = 0; i < bytes.size() && i < 16; ++i) {
-    text += fmt::format("{:02X}", bytes[i]);
-  }
-  return bytes.size() > 16 ? text + ".." : text;
-}
-
-// The node's object, as the handle setters reach it: [[node + 4] + 0].
-uint32_t HudModNodeObject(const uint8_t* base) {
-  if (!g_hud_mod_node) {
-    return 0;
-  }
-  const uint32_t inner = LoadGuestWord(base, g_hud_mod_node + 4);
-  return inner ? LoadGuestWord(base, inner) : 0;
-}
-
-std::string HudModNodeFields(const uint8_t* base, uint32_t object) {
-  std::string text = fmt::format("node {:08X} object {:08X}: +188 {} +244 {} +281 {}",
-                                 g_hud_mod_node, object,
-                                 std::bit_cast<float>(LoadGuestWord(base, object + 188)),
-                                 LoadGuestWord(base, object + 244), base[object + 281]);
-  for (uint32_t offset = 160; offset < 320; offset += 16) {
-    text += fmt::format("\n  +{:03}:{:08X} {:08X} {:08X} {:08X}", offset,
-                        LoadGuestWord(base, object + offset), LoadGuestWord(base, object + offset + 4),
-                        LoadGuestWord(base, object + offset + 8),
-                        LoadGuestWord(base, object + offset + 12));
-  }
-  return text;
+bool HudRebuildReady(const uint8_t* base) {
+  return g_hud_screen && g_hud_create.manager && g_hud_create.request && g_hud_slot &&
+         LoadGuestWord(base, g_hud_slot) == g_hud_screen && g_hud_rebuild == 0;
 }
 }  // namespace
 
@@ -872,6 +817,7 @@ namespace fm4_static_recomp {
 
 void PressHudTimersToggleKey() { g_hud_toggle_key.store(true, std::memory_order_relaxed); }
 
+// Once per main loop iteration, on the game thread.
 void HudToggleStep(PPCContext& ctx, uint8_t* base, uint32_t stack) {
   if (!REXCVAR_GET(fm4_hud_timers_toggle)) {
     g_hud_toggle_key.store(false, std::memory_order_relaxed);
@@ -888,220 +834,33 @@ void HudToggleStep(PPCContext& ctx, uint8_t* base, uint32_t stack) {
   }
   const bool key = g_hud_toggle_key.exchange(false, std::memory_order_relaxed);
   const HudTimersToggle::Action action = g_hud_toggle.Update(driving, held, key);
-  if (action == HudTimersToggle::Action::kNone) {
-    return;
-  }
-  const hudmod::HudState hud = hudmod::GetHudState();
+  const char* const input = key ? "F8" : "right stick";
   if (action == HudTimersToggle::Action::kHide) {
-    if (hud.hud) {
-      CallGuest(ctx, base, stack, kSendUiEvent, {hud.hud, hudmod::UiEventHash("HIDE_TIMERS")});
+    if (g_hud) {
+      CallGuest(ctx, base, stack, kSendUiEvent, {g_hud, hudmod::UiEventHash("HIDE_TIMERS")});
     }
-    REXLOG_INFO("HUD toggle: Lap time and position hidden ({} on HUD {:08X})",
-                key ? "key" : "right stick", hud.hud);
-    return;
-  }
-  // Showing needs a fresh HUD scene: rebuild the HUD screen as resuming from pause does; its
-  // setup then reads the toggle's value.
-  const bool ready = g_hud_screen && g_hud_create.manager && g_hud_create.request && g_hud_slot &&
-                     LoadGuestWord(base, g_hud_slot) == g_hud_screen && g_hud_rebuild == 0;
-  if (ready) {
-    g_hud_rebuild_old = g_hud_screen;
-    g_hud_rebuild = 1;
-  }
-  REXLOG_INFO("HUD toggle: Lap time and position shown ({}): {}", key ? "key" : "right stick",
-              ready ? fmt::format("rebuilding HUD screen {:08X}", g_hud_screen)
-                    : fmt::format("no rebuild possible yet (screen {:08X}, request {:08X}, "
-                                  "slot {:08X}); it shows after the next pause",
-                                  g_hud_screen, g_hud_create.request, g_hud_slot));
-}
-
-namespace {
-void HudModDiffStep(PPCContext& ctx, uint8_t* base, uint32_t stack) {
-  using namespace std::chrono_literals;
-  if (g_diff_stage == DiffStage::kIdle) {
-    return;
-  }
-  const auto now = std::chrono::steady_clock::now();
-  if (g_diff_stage == DiffStage::kNoise && now - g_diff_time >= 1s) {
-    GuestSnapshot copy = SnapshotGuest(kDiffFirst, kDiffEnd);
-    g_diff_noise = ChangedBytes(g_diff_copy, copy);
-    g_diff_copy = std::move(copy);
-    const hudmod::HudState state = hudmod::GetHudState();
-    if (!state.hud) {
-      hudmod::NoteResult("diff: no HUD seen yet");
-      g_diff_stage = DiffStage::kIdle;
-      g_diff_copy = {};
-      g_diff_noise = {};
-      return;
-    }
-    CallGuest(ctx, base, stack, kSendUiEvent, {state.hud, hudmod::UiEventHash(g_diff_request.event)});
-    hudmod::NoteResult(fmt::format("diff: sent {} to HUD {:08X}", g_diff_request.event, state.hud));
-    g_diff_stage = DiffStage::kSettle;
-    g_diff_time = std::chrono::steady_clock::now();
-  } else if (g_diff_stage == DiffStage::kSettle && now - g_diff_time >= 1500ms) {
-    const GuestSnapshot copy = SnapshotGuest(kDiffFirst, kDiffEnd);
-    g_diff_runs = EventChanges(g_diff_copy, copy, g_diff_noise, kDiffRunLimit);
-    g_diff_noise = {};
-    g_diff_copy = {};
-    hudmod::NoteResult(fmt::format("diff: {} runs changed, checking they stay for 1 s",
-                                   g_diff_runs.size()));
-    g_diff_stage = DiffStage::kCheck;
-    g_diff_time = std::chrono::steady_clock::now();
-  } else if (g_diff_stage == DiffStage::kCheck && now - g_diff_time >= 1s) {
-    DropUnsettled(g_diff_runs, SnapshotGuest(kDiffFirst, kDiffEnd));
-    size_t bytes = 0;
-    for (size_t i = 0; i < g_diff_runs.size(); ++i) {
-      const ByteRun& run = g_diff_runs[i];
-      bytes += run.before.size();
-      if (i < kDiffLogLimit) {
-        REXLOG_INFO("HUD mod diff: {:08X} +{} {} -> {}", run.address, run.before.size(),
-                    HexRun(run.before), HexRun(run.after));
-      }
-    }
-    hudmod::NoteResult(fmt::format("diff done: {} runs ({} bytes) stayed changed; in runtime.log",
-                                   g_diff_runs.size(), bytes));
-    g_diff_stage = DiffStage::kIdle;
-  }
-}
-}  // namespace
-
-void HudModPump(PPCContext& ctx, uint8_t* base, uint32_t stack) {
-  if (input::CurrentInputContext() != input::InputContext::kDriving) {
-    return;
-  }
-  HudModDiffStep(ctx, base, stack);
-  for (const hudmod::Request& request : hudmod::TakeRequests()) {
-    const hudmod::HudState state = hudmod::GetHudState();
-    if (!state.hud) {
-      hudmod::NoteResult("no HUD seen yet");
-      continue;
-    }
-    // Below the hooked frame: the nested call's frame starts at stack - 0x70.
-    const uint32_t scratch_name = stack - 0x60;
-    const uint32_t scratch_handle = stack - 0x20;
-    if (request.kind == hudmod::Request::Kind::kBindNode ||
-        request.kind == hudmod::Request::Kind::kSetNamedNodeProperty) {
-      const std::string name =
-          (request.kind == hudmod::Request::Kind::kBindNode ? request.event : request.node)
-              .substr(0, 47);
-      std::memcpy(base + scratch_name, name.c_str(), name.size() + 1);
-      for (uint32_t i = 0; i < 12; i += 4) {
-        StoreGuestWord(base + scratch_handle + i, 0);
-      }
-      const uint32_t bound =
-          CallGuest(ctx, base, stack, kBindSceneNode, {state.hud, scratch_name, scratch_handle});
-      g_hud_mod_node = bound ? LoadGuestWord(base, scratch_handle + 4) : 0;
-      g_hud_mod_node_scene = bound ? LoadGuestWord(base, scratch_handle + 8) : 0;
-      hudmod::NoteResult(bound ? fmt::format("bound {}: node {:08X} scene {:08X} object {:08X}",
-                                             name, g_hud_mod_node, g_hud_mod_node_scene,
-                                             HudModNodeObject(base))
-                               : fmt::format("no node {} in the HUD scene", name));
-      if (bound && request.kind == hudmod::Request::Kind::kSetNamedNodeProperty) {
-        const uint32_t property = hudmod::UiEventHash(request.event) & 0x07FFFFFFu;
-        CallGuest(ctx, base, stack, kSetNodeProperty,
-                  {g_hud_mod_node_scene, g_hud_mod_node, property}, request.fvalue);
-        hudmod::NoteResult(fmt::format("set {}.{} = {}", name, request.event, request.fvalue));
-      }
-      continue;
-    }
-    if (request.kind == hudmod::Request::Kind::kReadNode ||
-        request.kind == hudmod::Request::Kind::kSetNodeProperty) {
-      const uint32_t object = HudModNodeObject(base);
-      if (!object) {
-        hudmod::NoteResult("no node bound (Bind first, again after a pause)");
-        continue;
-      }
-      if (request.kind == hudmod::Request::Kind::kSetNodeProperty) {
-        const uint32_t property = hudmod::UiEventHash(request.event) & 0x07FFFFFFu;
-        CallGuest(ctx, base, stack, kSetNodeProperty,
-                  {g_hud_mod_node_scene, g_hud_mod_node, property}, request.fvalue);
-        hudmod::NoteResult(fmt::format("set {} ({:08X}) = {}", request.event, property,
-                                       request.fvalue));
-      }
-      hudmod::NoteResult(HudModNodeFields(base, object));
-      continue;
-    }
-    if (request.kind == hudmod::Request::Kind::kRerunSetup) {
-      CallGuest(ctx, base, stack, kHudComponentsSetup, {state.hud, state.setup_r4, state.setup_r5});
-      hudmod::NoteResult(fmt::format("re-ran the components' setup on HUD {:08X}", state.hud));
-      continue;
-    }
-    if (request.kind == hudmod::Request::Kind::kRebuildHudScreen) {
-      const uint32_t old_screen = g_hud_screen;
-      if (!old_screen || !g_hud_create.manager || !g_hud_slot ||
-          LoadGuestWord(base, g_hud_slot) != old_screen) {
-        hudmod::NoteResult(fmt::format(
-            "rebuild: not ready (screen {:08X}, manager {:08X}, slot {:08X} holds {:08X})",
-            old_screen, g_hud_create.manager, g_hud_slot,
-            g_hud_slot ? LoadGuestWord(base, g_hud_slot) : 0));
-        continue;
-      }
-      g_hud_rebuild_old = old_screen;
+    REXLOG_INFO("HUD toggle: Lap time and position hidden ({}, HUD {:08X})", input, g_hud);
+  } else if (action == HudTimersToggle::Action::kShow) {
+    if (HudRebuildReady(base)) {
+      g_hud_rebuild_old = g_hud_screen;
       g_hud_rebuild = 1;
-      hudmod::NoteResult(fmt::format("rebuild: screen {:08X} goes at the next UI update",
-                                     old_screen));
-      continue;
+      REXLOG_INFO("HUD toggle: Lap time and position shown ({}), rebuilding HUD screen {:08X}",
+                  input, g_hud_screen);
+    } else {
+      REXLOG_WARN("HUD toggle: Lap time and position shown ({}), but the HUD screen cannot be "
+                  "rebuilt yet (screen {:08X}, request {:08X}, slot {:08X}); it shows after "
+                  "the next pause",
+                  input, g_hud_screen, g_hud_create.request, g_hud_slot);
     }
-    if (request.kind == hudmod::Request::Kind::kDiffEvent) {
-      if (g_diff_stage != DiffStage::kIdle) {
-        hudmod::NoteResult("a diff is already running");
-        continue;
-      }
-      g_diff_request = request;
-      g_diff_copy = SnapshotGuest(kDiffFirst, kDiffEnd);
-      g_diff_stage = DiffStage::kNoise;
-      g_diff_time = std::chrono::steady_clock::now();
-      g_diff_runs.clear();
-      size_t bytes = 0;
-      for (const GuestRegion& region : g_diff_copy) {
-        bytes += region.bytes.size();
-      }
-      hudmod::NoteResult(fmt::format("diff: copied {} MB, watching for noise for 1 s", bytes >> 20));
-      continue;
-    }
-    if (request.kind == hudmod::Request::Kind::kRestoreDiff ||
-        request.kind == hudmod::Request::Kind::kReapplyDiff) {
-      const bool restore = request.kind == hudmod::Request::Kind::kRestoreDiff;
-      size_t runs = 0;
-      size_t bytes = 0;
-      for (const ByteRun& run : g_diff_runs) {
-        if (restore && request.value && run.before.size() > request.value) {
-          continue;
-        }
-        const std::vector<uint8_t>& values = restore ? run.before : run.after;
-        std::memcpy(base + run.address, values.data(), values.size());
-        ++runs;
-        bytes += values.size();
-      }
-      hudmod::NoteResult(fmt::format("{} {} runs ({} bytes) of {}", restore ? "restored" : "re-applied",
-                                     runs, bytes, g_diff_runs.size()));
-      continue;
-    }
-    uint32_t target = state.hud;
-    const char* target_name = "HUD";
-    if (request.target == hudmod::Target::kTimers) {
-      target = LoadGuestWord(base, state.hud + kHudTimersComponent);
-      target_name = "timers";
-    } else if (request.target == hudmod::Target::kMinimap) {
-      target = LoadGuestWord(base, state.hud + kHudMinimapComponent);
-      target_name = "minimap";
-    }
-    if (!target) {
-      hudmod::NoteResult(fmt::format("{}: no {} component", request.event, target_name));
-      continue;
-    }
-    CallGuest(ctx, base, stack, kSendUiEvent, {target, hudmod::UiEventHash(request.event)});
-    hudmod::NoteResult(fmt::format("sent {} to {} {:08X} (scene {:08X})", request.event,
-                                   target_name, target, LoadGuestWord(base, target + 84)));
   }
 }
+
 }  // namespace fm4_static_recomp
 
 void Fm4MainLoopStep(PPCContext& ctx, uint8_t* base, PPCRegister& r1, PPCRegister& r30,
                      PPCRegister& f31) {
   FM4_HOOK_CENSUS();
   fm4_static_recomp::HudToggleStep(ctx, base, r1.u32);
-  fm4_static_recomp::HudModPump(ctx, base, r1.u32);
   g_showroom_pending_ms.fetch_add(r30.u32, std::memory_order_relaxed);
   g_ui_pending_ms.fetch_add(r30.u32, std::memory_order_relaxed);
   if (!g_car_stepped.exchange(false, std::memory_order_relaxed) &&
@@ -1557,52 +1316,32 @@ void Fm4RaceMenuSceneDestroyed(PPCRegister& r3) {
   REXLOG_INFO("Race menu scene destroyed {:08X}", r3.u32);
 }
 
-// The race's HUD options screen: a race submenu, and under fm4_debug_hud_diff the guest
-// memory it changes.
-void Fm4HudOptionsCreated(PPCRegister& r3) {
+// The HUD components' setup's entry (Rev 1 0x82645130): the HUD, for hiding the panel.
+void Fm4HudComponentsSetup(PPCRegister& r3) {
   FM4_HOOK_CENSUS();
-  Fm4RaceSubmenuSceneCreated(r3);
-  fm4_static_recomp::HudDiffOpen();
+  g_hud = r3.u32;
 }
 
-void Fm4HudOptionsDestroyed(PPCRegister& r3) {
+// Options/Timers ("Lap time and position") as the HUD components' setup read it (Rev 1): 0 sends
+// HIDE_TIMERS. With the toggle on, the toggle decides.
+void Fm4HudTimersComponent(PPCRegister& r3) {
   FM4_HOOK_CENSUS();
-  fm4_static_recomp::HudDiffClose();
-  Fm4RaceMenuSceneDestroyed(r3);
-}
-
-// The race HUD's options pass (Rev 1): logged, to learn when the HUD applies its options.
-void Fm4HudOptionsApply(PPCRegister& r3) {
-  FM4_HOOK_CENSUS();
-  static std::atomic<uint32_t> calls{0};
-  const uint32_t n = ++calls;
-  if (n <= 50 || n % 600 == 0) {
-    REXLOG_INFO("HUD options pass {} on HUD {:08X}", n, r3.u32);
+  if (REXCVAR_GET(fm4_hud_timers_toggle)) {
+    REXLOG_INFO("HUD toggle: HUD setup, Lap time and position {} (option {})",
+                g_hud_toggle.shown() ? "shown" : "hidden", r3.u32);
+    r3.u64 = g_hud_toggle.SetupValue();
   }
 }
 
-// A guest call stack at a function's entry: the return address, then each caller's saved
-// link register (at back chain - 8).
-std::string GuestCallers(const PPCContext& ctx, const uint8_t* base, uint32_t r1) {
-  // Frames only go up the stack; the top frame's back chain may point past the stack's end,
-  // into unmapped memory, so every word is checked before it is read.
-  std::string callers = fmt::format("{:08X}", uint32_t(ctx.lr));
-  uint32_t frame = r1;
-  for (int i = 0; i < 12 && fm4_static_recomp::GuestWordReadable(frame); ++i) {
-    const uint32_t next = LoadGuestWord(base, frame);
-    if (next <= frame || !fm4_static_recomp::GuestWordReadable(next - 8)) {
-      break;
-    }
-    frame = next;
-    callers += fmt::format(" {:08X}", LoadGuestWord(base, frame - 8));
-  }
-  return callers;
+// The UI system's screen creation (Rev 1 0x829920A8), for the rebuild.
+void Fm4UiCreateScreen(PPCRegister& r3, PPCRegister& r4, PPCRegister& r5, PPCRegister& r6) {
+  FM4_HOOK_CENSUS();
+  const uint8_t* const base = rex::system::kernel_state()->memory()->virtual_membase();
+  g_last_create = {r3.u32, r4.u32, r5.u32, r6.u32,
+                   r4.u32 ? LoadGuestWord(base, r4.u32 + kScreenRequest) : 0};
 }
 
-constexpr uint32_t kHudScreenVtable = 0x820063BC;  // the race HUD screen (947_HUD), Rev 1
-
-// The race HUD screen's constructor and sub_824BC738 (Rev 1), and screen activation for that
-// screen: logged, to find what rebuilds the HUD's scene on unpause.
+// The race HUD screen's constructor (Rev 1 0x824BC678): within the creation above.
 void Fm4HudScreenCreated(PPCContext& ctx, uint8_t* base, PPCRegister& r1, PPCRegister& r3) {
   FM4_HOOK_CENSUS();
   g_hud_screen = r3.u32;
@@ -1612,38 +1351,19 @@ void Fm4HudScreenCreated(PPCContext& ctx, uint8_t* base, PPCRegister& r1, PPCReg
     GuestRefCall(ctx, base, r1.u32, g_hud_create.request, 8);
   }
   g_hud_create = g_last_create;
-  REXLOG_INFO("HUD screen creation args: manager {:08X} description {:08X} ({:08X}, {:08X}) "
-              "request {:08X}",
-              g_hud_create.manager, g_hud_create.description, g_hud_create.r5, g_hud_create.r6,
-              g_hud_create.request);
-  REXLOG_INFO("HUD screen created at {:08X}, called from {}", r3.u32,
-              GuestCallers(ctx, base, r1.u32));
 }
 
-void Fm4HudScreenOther(PPCContext& ctx, uint8_t* base, PPCRegister& r1, PPCRegister& r3) {
-  FM4_HOOK_CENSUS();
-  REXLOG_INFO("HUD screen sub_824BC738 on {:08X} (vtable {:08X}), called from {}", r3.u32,
-              LoadGuestWord(base, r3.u32), GuestCallers(ctx, base, r1.u32));
-}
-
-void Fm4UiCreateScreen(PPCContext& ctx, uint8_t* base, PPCRegister& r3, PPCRegister& r4,
-                       PPCRegister& r5, PPCRegister& r6) {
-  FM4_HOOK_CENSUS();
-  (void)ctx;
-  g_last_create = {r3.u32, r4.u32, r5.u32, r6.u32,
-                   r4.u32 ? LoadGuestWord(base, r4.u32 + kScreenRequest) : 0};
-}
-
+// The layer processor storing the screen it created in its layer node (Rev 1 0x8239ADBC).
 void Fm4UiLayerScreenStored(PPCRegister& r29, PPCRegister& r30, PPCRegister& r31) {
   FM4_HOOK_CENSUS();
   if (r29.u32 && r29.u32 == g_hud_screen) {
     g_hud_slot = r30.u32 + 12;
     g_hud_layer = r31.u32;
-    REXLOG_INFO("HUD screen {:08X} stored in layer {:08X} at {:08X}", r29.u32, r31.u32,
-                g_hud_slot);
   }
 }
 
+// The UI update (Rev 1 0x82997298, r31 = the UI manager), before its removal pass: a pending
+// rebuild marks the HUD screen, so the pass removes it as pausing does.
 void Fm4UiBeforeRemovalPass(PPCRegister& r31) {
   FM4_HOOK_CENSUS();
   if (g_hud_rebuild != 1) {
@@ -1651,19 +1371,20 @@ void Fm4UiBeforeRemovalPass(PPCRegister& r31) {
   }
   if (r31.u32 != g_hud_create.manager || g_hud_screen != g_hud_rebuild_old ||
       !g_hud_create.request) {
-    REXLOG_INFO("HUD mod: rebuild dropped (manager {:08X}, screen {:08X})", r31.u32,
+    REXLOG_WARN("HUD toggle: rebuild dropped (manager {:08X}, screen {:08X})", r31.u32,
                 g_hud_screen);
     g_hud_rebuild = 0;
     return;
   }
-  uint8_t* const base = rex::system::kernel_state()->memory()->virtual_membase();
-  base[g_hud_rebuild_old + 77] = 1;
+  rex::system::kernel_state()->memory()->virtual_membase()[g_hud_rebuild_old + kScreenRemove] = 1;
   g_hud_rebuild = 2;
-  REXLOG_INFO("HUD mod: rebuild: screen {:08X} marked for the removal pass", g_hud_rebuild_old);
 }
 
+// After the removal pass: create the HUD screen again as resuming does, with the request put
+// back; the UI update activates it next, which builds the fresh scene.
 void Fm4UiAfterRemovalPass(PPCContext& ctx, uint8_t* base, PPCRegister& r1, PPCRegister& r31) {
   FM4_HOOK_CENSUS();
+  (void)r31;
   if (g_hud_rebuild != 2) {
     return;
   }
@@ -1673,22 +1394,24 @@ void Fm4UiAfterRemovalPass(PPCContext& ctx, uint8_t* base, PPCRegister& r1, PPCR
   const uint32_t layer = g_hud_layer;
   const uint32_t pending = LoadGuestWord(base, args.description + kScreenRequest);
   CallGuest(ctx, base, r1.u32, kSetScreenRequest, {args.description, args.request});
-  const uint32_t new_screen = CallGuest(ctx, base, r1.u32, kCreateScreen,
-                                        {args.manager, args.description, args.r5, args.r6});
+  const uint32_t screen = CallGuest(ctx, base, r1.u32, kCreateScreen,
+                                    {args.manager, args.description, args.r5, args.r6});
   CallGuest(ctx, base, r1.u32, kSetScreenRequest, {args.description, pending});
-  if (new_screen) {
-    StoreGuestWord(base + slot, new_screen);
-    const uint32_t id = uint32_t(base[new_screen + 12]) << 8 | base[new_screen + 13];
-    CallGuest(ctx, base, r1.u32, kNotifyLayerScreen, {layer, id, 0});
-    g_hud_slot = slot;
-    g_hud_layer = layer;
+  if (!screen) {
+    REXLOG_ERROR("HUD toggle: the HUD screen {:08X} was removed but not created again",
+                 g_hud_rebuild_old);
+    return;
   }
-  fm4_static_recomp::hudmod::NoteResult(fmt::format("rebuild: removed {:08X}, created {:08X}",
-                                                    g_hud_rebuild_old, new_screen));
+  StoreGuestWord(base + slot, screen);
+  const uint32_t id = uint32_t(base[screen + kScreenId]) << 8 | base[screen + kScreenId + 1];
+  CallGuest(ctx, base, r1.u32, kNotifyLayerScreen, {layer, id, 0});
+  g_hud_slot = slot;
+  g_hud_layer = layer;
+  REXLOG_INFO("HUD toggle: HUD screen {:08X} rebuilt as {:08X}", g_hud_rebuild_old, screen);
 }
 
-// The game's pad reads: while the Lap time and position toggle is on and the player drives,
-// the right stick's click is the toggle's, not the game's.
+// The game's three pad reads (Rev 1): while the toggle is on and the player drives, the right
+// stick's click is the toggle's, not the game's.
 void MaskToggleButton(uint32_t state, uint32_t result) {
   if (result != 0 || !REXCVAR_GET(fm4_hud_timers_toggle) ||
       fm4_static_recomp::input::CurrentInputContext() !=
@@ -1713,58 +1436,6 @@ void Fm4PadReadB(PPCRegister& r1, PPCRegister& r3) {
 void Fm4PadReadC(PPCRegister& r1, PPCRegister& r3) {
   FM4_HOOK_CENSUS();
   MaskToggleButton(r1.u32 + 80, r3.u32);
-}
-
-void Fm4ScreenActivated(PPCContext& ctx, uint8_t* base, PPCRegister& r1, PPCRegister& r3) {
-  FM4_HOOK_CENSUS();
-  const uint32_t vtable = LoadGuestWord(base, r3.u32);
-  REXLOG_INFO("screen activated: {:08X} vtable {:08X}{} scene {:08X} +92 {:08X}, called from {}",
-              r3.u32, vtable, vtable == kHudScreenVtable ? " (race HUD)" : "",
-              LoadGuestWord(base, r3.u32 + 8), LoadGuestWord(base, r3.u32 + 92),
-              GuestCallers(ctx, base, r1.u32));
-}
-
-// The HUD components' setup's entry (Rev 1): the HUD and its arguments, for the debug window.
-void Fm4HudComponentsSetup(PPCContext& ctx, uint8_t* base, PPCRegister& r1, PPCRegister& r3,
-                           PPCRegister& r4, PPCRegister& r5) {
-  FM4_HOOK_CENSUS();
-  fm4_static_recomp::hudmod::SetHudState({r3.u32, r4.u32, r5.u32});
-  const std::string callers = GuestCallers(ctx, base, r1.u32);
-  REXLOG_INFO("HUD components' setup: HUD {:08X} ({:08X}, {:08X}) scene {:08X}, called from {}",
-              r3.u32, r4.u32, r5.u32, LoadGuestWord(base, r3.u32 + 84), callers);
-}
-
-// Every UI event the game sends (Rev 1 0x822B1D58: scene, name hash), when the debug window
-// logs them.
-void Fm4UiEventSent(PPCRegister& r3, PPCRegister& r4) {
-  FM4_HOOK_CENSUS();
-  if (fm4_static_recomp::hudmod::EventLogEnabled()) {
-    fm4_static_recomp::hudmod::NoteGameEvent(r3.u32, r4.u32);
-  }
-}
-
-// Options/Timers as the HUD components' setup read it: 0 sends HIDE_TIMERS, the lap time
-// and position panel. fm4_hud_timers_force 0 or 1 replaces it.
-void Fm4HudTimersComponent(PPCRegister& r3, PPCRegister& r31) {
-  FM4_HOOK_CENSUS();
-  REXLOG_INFO("HUD components: HUD {:08X}, timers component {:08X}", r31.u32,
-              LoadGuestWord(rex::system::kernel_state()->memory()->virtual_membase(),
-                            r31.u32 + kHudTimersComponent));
-  const int32_t force = REXCVAR_GET(fm4_hud_timers_force);
-  REXLOG_INFO("HUD components: Options/Timers read {} (force {}, toggle {})", r3.u32, force,
-              REXCVAR_GET(fm4_hud_timers_toggle) ? (g_hud_toggle.shown() ? "shown" : "hidden")
-                                                 : "off");
-  if (force == 0 || force == 1) {
-    r3.u64 = uint64_t(force);
-  } else if (REXCVAR_GET(fm4_hud_timers_toggle)) {
-    r3.u64 = g_hud_toggle.SetupValue();
-  }
-}
-
-// Options/Timers as the options pass read it, for the online mini scoreboard: logged only.
-void Fm4HudTimersOption(PPCRegister& r3) {
-  FM4_HOOK_CENSUS();
-  REXLOG_INFO("HUD options pass: Options/Timers read {} (mini scoreboard, left as is)", r3.u32);
 }
 
 namespace {

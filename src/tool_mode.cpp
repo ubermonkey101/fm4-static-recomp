@@ -20,13 +20,6 @@ REXCVAR_DEFINE_STRING(fm4_shader_list_dir, "", "Forza Motorsport 4",
 REXCVAR_DEFINE_STRING(fm4_export_ui_fonts, "", "Forza Motorsport 4",
                       "Write the disc's UI fonts, decompressed, to this folder, then quit");
 
-REXCVAR_DEFINE_STRING(fm4_export_ui_members, "", "Forza Motorsport 4",
-                      "Diagnostics: write UI.zip's members, decompressed, to this folder, then "
-                      "quit");
-REXCVAR_DEFINE_STRING(fm4_export_ui_filter, "", "Forza Motorsport 4",
-                      "Only the UI.zip members whose name holds this text, for "
-                      "--fm4_export_ui_members");
-
 namespace fm4_static_recomp {
 
 ToolMode CurrentToolMode() {
@@ -35,9 +28,6 @@ ToolMode CurrentToolMode() {
   }
   if (!std::string(REXCVAR_GET(fm4_export_ui_fonts)).empty()) {
     return ToolMode::kUiFonts;
-  }
-  if (!std::string(REXCVAR_GET(fm4_export_ui_members)).empty()) {
-    return ToolMode::kUiMembers;
   }
   if (!std::string(REXCVAR_GET(fm4_dump_disc_shaders)).empty() ||
       !std::string(REXCVAR_GET(fm4_build_shader_cache)).empty()) {
