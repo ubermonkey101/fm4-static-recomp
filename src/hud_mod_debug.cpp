@@ -5,6 +5,7 @@
 #include <atomic>
 #include <deque>
 #include <mutex>
+#include <tuple>
 
 #include <fmt/format.h>
 #include <imgui.h>
@@ -126,6 +127,27 @@ class HudModDialog : public rex::ui::ImGuiDialog {
     ImGui::SameLine();
     if (ImGui::Button("Send")) {
       Queue({Request::Kind::kEvent, Target(target_), std::string(events[size_t(selected_)])});
+    }
+
+    ImGui::SeparatorText("Panel elements: opacity / scale.x");
+    for (const char* node : {"GROUP_LIST", "GROUP_LINE_1", "TEXT_LINE_1", "PlaceBlock",
+                             "TEXT_PLACE", "LINE_END", "EndConditionBlock", "RaceModeHuds",
+                             "COMPONENT_TIMERS"}) {
+      ImGui::PushID(node);
+      ImGui::TextUnformatted(node);
+      ImGui::SameLine(170);
+      for (const auto& [label, property, value] :
+           {std::tuple{"op 0", "opacity", 0.0f}, std::tuple{"op 1", "opacity", 1.0f},
+            std::tuple{"sc 0", "scale.x", 0.0f}, std::tuple{"sc 1", "scale.x", 1.0f}}) {
+        if (ImGui::SmallButton(label)) {
+          Request request{Request::Kind::kSetNamedNodeProperty, Target::kHud, property, 0, value};
+          request.node = node;
+          Queue(std::move(request));
+        }
+        ImGui::SameLine();
+      }
+      ImGui::NewLine();
+      ImGui::PopID();
     }
 
     ImGui::SeparatorText("Memory diff of an event (hold still, about 4 s)");

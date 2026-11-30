@@ -37,11 +37,14 @@ struct Request {
     kDiffEvent,
     kRestoreDiff,
     kReapplyDiff,
+    // Binds the node named `node`, then sets its property `event` to `fvalue`.
+    kSetNamedNodeProperty,
   } kind = Kind::kEvent;
   Target target = Target::kHud;
   std::string event;
   uint32_t value = 0;
   float fvalue = 0.0f;
+  std::string node;
 };
 
 // The HUD's components' setup (Rev 1 0x82645130) as last seen: the HUD and its arguments.

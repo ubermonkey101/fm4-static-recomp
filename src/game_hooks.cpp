@@ -887,8 +887,11 @@ void HudModPump(PPCContext& ctx, uint8_t* base, uint32_t stack) {
     // Below the hooked frame: the nested call's frame starts at stack - 0x70.
     const uint32_t scratch_name = stack - 0x60;
     const uint32_t scratch_handle = stack - 0x20;
-    if (request.kind == hudmod::Request::Kind::kBindNode) {
-      const std::string name = request.event.substr(0, 47);
+    if (request.kind == hudmod::Request::Kind::kBindNode ||
+        request.kind == hudmod::Request::Kind::kSetNamedNodeProperty) {
+      const std::string name =
+          (request.kind == hudmod::Request::Kind::kBindNode ? request.event : request.node)
+              .substr(0, 47);
       std::memcpy(base + scratch_name, name.c_str(), name.size() + 1);
       for (uint32_t i = 0; i < 12; i += 4) {
         StoreGuestWord(base + scratch_handle + i, 0);
@@ -901,6 +904,12 @@ void HudModPump(PPCContext& ctx, uint8_t* base, uint32_t stack) {
                                              name, g_hud_mod_node, g_hud_mod_node_scene,
                                              HudModNodeObject(base))
                                : fmt::format("no node {} in the HUD scene", name));
+      if (bound && request.kind == hudmod::Request::Kind::kSetNamedNodeProperty) {
+        const uint32_t property = hudmod::UiEventHash(request.event) & 0x07FFFFFFu;
+        CallGuest(ctx, base, stack, kSetNodeProperty,
+                  {g_hud_mod_node_scene, g_hud_mod_node, property}, request.fvalue);
+        hudmod::NoteResult(fmt::format("set {}.{} = {}", name, request.event, request.fvalue));
+      }
       continue;
     }
     if (request.kind == hudmod::Request::Kind::kReadNode ||
