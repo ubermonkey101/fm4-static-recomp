@@ -26,6 +26,7 @@
 #include <rex/system/gpu_plugin.h>
 #include <rex/system/xmemory.h>
 #include <rex/ui/flags.h>
+#include <rex/ui/imgui_dialog.h>
 #include <rex/ui/keybinds.h>
 #include <rex/ui/overlay/achievement_notification.h>
 #include <rex/ui/overlay/debug_overlay.h>
@@ -58,6 +59,7 @@
 #include "ui/graphics_page.h"
 #include "ui/guest_frame_stats.h"
 #include "ui/hostui/host_ui.h"
+#include "hud_mod_debug.h"
 #include "ui/hostui/ui_archive.h"
 #include "ui/hostui/ui_fonts.h"
 
@@ -324,6 +326,14 @@ class Fm4App final : public rex::ReXApp {
         window->SetFullscreen(!window->IsFullscreen());
       }
     });
+    // The HUD mod's debug window (Rev 1 hooks): F9 opens and closes it.
+    rex::ui::RegisterBind("bind_hud_mod_debug", "F9", "Toggle the HUD mod debug window", [this] {
+      if (hud_mod_dialog_) {
+        hud_mod_dialog_.reset();
+      } else if (imgui_drawer()) {
+        hud_mod_dialog_ = fm4_static_recomp::hudmod::CreateHudModDialog(imgui_drawer());
+      }
+    });
     // The SDK's pad_chord_game_menu runs the bind of this name.
     rex::ui::RegisterBind("bind_game_menu", "F6", "Toggle the GRAPHICS page", [this] {
       // A START pressed before BACK has already closed the page by itself.
@@ -341,6 +351,8 @@ class Fm4App final : public rex::ReXApp {
   void OnShutdown() override {
     rex::ui::UnregisterBind("bind_toggle_fullscreen");
     rex::ui::UnregisterBind("bind_game_menu");
+    rex::ui::UnregisterBind("bind_hud_mod_debug");
+    hud_mod_dialog_.reset();
     fm4_static_recomp::ShutdownCustomMusic();
     fm4_static_recomp::SetInputTick(nullptr);
     fm4_static_recomp::SetPromptTextSource(nullptr);
@@ -630,6 +642,7 @@ class Fm4App final : public rex::ReXApp {
     host_ui_->Open(std::move(tabs), 0);
   }
 
+  std::unique_ptr<rex::ui::ImGuiDialog> hud_mod_dialog_;
   std::unique_ptr<fm4_static_recomp::config::HostConfig> graphics_config_;
   std::unique_ptr<fm4_static_recomp::config::HostConfig> controls_config_;
   std::unique_ptr<fm4_static_recomp::config::HostConfig> gameplay_config_;

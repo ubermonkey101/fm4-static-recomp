@@ -645,3 +645,17 @@ registers = ["r3"]
 address = 0x82645634
 name = "Fm4HudTimersComponent"
 registers = ["r3", "r31"]
+
+# The HUD components' setup's entry (r3 = the HUD; r4, r5 its arguments), for the HUD
+# mod's debug window, which can run it again.
+[[midasm_hook]]
+address = 0x82645130
+name = "Fm4HudComponentsSetup"
+registers = ["r3", "r4", "r5"]
+
+# The UI event send every control's goes through (r3 = the scene, r4 = the event name's
+# hash), logged when the debug window asks.
+[[midasm_hook]]
+address = 0x822B1D58
+name = "Fm4UiEventSent"
+registers = ["r3", "r4"]
