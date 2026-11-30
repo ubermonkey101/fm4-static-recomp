@@ -780,12 +780,25 @@ uint32_t g_hud_mod_node_scene = 0;
 // layer node word holding it.
 constexpr uint32_t kCreateScreen = 0x829920A8;  // (UI manager, description, r5, r6) -> screen
 constexpr uint32_t kNotifyLayerScreen = 0x8299A940;  // (layer, screen id, 0), Rev 1
+// (description, request): sets the description's reference-counted screen request (+28);
+// the layer clears it with 0 once it has created the screen. Rev 1.
+constexpr uint32_t kSetScreenRequest = 0x828F9D20;
+constexpr uint32_t kScreenRequest = 28;
 struct UiCreateArgs {
   uint32_t manager = 0;
   uint32_t description = 0;
   uint32_t r5 = 0;
   uint32_t r6 = 0;
+  uint32_t request = 0;  // the description's screen request at the creation
 };
+
+// Calls a reference-counted guest object's AddRef (vtable +4) or Release (vtable +8).
+void GuestRefCall(PPCContext& ctx, uint8_t* base, uint32_t stack, uint32_t object,
+                  uint32_t slot) {
+  if (object) {
+    CallGuest(ctx, base, stack, LoadGuestWord(base, LoadGuestWord(base, object) + slot), {object});
+  }
+}
 UiCreateArgs g_last_create;
 UiCreateArgs g_hud_create;
 uint32_t g_hud_screen = 0;
@@ -1534,9 +1547,16 @@ constexpr uint32_t kHudScreenVtable = 0x820063BC;  // the race HUD screen (947_H
 void Fm4HudScreenCreated(PPCContext& ctx, uint8_t* base, PPCRegister& r1, PPCRegister& r3) {
   FM4_HOOK_CENSUS();
   g_hud_screen = r3.u32;
+  // Keep the screen request alive for a rebuild: the layer releases it after this creation.
+  if (g_last_create.request != g_hud_create.request) {
+    GuestRefCall(ctx, base, r1.u32, g_last_create.request, 4);
+    GuestRefCall(ctx, base, r1.u32, g_hud_create.request, 8);
+  }
   g_hud_create = g_last_create;
-  REXLOG_INFO("HUD screen creation args: manager {:08X} description {:08X} ({:08X}, {:08X})",
-              g_hud_create.manager, g_hud_create.description, g_hud_create.r5, g_hud_create.r6);
+  REXLOG_INFO("HUD screen creation args: manager {:08X} description {:08X} ({:08X}, {:08X}) "
+              "request {:08X}",
+              g_hud_create.manager, g_hud_create.description, g_hud_create.r5, g_hud_create.r6,
+              g_hud_create.request);
   REXLOG_INFO("HUD screen created at {:08X}, called from {}", r3.u32,
               GuestCallers(ctx, base, r1.u32));
 }
@@ -1547,9 +1567,12 @@ void Fm4HudScreenOther(PPCContext& ctx, uint8_t* base, PPCRegister& r1, PPCRegis
               LoadGuestWord(base, r3.u32), GuestCallers(ctx, base, r1.u32));
 }
 
-void Fm4UiCreateScreen(PPCRegister& r3, PPCRegister& r4, PPCRegister& r5, PPCRegister& r6) {
+void Fm4UiCreateScreen(PPCContext& ctx, uint8_t* base, PPCRegister& r3, PPCRegister& r4,
+                       PPCRegister& r5, PPCRegister& r6) {
   FM4_HOOK_CENSUS();
-  g_last_create = {r3.u32, r4.u32, r5.u32, r6.u32};
+  (void)ctx;
+  g_last_create = {r3.u32, r4.u32, r5.u32, r6.u32,
+                   r4.u32 ? LoadGuestWord(base, r4.u32 + kScreenRequest) : 0};
 }
 
 void Fm4UiLayerScreenStored(PPCRegister& r29, PPCRegister& r30, PPCRegister& r31) {
@@ -1567,7 +1590,8 @@ void Fm4UiBeforeRemovalPass(PPCRegister& r31) {
   if (g_hud_rebuild != 1) {
     return;
   }
-  if (r31.u32 != g_hud_create.manager || g_hud_screen != g_hud_rebuild_old) {
+  if (r31.u32 != g_hud_create.manager || g_hud_screen != g_hud_rebuild_old ||
+      !g_hud_create.request) {
     REXLOG_INFO("HUD mod: rebuild dropped (manager {:08X}, screen {:08X})", r31.u32,
                 g_hud_screen);
     g_hud_rebuild = 0;
@@ -1588,8 +1612,11 @@ void Fm4UiAfterRemovalPass(PPCContext& ctx, uint8_t* base, PPCRegister& r1, PPCR
   const UiCreateArgs args = g_hud_create;
   const uint32_t slot = g_hud_slot;
   const uint32_t layer = g_hud_layer;
+  const uint32_t pending = LoadGuestWord(base, args.description + kScreenRequest);
+  CallGuest(ctx, base, r1.u32, kSetScreenRequest, {args.description, args.request});
   const uint32_t new_screen = CallGuest(ctx, base, r1.u32, kCreateScreen,
                                         {args.manager, args.description, args.r5, args.r6});
+  CallGuest(ctx, base, r1.u32, kSetScreenRequest, {args.description, pending});
   if (new_screen) {
     StoreGuestWord(base + slot, new_screen);
     const uint32_t id = uint32_t(base[new_screen + 12]) << 8 | base[new_screen + 13];

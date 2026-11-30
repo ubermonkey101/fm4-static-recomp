@@ -689,6 +689,7 @@ registers = ["r1", "r3"]
 [[midasm_hook]]
 address = 0x829920A8
 name = "Fm4UiCreateScreen"
+context = true
 registers = ["r3", "r4", "r5", "r6"]
 
 [[midasm_hook]]
