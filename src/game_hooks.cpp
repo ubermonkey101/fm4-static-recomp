@@ -25,6 +25,8 @@
 
 #include <fmt/format.h>
 #include <rex/cvar.h>
+#include <rex/input/input.h>
+#include <rex/input/input_system.h>
 #include <rex/input/mnk/mnk_input_driver.h>
 #include <rex/logging.h>
 #include <rex/memory.h>
@@ -43,6 +45,7 @@
 #include "hud_diff.h"
 #include "hud_mod_debug.h"
 #include "hud_mod_events.h"
+#include "hud_toggle.h"
 #include "guest_addresses.h"
 #include "input/controller_layout.h"
 #include "input/input_context.h"
@@ -57,6 +60,10 @@ REXCVAR_DEFINE_BOOL(fm4_road_detail_blur, true, "Forza Motorsport 4",
                     "keeps the detail the game renders for a still camera");
 REXCVAR_DEFINE_BOOL(fm4_car_dirt, true, "Forza Motorsport 4",
                     "The dirt cars gather in races; off leaves cars clean");
+REXCVAR_DEFINE_BOOL(fm4_hud_timers_toggle, true, "Forza Motorsport 4",
+                    "Lap time and position starts hidden while driving; clicking the right "
+                    "stick (or F8) shows and hides it. The click no longer reaches the game "
+                    "while driving");
 REXCVAR_DEFINE_INT32(fm4_hud_timers_force, -1, "Forza Motorsport 4",
                      "Diagnostics: Lap time and position (Options/Timers) as the race HUD reads "
                      "it: -1 the player's option, 0 hidden, 1 shown")
@@ -809,6 +816,11 @@ uint32_t g_hud_slot = 0;
 int g_hud_rebuild = 0;
 uint32_t g_hud_rebuild_old = 0;
 
+// The Lap time and position toggle (fm4_hud_timers_toggle), stepped once per main loop
+// iteration on the game thread; the toggle key's binding runs on the UI thread.
+fm4_static_recomp::HudTimersToggle g_hud_toggle;
+std::atomic<bool> g_hud_toggle_key{false};
+
 // The debug window's memory diff of an event: copy, wait, copy (bytes changing on their own),
 // send the event, wait for its animation, copy (the event's changes), wait, copy (drop what
 // still changes). Runs on the game thread, while driving.
@@ -857,6 +869,52 @@ std::string HudModNodeFields(const uint8_t* base, uint32_t object) {
 }  // namespace
 
 namespace fm4_static_recomp {
+
+void PressHudTimersToggleKey() { g_hud_toggle_key.store(true, std::memory_order_relaxed); }
+
+void HudToggleStep(PPCContext& ctx, uint8_t* base, uint32_t stack) {
+  if (!REXCVAR_GET(fm4_hud_timers_toggle)) {
+    g_hud_toggle_key.store(false, std::memory_order_relaxed);
+    return;
+  }
+  const bool driving = input::CurrentInputContext() == input::InputContext::kDriving;
+  bool held = false;
+  if (rex::input::InputSystem* const input_system = rex::input::InputSystem::Live()) {
+    rex::input::X_INPUT_STATE state = {};
+    using rex::X_RESULT;  // X_ERROR_SUCCESS expands to an unqualified cast
+    if (input_system->GetHostPadState(0, &state) == X_ERROR_SUCCESS) {
+      held = (uint16_t(state.gamepad.buttons) & rex::input::X_INPUT_GAMEPAD_RIGHT_THUMB) != 0;
+    }
+  }
+  const bool key = g_hud_toggle_key.exchange(false, std::memory_order_relaxed);
+  const HudTimersToggle::Action action = g_hud_toggle.Update(driving, held, key);
+  if (action == HudTimersToggle::Action::kNone) {
+    return;
+  }
+  const hudmod::HudState hud = hudmod::GetHudState();
+  if (action == HudTimersToggle::Action::kHide) {
+    if (hud.hud) {
+      CallGuest(ctx, base, stack, kSendUiEvent, {hud.hud, hudmod::UiEventHash("HIDE_TIMERS")});
+    }
+    REXLOG_INFO("HUD toggle: Lap time and position hidden ({} on HUD {:08X})",
+                key ? "key" : "right stick", hud.hud);
+    return;
+  }
+  // Showing needs a fresh HUD scene: rebuild the HUD screen as resuming from pause does; its
+  // setup then reads the toggle's value.
+  const bool ready = g_hud_screen && g_hud_create.manager && g_hud_create.request && g_hud_slot &&
+                     LoadGuestWord(base, g_hud_slot) == g_hud_screen && g_hud_rebuild == 0;
+  if (ready) {
+    g_hud_rebuild_old = g_hud_screen;
+    g_hud_rebuild = 1;
+  }
+  REXLOG_INFO("HUD toggle: Lap time and position shown ({}): {}", key ? "key" : "right stick",
+              ready ? fmt::format("rebuilding HUD screen {:08X}", g_hud_screen)
+                    : fmt::format("no rebuild possible yet (screen {:08X}, request {:08X}, "
+                                  "slot {:08X}); it shows after the next pause",
+                                  g_hud_screen, g_hud_create.request, g_hud_slot));
+}
+
 namespace {
 void HudModDiffStep(PPCContext& ctx, uint8_t* base, uint32_t stack) {
   using namespace std::chrono_literals;
@@ -1042,6 +1100,7 @@ void HudModPump(PPCContext& ctx, uint8_t* base, uint32_t stack) {
 void Fm4MainLoopStep(PPCContext& ctx, uint8_t* base, PPCRegister& r1, PPCRegister& r30,
                      PPCRegister& f31) {
   FM4_HOOK_CENSUS();
+  fm4_static_recomp::HudToggleStep(ctx, base, r1.u32);
   fm4_static_recomp::HudModPump(ctx, base, r1.u32);
   g_showroom_pending_ms.fetch_add(r30.u32, std::memory_order_relaxed);
   g_ui_pending_ms.fetch_add(r30.u32, std::memory_order_relaxed);
@@ -1628,6 +1687,34 @@ void Fm4UiAfterRemovalPass(PPCContext& ctx, uint8_t* base, PPCRegister& r1, PPCR
                                                     g_hud_rebuild_old, new_screen));
 }
 
+// The game's pad reads: while the Lap time and position toggle is on and the player drives,
+// the right stick's click is the toggle's, not the game's.
+void MaskToggleButton(uint32_t state, uint32_t result) {
+  if (result != 0 || !REXCVAR_GET(fm4_hud_timers_toggle) ||
+      fm4_static_recomp::input::CurrentInputContext() !=
+          fm4_static_recomp::input::InputContext::kDriving) {
+    return;
+  }
+  // X_INPUT_STATE: packet number, then the gamepad's big-endian buttons word.
+  uint8_t* const buttons = rex::system::kernel_state()->memory()->virtual_membase() + state + 4;
+  buttons[1] &= uint8_t(~rex::input::X_INPUT_GAMEPAD_RIGHT_THUMB);
+}
+
+void Fm4PadReadA(PPCRegister& r1, PPCRegister& r3) {
+  FM4_HOOK_CENSUS();
+  MaskToggleButton(r1.u32 + 80, r3.u32);
+}
+
+void Fm4PadReadB(PPCRegister& r1, PPCRegister& r3) {
+  FM4_HOOK_CENSUS();
+  MaskToggleButton(r1.u32 + 144, r3.u32);
+}
+
+void Fm4PadReadC(PPCRegister& r1, PPCRegister& r3) {
+  FM4_HOOK_CENSUS();
+  MaskToggleButton(r1.u32 + 80, r3.u32);
+}
+
 void Fm4ScreenActivated(PPCContext& ctx, uint8_t* base, PPCRegister& r1, PPCRegister& r3) {
   FM4_HOOK_CENSUS();
   const uint32_t vtable = LoadGuestWord(base, r3.u32);
@@ -1664,9 +1751,13 @@ void Fm4HudTimersComponent(PPCRegister& r3, PPCRegister& r31) {
               LoadGuestWord(rex::system::kernel_state()->memory()->virtual_membase(),
                             r31.u32 + kHudTimersComponent));
   const int32_t force = REXCVAR_GET(fm4_hud_timers_force);
-  REXLOG_INFO("HUD components: Options/Timers read {} (force {})", r3.u32, force);
+  REXLOG_INFO("HUD components: Options/Timers read {} (force {}, toggle {})", r3.u32, force,
+              REXCVAR_GET(fm4_hud_timers_toggle) ? (g_hud_toggle.shown() ? "shown" : "hidden")
+                                                 : "off");
   if (force == 0 || force == 1) {
     r3.u64 = uint64_t(force);
+  } else if (REXCVAR_GET(fm4_hud_timers_toggle)) {
+    r3.u64 = g_hud_toggle.SetupValue();
   }
 }
 

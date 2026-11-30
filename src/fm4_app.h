@@ -326,6 +326,9 @@ class Fm4App final : public rex::ReXApp {
         window->SetFullscreen(!window->IsFullscreen());
       }
     });
+    // The HUD mod's Lap time and position toggle: F8 does what the right stick's click does.
+    rex::ui::RegisterBind("bind_hud_timers_toggle", "F8", "Show or hide Lap time and position",
+                          [] { fm4_static_recomp::PressHudTimersToggleKey(); });
     // The HUD mod's debug window (Rev 1 hooks): F9 opens and closes it.
     rex::ui::RegisterBind("bind_hud_mod_debug", "F9", "Toggle the HUD mod debug window", [this] {
       if (hud_mod_dialog_) {
@@ -352,6 +355,7 @@ class Fm4App final : public rex::ReXApp {
     rex::ui::UnregisterBind("bind_toggle_fullscreen");
     rex::ui::UnregisterBind("bind_game_menu");
     rex::ui::UnregisterBind("bind_hud_mod_debug");
+    rex::ui::UnregisterBind("bind_hud_timers_toggle");
     hud_mod_dialog_.reset();
     fm4_static_recomp::ShutdownCustomMusic();
     fm4_static_recomp::SetInputTick(nullptr);

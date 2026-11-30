@@ -710,3 +710,21 @@ address = 0x82997324
 name = "Fm4UiAfterRemovalPass"
 context = true
 registers = ["r1", "r31"]
+
+# The game's three pad reads (after each call of its XInputGetState wrapper, sub_82C827E0:
+# r3 = the result, the state at r1+80 or r1+144). The HUD mod's Lap time and position toggle
+# takes the right stick's click while driving, so the game does not see it there.
+[[midasm_hook]]
+address = 0x828D3838
+name = "Fm4PadReadA"
+registers = ["r1", "r3"]
+
+[[midasm_hook]]
+address = 0x822B594C
+name = "Fm4PadReadB"
+registers = ["r1", "r3"]
+
+[[midasm_hook]]
+address = 0x828D1020
+name = "Fm4PadReadC"
+registers = ["r1", "r3"]
