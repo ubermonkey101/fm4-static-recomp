@@ -54,6 +54,10 @@ REXCVAR_DEFINE_BOOL(fm4_road_detail_blur, true, "Forza Motorsport 4",
                     "keeps the detail the game renders for a still camera");
 REXCVAR_DEFINE_BOOL(fm4_car_dirt, true, "Forza Motorsport 4",
                     "The dirt cars gather in races; off leaves cars clean");
+REXCVAR_DEFINE_INT32(fm4_hud_timers_force, -1, "Forza Motorsport 4",
+                     "Diagnostics: Lap time and position (Options/Timers) as the race HUD reads "
+                     "it: -1 the player's option, 0 hidden, 1 shown")
+    .range(-1, 1);
 REXCVAR_DEFINE_BOOL(fm4_depth_of_field, true, "Forza Motorsport 4",
                     "Depth of field where the game uses it (showroom, pre-race and replay "
                     "cameras, photo mode); a change applies from the next screen");
@@ -1220,6 +1224,26 @@ void Fm4HudOptionsDestroyed(PPCRegister& r3) {
   FM4_HOOK_CENSUS();
   fm4_static_recomp::HudDiffClose();
   Fm4RaceMenuSceneDestroyed(r3);
+}
+
+// The race HUD's options pass (Rev 1): logged, to learn when the HUD applies its options.
+void Fm4HudOptionsApply(PPCRegister& r3) {
+  FM4_HOOK_CENSUS();
+  static std::atomic<uint32_t> calls{0};
+  const uint32_t n = ++calls;
+  if (n <= 50 || n % 600 == 0) {
+    REXLOG_INFO("HUD options pass {} on HUD {:08X}", n, r3.u32);
+  }
+}
+
+// Options/Timers as the options pass read it; fm4_hud_timers_force 0 or 1 replaces it.
+void Fm4HudTimersOption(PPCRegister& r3) {
+  FM4_HOOK_CENSUS();
+  const int32_t force = REXCVAR_GET(fm4_hud_timers_force);
+  REXLOG_INFO("HUD Options/Timers read {} (force {})", r3.u32, force);
+  if (force == 0 || force == 1) {
+    r3.u64 = uint64_t(force);
+  }
 }
 
 namespace {

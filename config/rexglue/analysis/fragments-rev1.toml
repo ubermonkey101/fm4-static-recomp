@@ -623,3 +623,18 @@
 0x8280B768 = { size = 0x8 }
 0x8280B770 = { size = 0x8 }
 0x8280B778 = { size = 0x14 }
+
+# HUD mod (Rev 1 only; no 1.0 addresses known). The race HUD's options pass
+# (sub_82522F40, r3 = the HUD scene): it reads the Options/* bindings and sends
+# HIDE_* events for the HUD parts that are off.
+[[midasm_hook]]
+address = 0x82522F40
+name = "Fm4HudOptionsApply"
+registers = ["r3"]
+
+# In that pass, r3 = Options/Timers ("Lap time and position") just read; 0 sends
+# HIDE_MINI_SCOREBOARD.
+[[midasm_hook]]
+address = 0x82523014
+name = "Fm4HudTimersOption"
+registers = ["r3"]
