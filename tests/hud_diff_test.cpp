@@ -1,5 +1,6 @@
 #include <catch2/catch_test_macros.hpp>
 
+#include <algorithm>
 #include <cstdint>
 #include <map>
 #include <vector>
@@ -7,7 +8,8 @@
 #include "hud_diff.h"
 
 using fm4_static_recomp::DiffSmallBytes;
-using fm4_static_recomp::FindPointersInto;
+using fm4_static_recomp::CollectPointers;
+using fm4_static_recomp::PointersInto;
 using fm4_static_recomp::HudToggle;
 using fm4_static_recomp::NarrowToggles;
 
@@ -44,11 +46,18 @@ TEST_CASE("HUD diff keeps only bytes that toggle back and forth on every visit",
   CHECK(candidates.size() == 1);
 }
 
-TEST_CASE("HUD diff finds aligned big-endian pointers into a range", "[hud_diff]") {
-  // Region at 0x1002: the first aligned word is at 0x1004.
-  const std::vector<uint8_t> bytes{0x41, 0x85, 0x41, 0x85, 0xF8, 0x00, 0x00, 0x00,
-                                   0x00, 0x01, 0x41, 0x85, 0xF8, 0x10};
-  const auto found = FindPointersInto(0x1002, bytes, 0x4185F000, 0x4185F83C, 10);
+TEST_CASE("HUD diff indexes aligned big-endian pointers and finds those into a range",
+          "[hud_diff]") {
+  // Region at 0x1002: the aligned words are at 0x1004 and 0x1008 and 0x100C.
+  const std::vector<uint8_t> bytes{0x41, 0x85, 0x41, 0x85, 0xF8, 0x00, 0x12, 0x34,
+                                   0x56, 0x78, 0x41, 0x85, 0xF8, 0x10};
+  std::vector<fm4_static_recomp::GuestPointer> index;
+  CollectPointers(0x1002, bytes, index);
+  REQUIRE(index.size() == 2);
+  std::sort(index.begin(), index.end(),
+            [](const auto& a, const auto& b) { return a.value < b.value; });
+  const auto found = PointersInto(index, 0x4185F000, 0x4185F80F, 10);
   REQUIRE(found.size() == 1);
-  CHECK(found[0] == 0x1004);
+  CHECK(found[0].address == 0x1004);
+  CHECK(PointersInto(index, 0x4185F000, 0x4185F810, 10).size() == 2);
 }

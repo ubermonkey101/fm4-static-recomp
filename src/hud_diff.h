@@ -38,10 +38,23 @@ struct HudToggle {
 void NarrowToggles(std::map<uint32_t, HudToggle>& candidates,
                    const std::vector<HudDiffChange>& changes, bool first_visit);
 
-// The 4-byte aligned big-endian words of a region at guest `address` whose value is in
-// [low, high]: pointers into an object that holds a candidate. Returns their guest addresses.
-std::vector<uint32_t> FindPointersInto(uint32_t address, std::span<const uint8_t> bytes,
-                                       uint32_t low, uint32_t high, size_t limit);
+// A guest word that looks like a pointer (its value in [kPointerLow, kPointerEnd)) and where it
+// is: entries for an index sorted by value, to find who points near an address.
+inline constexpr uint32_t kPointerLow = 0x40000000;
+inline constexpr uint32_t kPointerEnd = 0xA0000000;
+struct GuestPointer {
+  uint32_t value;
+  uint32_t address;
+};
+
+// Appends the 4-byte aligned big-endian pointer-like words of a region at guest `address`.
+void CollectPointers(uint32_t address, std::span<const uint8_t> bytes,
+                     std::vector<GuestPointer>& out);
+
+// From an index sorted by value: where the words with a value in [low, high] are, at most
+// `limit` of them.
+std::vector<GuestPointer> PointersInto(const std::vector<GuestPointer>& sorted, uint32_t low,
+                                       uint32_t high, size_t limit);
 
 // Copies the committed, readable guest memory at the screen's opening.
 void HudDiffOpen();

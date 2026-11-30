@@ -20,16 +20,25 @@ std::vector<HudDiffChange> DiffSmallBytes(uint32_t address, std::span<const uint
   return changes;
 }
 
-std::vector<uint32_t> FindPointersInto(uint32_t address, std::span<const uint8_t> bytes,
-                                       uint32_t low, uint32_t high, size_t limit) {
-  std::vector<uint32_t> found;
+void CollectPointers(uint32_t address, std::span<const uint8_t> bytes,
+                     std::vector<GuestPointer>& out) {
   const size_t skip = (4 - (address & 3)) & 3;
-  for (size_t i = skip; i + 4 <= bytes.size() && found.size() < limit; i += 4) {
+  for (size_t i = skip; i + 4 <= bytes.size(); i += 4) {
     const uint32_t word = uint32_t(bytes[i]) << 24 | uint32_t(bytes[i + 1]) << 16 |
                           uint32_t(bytes[i + 2]) << 8 | uint32_t(bytes[i + 3]);
-    if (word >= low && word <= high) {
-      found.push_back(uint32_t(address + i));
+    if (word >= kPointerLow && word < kPointerEnd) {
+      out.push_back({word, uint32_t(address + i)});
     }
+  }
+}
+
+std::vector<GuestPointer> PointersInto(const std::vector<GuestPointer>& sorted, uint32_t low,
+                                       uint32_t high, size_t limit) {
+  std::vector<GuestPointer> found;
+  auto it = std::lower_bound(sorted.begin(), sorted.end(), low,
+                             [](const GuestPointer& p, uint32_t v) { return p.value < v; });
+  for (; it != sorted.end() && it->value <= high && found.size() < limit; ++it) {
+    found.push_back(*it);
   }
   return found;
 }
