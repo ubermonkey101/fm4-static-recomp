@@ -25,8 +25,19 @@ struct Request {
   // kBindNode binds the HUD scene node named `event` (Rev 1 0x8299A810); the node requests
   // act on the last bound node: kReadNode logs its object's fields, kSetNodeProperty sets the
   // scene property named `event` (such as "opacity") to `fvalue` (Rev 1 0x822FECC0).
-  enum class Kind { kEvent, kRerunSetup, kBindNode, kReadNode, kSetNodeProperty } kind =
-      Kind::kEvent;
+  // kDiffEvent copies guest memory, sends `event` to `target` and logs the bytes it changed
+  // (over about four seconds); kRestoreDiff writes back their old values (`value`: the largest
+  // run to restore, 0 for all), kReapplyDiff the new ones.
+  enum class Kind {
+    kEvent,
+    kRerunSetup,
+    kBindNode,
+    kReadNode,
+    kSetNodeProperty,
+    kDiffEvent,
+    kRestoreDiff,
+    kReapplyDiff,
+  } kind = Kind::kEvent;
   Target target = Target::kHud;
   std::string event;
   uint32_t value = 0;

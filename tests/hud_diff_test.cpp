@@ -61,3 +61,36 @@ TEST_CASE("HUD diff indexes aligned big-endian pointers and finds those into a r
   CHECK(found[0].address == 0x1004);
   CHECK(PointersInto(index, 0x4185F000, 0x4185F810, 10).size() == 2);
 }
+
+using fm4_static_recomp::ChangedBytes;
+using fm4_static_recomp::DropUnsettled;
+using fm4_static_recomp::EventChanges;
+using fm4_static_recomp::GuestSnapshot;
+
+TEST_CASE("Event diff keeps the bytes the event changed, not the noisy ones", "[hud_diff]") {
+  const GuestSnapshot s0{{0x1000, {1, 2, 3, 4, 5, 6}}};
+  const GuestSnapshot s1{{0x1000, {1, 9, 3, 4, 5, 6}}};  // 0x1001 changes on its own
+  const auto noise = ChangedBytes(s0, s1);
+  const GuestSnapshot s2{{0x1000, {1, 8, 7, 7, 5, 0}}};  // the event: 0x1002-3 and 0x1005
+  auto runs = EventChanges(s1, s2, noise, 100);
+  REQUIRE(runs.size() == 2);
+  CHECK(runs[0].address == 0x1002);
+  CHECK(runs[0].before == std::vector<uint8_t>{3, 4});
+  CHECK(runs[0].after == std::vector<uint8_t>{7, 7});
+  CHECK(runs[1].address == 0x1005);
+
+  const GuestSnapshot s3{{0x1000, {1, 8, 7, 7, 5, 1}}};  // 0x1005 keeps changing
+  DropUnsettled(runs, s3);
+  REQUIRE(runs.size() == 1);
+  CHECK(runs[0].address == 0x1002);
+}
+
+TEST_CASE("Event diff treats bytes the earlier copy lacks as noise", "[hud_diff]") {
+  const GuestSnapshot s0{{0x1000, {1, 2}}};
+  const GuestSnapshot s1{{0x1000, {1, 2}}, {0x2000, {5}}};
+  const auto noise = ChangedBytes(s0, s1);
+  const GuestSnapshot s2{{0x1000, {1, 3}}, {0x2000, {6}}};
+  const auto runs = EventChanges(s1, s2, noise, 100);
+  REQUIRE(runs.size() == 1);
+  CHECK(runs[0].address == 0x1001);
+}

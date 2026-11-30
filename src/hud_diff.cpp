@@ -6,6 +6,89 @@
 
 namespace fm4_static_recomp {
 
+namespace {
+
+// The region of `snapshot` holding `address`, or null.
+const GuestRegion* RegionAt(const GuestSnapshot& snapshot, uint32_t address) {
+  auto it = std::upper_bound(snapshot.begin(), snapshot.end(), address,
+                             [](uint32_t a, const GuestRegion& r) { return a < r.address; });
+  if (it == snapshot.begin()) {
+    return nullptr;
+  }
+  --it;
+  return address - it->address < it->bytes.size() ? &*it : nullptr;
+}
+
+}  // namespace
+
+ChangeMask ChangedBytes(const GuestSnapshot& before, const GuestSnapshot& after) {
+  ChangeMask mask;
+  for (const GuestRegion& region : after) {
+    std::vector<bool>& flags = mask[region.address];
+    flags.assign(region.bytes.size(), true);
+    for (size_t i = 0; i < region.bytes.size();) {
+      const uint32_t address = region.address + uint32_t(i);
+      const GuestRegion* const old = RegionAt(before, address);
+      if (!old) {
+        ++i;
+        continue;
+      }
+      const size_t offset = address - old->address;
+      const size_t count = std::min(region.bytes.size() - i, old->bytes.size() - offset);
+      for (size_t k = 0; k < count; ++k) {
+        flags[i + k] = region.bytes[i + k] != old->bytes[offset + k];
+      }
+      i += count;
+    }
+  }
+  return mask;
+}
+
+std::vector<ByteRun> EventChanges(const GuestSnapshot& before, const GuestSnapshot& after,
+                                  const ChangeMask& noise, size_t limit) {
+  std::vector<ByteRun> runs;
+  for (const GuestRegion& region : before) {
+    const auto noisy = noise.find(region.address);
+    for (size_t i = 0; i < region.bytes.size(); ++i) {
+      const uint32_t address = region.address + uint32_t(i);
+      if (noisy == noise.end() || i >= noisy->second.size() || noisy->second[i]) {
+        continue;
+      }
+      const GuestRegion* const now = RegionAt(after, address);
+      if (!now) {
+        continue;
+      }
+      const uint8_t value = now->bytes[address - now->address];
+      if (value == region.bytes[i]) {
+        continue;
+      }
+      if (!runs.empty() && runs.back().address + runs.back().before.size() == address) {
+        runs.back().before.push_back(region.bytes[i]);
+        runs.back().after.push_back(value);
+        continue;
+      }
+      if (runs.size() == limit) {
+        return runs;
+      }
+      runs.push_back({address, {region.bytes[i]}, {value}});
+    }
+  }
+  return runs;
+}
+
+void DropUnsettled(std::vector<ByteRun>& runs, const GuestSnapshot& later) {
+  std::erase_if(runs, [&](const ByteRun& run) {
+    for (size_t i = 0; i < run.after.size(); ++i) {
+      const uint32_t address = run.address + uint32_t(i);
+      const GuestRegion* const region = RegionAt(later, address);
+      if (!region || region->bytes[address - region->address] != run.after[i]) {
+        return true;
+      }
+    }
+    return false;
+  });
+}
+
 std::vector<HudDiffChange> DiffSmallBytes(uint32_t address, std::span<const uint8_t> before,
                                           std::span<const uint8_t> after, size_t limit) {
   std::vector<HudDiffChange> changes;

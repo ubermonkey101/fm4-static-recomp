@@ -128,6 +128,22 @@ class HudModDialog : public rex::ui::ImGuiDialog {
       Queue({Request::Kind::kEvent, Target(target_), std::string(events[size_t(selected_)])});
     }
 
+    ImGui::SeparatorText("Memory diff of an event (hold still, about 4 s)");
+    if (ImGui::Button("Diff HIDE_TIMERS to HUD")) {
+      Queue({Request::Kind::kDiffEvent, Target::kHud, "HIDE_TIMERS"});
+    }
+    if (ImGui::Button("Restore all")) {
+      Queue({Request::Kind::kRestoreDiff, Target::kHud, {}, 0});
+    }
+    ImGui::SameLine();
+    if (ImGui::Button("Restore runs <= 4 bytes")) {
+      Queue({Request::Kind::kRestoreDiff, Target::kHud, {}, 4});
+    }
+    ImGui::SameLine();
+    if (ImGui::Button("Re-apply")) {
+      Queue({Request::Kind::kReapplyDiff, Target::kHud, {}, 0});
+    }
+
     ImGui::SeparatorText("Results");
     DrawList(g_results, "results", 120);
 

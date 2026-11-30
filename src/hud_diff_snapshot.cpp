@@ -31,10 +31,7 @@ constexpr uint64_t kFirst = 0x40000000;
 constexpr uint64_t kEnd = 0xA0000000;
 constexpr size_t kLogLimit = 300;
 
-struct Region {
-  uint32_t address;
-  std::vector<uint8_t> bytes;
-};
+using Region = GuestRegion;
 
 std::mutex g_mutex;
 std::vector<Region> g_regions;
@@ -49,17 +46,21 @@ bool Readable(DWORD protect) {
                      PAGE_EXECUTE_READWRITE | PAGE_EXECUTE_WRITECOPY)) != 0;
 }
 
-std::vector<Region> Snapshot() {
+std::vector<Region> Snapshot() { return SnapshotGuest(kFirst, kEnd); }
+
+}  // namespace
+
+GuestSnapshot SnapshotGuest(uint64_t first, uint64_t last) {
   const uint8_t* const membase = rex::system::kernel_state()->memory()->virtual_membase();
   std::vector<Region> regions;
-  uint64_t at = kFirst;
-  while (at < kEnd) {
+  uint64_t at = first;
+  while (at < last) {
     MEMORY_BASIC_INFORMATION info{};
     if (!VirtualQuery(membase + at, &info, sizeof(info))) {
       break;
     }
     const uint64_t start = uint64_t(static_cast<const uint8_t*>(info.BaseAddress) - membase);
-    const uint64_t end = std::min<uint64_t>(start + info.RegionSize, kEnd);
+    const uint64_t end = std::min<uint64_t>(start + info.RegionSize, last);
     if (info.State == MEM_COMMIT && Readable(info.Protect) && end > at) {
       const uint8_t* const host = membase + at;
       regions.push_back({uint32_t(at), std::vector<uint8_t>(host, host + (end - at))});
@@ -68,6 +69,8 @@ std::vector<Region> Snapshot() {
   }
   return regions;
 }
+
+namespace {
 
 // How far before a candidate the start of the object holding it may be, and how many pointer
 // hops lead back to the title's static data (0x82000000 to 0x9FFFFFFF), which is at the same
@@ -191,6 +194,7 @@ void HudDiffClose() {
   g_regions.shrink_to_fit();
 }
 #else
+GuestSnapshot SnapshotGuest(uint64_t, uint64_t) { return {}; }
 void HudDiffOpen() {}
 void HudDiffClose() {}
 #endif

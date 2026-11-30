@@ -775,6 +775,29 @@ constexpr uint32_t kSetNodeProperty = 0x822FECC0;
 uint32_t g_hud_mod_node = 0;
 uint32_t g_hud_mod_node_scene = 0;
 
+// The debug window's memory diff of an event: copy, wait, copy (bytes changing on their own),
+// send the event, wait for its animation, copy (the event's changes), wait, copy (drop what
+// still changes). Runs on the game thread, while driving.
+enum class DiffStage { kIdle, kNoise, kSettle, kCheck };
+constexpr uint64_t kDiffFirst = 0x00010000;  // the 64 KB page heap holds the scene objects
+constexpr uint64_t kDiffEnd = 0xA0000000;
+constexpr size_t kDiffRunLimit = 20000;
+constexpr size_t kDiffLogLimit = 3000;
+DiffStage g_diff_stage = DiffStage::kIdle;
+std::chrono::steady_clock::time_point g_diff_time;
+fm4_static_recomp::hudmod::Request g_diff_request;
+fm4_static_recomp::GuestSnapshot g_diff_copy;
+fm4_static_recomp::ChangeMask g_diff_noise;
+std::vector<fm4_static_recomp::ByteRun> g_diff_runs;
+
+std::string HexRun(const std::vector<uint8_t>& bytes) {
+  std::string text;
+  for (size_t i = 0; i < bytes.size() && i < 16; ++i) {
+    text += fmt::format("{:02X}", bytes[i]);
+  }
+  return bytes.size() > 16 ? text + ".." : text;
+}
+
 // The node's object, as the handle setters reach it: [[node + 4] + 0].
 uint32_t HudModNodeObject(const uint8_t* base) {
   if (!g_hud_mod_node) {
@@ -800,10 +823,61 @@ std::string HudModNodeFields(const uint8_t* base, uint32_t object) {
 }  // namespace
 
 namespace fm4_static_recomp {
+namespace {
+void HudModDiffStep(PPCContext& ctx, uint8_t* base, uint32_t stack) {
+  using namespace std::chrono_literals;
+  if (g_diff_stage == DiffStage::kIdle) {
+    return;
+  }
+  const auto now = std::chrono::steady_clock::now();
+  if (g_diff_stage == DiffStage::kNoise && now - g_diff_time >= 1s) {
+    GuestSnapshot copy = SnapshotGuest(kDiffFirst, kDiffEnd);
+    g_diff_noise = ChangedBytes(g_diff_copy, copy);
+    g_diff_copy = std::move(copy);
+    const hudmod::HudState state = hudmod::GetHudState();
+    if (!state.hud) {
+      hudmod::NoteResult("diff: no HUD seen yet");
+      g_diff_stage = DiffStage::kIdle;
+      g_diff_copy = {};
+      g_diff_noise = {};
+      return;
+    }
+    CallGuest(ctx, base, stack, kSendUiEvent, {state.hud, hudmod::UiEventHash(g_diff_request.event)});
+    hudmod::NoteResult(fmt::format("diff: sent {} to HUD {:08X}", g_diff_request.event, state.hud));
+    g_diff_stage = DiffStage::kSettle;
+    g_diff_time = std::chrono::steady_clock::now();
+  } else if (g_diff_stage == DiffStage::kSettle && now - g_diff_time >= 1500ms) {
+    const GuestSnapshot copy = SnapshotGuest(kDiffFirst, kDiffEnd);
+    g_diff_runs = EventChanges(g_diff_copy, copy, g_diff_noise, kDiffRunLimit);
+    g_diff_noise = {};
+    g_diff_copy = {};
+    hudmod::NoteResult(fmt::format("diff: {} runs changed, checking they stay for 1 s",
+                                   g_diff_runs.size()));
+    g_diff_stage = DiffStage::kCheck;
+    g_diff_time = std::chrono::steady_clock::now();
+  } else if (g_diff_stage == DiffStage::kCheck && now - g_diff_time >= 1s) {
+    DropUnsettled(g_diff_runs, SnapshotGuest(kDiffFirst, kDiffEnd));
+    size_t bytes = 0;
+    for (size_t i = 0; i < g_diff_runs.size(); ++i) {
+      const ByteRun& run = g_diff_runs[i];
+      bytes += run.before.size();
+      if (i < kDiffLogLimit) {
+        REXLOG_INFO("HUD mod diff: {:08X} +{} {} -> {}", run.address, run.before.size(),
+                    HexRun(run.before), HexRun(run.after));
+      }
+    }
+    hudmod::NoteResult(fmt::format("diff done: {} runs ({} bytes) stayed changed; in runtime.log",
+                                   g_diff_runs.size(), bytes));
+    g_diff_stage = DiffStage::kIdle;
+  }
+}
+}  // namespace
+
 void HudModPump(PPCContext& ctx, uint8_t* base, uint32_t stack) {
   if (input::CurrentInputContext() != input::InputContext::kDriving) {
     return;
   }
+  HudModDiffStep(ctx, base, stack);
   for (const hudmod::Request& request : hudmod::TakeRequests()) {
     const hudmod::HudState state = hudmod::GetHudState();
     if (!state.hud) {
@@ -849,6 +923,41 @@ void HudModPump(PPCContext& ctx, uint8_t* base, uint32_t stack) {
     if (request.kind == hudmod::Request::Kind::kRerunSetup) {
       CallGuest(ctx, base, stack, kHudComponentsSetup, {state.hud, state.setup_r4, state.setup_r5});
       hudmod::NoteResult(fmt::format("re-ran the components' setup on HUD {:08X}", state.hud));
+      continue;
+    }
+    if (request.kind == hudmod::Request::Kind::kDiffEvent) {
+      if (g_diff_stage != DiffStage::kIdle) {
+        hudmod::NoteResult("a diff is already running");
+        continue;
+      }
+      g_diff_request = request;
+      g_diff_copy = SnapshotGuest(kDiffFirst, kDiffEnd);
+      g_diff_stage = DiffStage::kNoise;
+      g_diff_time = std::chrono::steady_clock::now();
+      g_diff_runs.clear();
+      size_t bytes = 0;
+      for (const GuestRegion& region : g_diff_copy) {
+        bytes += region.bytes.size();
+      }
+      hudmod::NoteResult(fmt::format("diff: copied {} MB, watching for noise for 1 s", bytes >> 20));
+      continue;
+    }
+    if (request.kind == hudmod::Request::Kind::kRestoreDiff ||
+        request.kind == hudmod::Request::Kind::kReapplyDiff) {
+      const bool restore = request.kind == hudmod::Request::Kind::kRestoreDiff;
+      size_t runs = 0;
+      size_t bytes = 0;
+      for (const ByteRun& run : g_diff_runs) {
+        if (restore && request.value && run.before.size() > request.value) {
+          continue;
+        }
+        const std::vector<uint8_t>& values = restore ? run.before : run.after;
+        std::memcpy(base + run.address, values.data(), values.size());
+        ++runs;
+        bytes += values.size();
+      }
+      hudmod::NoteResult(fmt::format("{} {} runs ({} bytes) of {}", restore ? "restored" : "re-applied",
+                                     runs, bytes, g_diff_runs.size()));
       continue;
     }
     uint32_t target = state.hud;

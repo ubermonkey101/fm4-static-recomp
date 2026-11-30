@@ -56,6 +56,36 @@ void CollectPointers(uint32_t address, std::span<const uint8_t> bytes,
 std::vector<GuestPointer> PointersInto(const std::vector<GuestPointer>& sorted, uint32_t low,
                                        uint32_t high, size_t limit);
 
+// A copy of guest memory: committed, readable ranges, sorted by address.
+struct GuestRegion {
+  uint32_t address;
+  std::vector<uint8_t> bytes;
+};
+using GuestSnapshot = std::vector<GuestRegion>;
+
+// Copies the committed, readable guest memory in [first, end) (Windows; empty elsewhere).
+GuestSnapshot SnapshotGuest(uint64_t first, uint64_t end);
+
+// Which bytes of `after` differ from `before`, a flag per byte of each of after's regions (by
+// region address). Bytes `before` has no copy of count as changed.
+using ChangeMask = std::map<uint32_t, std::vector<bool>>;
+ChangeMask ChangedBytes(const GuestSnapshot& before, const GuestSnapshot& after);
+
+// A run of adjacent bytes an event changed.
+struct ByteRun {
+  uint32_t address;
+  std::vector<uint8_t> before;
+  std::vector<uint8_t> after;
+};
+
+// The bytes that changed from `before` to `after` and are not flagged in `noise` (a mask of
+// `before`'s regions: bytes that changed on their own just before), as runs, at most `limit`.
+std::vector<ByteRun> EventChanges(const GuestSnapshot& before, const GuestSnapshot& after,
+                                  const ChangeMask& noise, size_t limit);
+
+// Drops the runs whose bytes in `later` are no longer what the event left (still changing).
+void DropUnsettled(std::vector<ByteRun>& runs, const GuestSnapshot& later);
+
 // Copies the committed, readable guest memory at the screen's opening.
 void HudDiffOpen();
 // Compares with the copy and logs the candidates.
