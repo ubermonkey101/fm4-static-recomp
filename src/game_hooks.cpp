@@ -1475,13 +1475,16 @@ void Fm4HudOptionsApply(PPCRegister& r3) {
 // A guest call stack at a function's entry: the return address, then each caller's saved
 // link register (at back chain - 8).
 std::string GuestCallers(const PPCContext& ctx, const uint8_t* base, uint32_t r1) {
+  // Frames only go up the stack; the top frame's back chain may point past the stack's end,
+  // into unmapped memory, so every word is checked before it is read.
   std::string callers = fmt::format("{:08X}", uint32_t(ctx.lr));
   uint32_t frame = r1;
-  for (int i = 0; i < 12 && frame; ++i) {
-    frame = LoadGuestWord(base, frame);
-    if (!frame) {
+  for (int i = 0; i < 12 && fm4_static_recomp::GuestWordReadable(frame); ++i) {
+    const uint32_t next = LoadGuestWord(base, frame);
+    if (next <= frame || !fm4_static_recomp::GuestWordReadable(next - 8)) {
       break;
     }
+    frame = next;
     callers += fmt::format(" {:08X}", LoadGuestWord(base, frame - 8));
   }
   return callers;

@@ -63,6 +63,9 @@ struct GuestRegion {
 };
 using GuestSnapshot = std::vector<GuestRegion>;
 
+// Whether the guest word at `address` is committed and readable (always true off Windows).
+bool GuestWordReadable(uint32_t address);
+
 // Copies the committed, readable guest memory in [first, end) (Windows; empty elsewhere).
 GuestSnapshot SnapshotGuest(uint64_t first, uint64_t end);
 

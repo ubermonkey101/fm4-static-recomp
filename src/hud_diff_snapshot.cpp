@@ -50,6 +50,16 @@ std::vector<Region> Snapshot() { return SnapshotGuest(kFirst, kEnd); }
 
 }  // namespace
 
+bool GuestWordReadable(uint32_t address) {
+  const uint8_t* const host = rex::system::kernel_state()->memory()->virtual_membase() + address;
+  MEMORY_BASIC_INFORMATION info{};
+  if (!VirtualQuery(host, &info, sizeof(info)) || info.State != MEM_COMMIT ||
+      !Readable(info.Protect)) {
+    return false;
+  }
+  return host + 4 <= static_cast<const uint8_t*>(info.BaseAddress) + info.RegionSize;
+}
+
 GuestSnapshot SnapshotGuest(uint64_t first, uint64_t last) {
   const uint8_t* const membase = rex::system::kernel_state()->memory()->virtual_membase();
   std::vector<Region> regions;
@@ -194,6 +204,7 @@ void HudDiffClose() {
   g_regions.shrink_to_fit();
 }
 #else
+bool GuestWordReadable(uint32_t) { return true; }
 GuestSnapshot SnapshotGuest(uint64_t, uint64_t) { return {}; }
 void HudDiffOpen() {}
 void HudDiffClose() {}
