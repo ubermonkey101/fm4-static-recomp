@@ -651,7 +651,8 @@ registers = ["r3", "r31"]
 [[midasm_hook]]
 address = 0x82645130
 name = "Fm4HudComponentsSetup"
-registers = ["r3", "r4", "r5"]
+context = true
+registers = ["r1", "r3", "r4", "r5"]
 
 # The UI event send every control's goes through (r3 = the scene, r4 = the event name's
 # hash), logged when the debug window asks.

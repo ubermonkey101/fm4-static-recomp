@@ -1287,10 +1287,23 @@ void Fm4HudOptionsApply(PPCRegister& r3) {
 }
 
 // The HUD components' setup's entry (Rev 1): the HUD and its arguments, for the debug window.
-void Fm4HudComponentsSetup(PPCRegister& r3, PPCRegister& r4, PPCRegister& r5) {
+void Fm4HudComponentsSetup(PPCContext& ctx, uint8_t* base, PPCRegister& r1, PPCRegister& r3,
+                           PPCRegister& r4, PPCRegister& r5) {
   FM4_HOOK_CENSUS();
   fm4_static_recomp::hudmod::SetHudState({r3.u32, r4.u32, r5.u32});
-  REXLOG_INFO("HUD components' setup: HUD {:08X} ({:08X}, {:08X})", r3.u32, r4.u32, r5.u32);
+  // Who rebuilt the HUD's scene and called this: the return address, then each caller's
+  // saved link register (at back chain - 8), for the debug window's show.
+  std::string callers = fmt::format("{:08X}", uint32_t(ctx.lr));
+  uint32_t frame = r1.u32;
+  for (int i = 0; i < 10 && frame; ++i) {
+    frame = LoadGuestWord(base, frame);
+    if (!frame) {
+      break;
+    }
+    callers += fmt::format(" {:08X}", LoadGuestWord(base, frame - 8));
+  }
+  REXLOG_INFO("HUD components' setup: HUD {:08X} ({:08X}, {:08X}) scene {:08X}, called from {}",
+              r3.u32, r4.u32, r5.u32, LoadGuestWord(base, r3.u32 + 84), callers);
 }
 
 // Every UI event the game sends (Rev 1 0x822B1D58: scene, name hash), when the debug window
