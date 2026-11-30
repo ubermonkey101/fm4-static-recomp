@@ -797,7 +797,8 @@ void HudModPump(PPCContext& ctx, uint8_t* base, uint32_t stack) {
       continue;
     }
     CallGuest(ctx, base, stack, kSendUiEvent, {target, hudmod::UiEventHash(request.event)});
-    hudmod::NoteResult(fmt::format("sent {} to {} {:08X}", request.event, target_name, target));
+    hudmod::NoteResult(fmt::format("sent {} to {} {:08X} (scene {:08X})", request.event,
+                                   target_name, target, LoadGuestWord(base, target + 84)));
   }
 }
 }  // namespace fm4_static_recomp

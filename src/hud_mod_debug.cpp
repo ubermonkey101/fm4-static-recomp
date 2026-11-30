@@ -16,6 +16,8 @@
 #include "input/input_context.h"
 
 REXCVAR_DECLARE(int32_t, fm4_hud_timers_force);
+REXCVAR_DEFINE_BOOL(fm4_hud_mod_log_events, false, "Forza Motorsport 4",
+                    "Diagnostics: the HUD mod debug window's UI event log starts on");
 
 namespace fm4_static_recomp::hudmod {
 
@@ -102,7 +104,7 @@ class HudModDialog : public rex::ui::ImGuiDialog {
     DrawList(g_results, "results", 120);
 
     ImGui::SeparatorText("UI events the game sends");
-    bool log_events = g_log_events.load(std::memory_order_relaxed);
+    bool log_events = EventLogEnabled();
     if (ImGui::Checkbox("Log them (also to runtime.log)", &log_events)) {
       g_log_events.store(log_events, std::memory_order_relaxed);
     }
@@ -160,7 +162,9 @@ void NoteResult(std::string text) {
   Push(g_results, std::move(text));
 }
 
-bool EventLogEnabled() { return g_log_events.load(std::memory_order_relaxed); }
+bool EventLogEnabled() {
+  return g_log_events.load(std::memory_order_relaxed) || REXCVAR_GET(fm4_hud_mod_log_events);
+}
 
 void NoteGameEvent(uint32_t scene, uint32_t hash) {
   const std::string_view name = UiEventName(hash);
