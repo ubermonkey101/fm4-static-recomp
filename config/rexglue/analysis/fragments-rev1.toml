@@ -681,3 +681,17 @@ address = 0x829878A8
 name = "Fm4ScreenActivated"
 context = true
 registers = ["r1", "r3"]
+
+# The UI system's screen creation (sub_829920A8: r3 = the UI manager, r4 = the screen's
+# description, r5, r6), and the layer processor storing the screen it created in its layer
+# node (after stw r29,12(r30) in sub_8239AB30; r31 = the layer). The HUD mod's debug window
+# replays both to rebuild the race HUD screen as resuming from pause does.
+[[midasm_hook]]
+address = 0x829920A8
+name = "Fm4UiCreateScreen"
+registers = ["r3", "r4", "r5", "r6"]
+
+[[midasm_hook]]
+address = 0x8239ADBC
+name = "Fm4UiLayerScreenStored"
+registers = ["r29", "r30", "r31"]

@@ -129,6 +129,11 @@ class HudModDialog : public rex::ui::ImGuiDialog {
       Queue({Request::Kind::kEvent, Target(target_), std::string(events[size_t(selected_)])});
     }
 
+    ImGui::SeparatorText("Rebuild");
+    if (ImGui::Button("Rebuild the HUD screen (as resuming does)")) {
+      Queue({Request::Kind::kRebuildHudScreen, Target::kHud, {}});
+    }
+
     ImGui::SeparatorText("Panel elements: opacity / scale.x");
     for (const char* node : {"GROUP_LIST", "GROUP_LINE_1", "TEXT_LINE_1", "PlaceBlock",
                              "TEXT_PLACE", "LINE_END", "EndConditionBlock", "RaceModeHuds",

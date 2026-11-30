@@ -775,6 +775,24 @@ constexpr uint32_t kSetNodeProperty = 0x822FECC0;
 uint32_t g_hud_mod_node = 0;
 uint32_t g_hud_mod_node_scene = 0;
 
+// The race HUD screen as the game last created it, for the debug window's rebuild: the UI
+// manager, the arguments of its creation (sub_829920A8), the screen, and its layer and the
+// layer node word holding it.
+constexpr uint32_t kRemoveScreen = 0x82993648;  // (UI manager, screen, 0), Rev 1
+constexpr uint32_t kCreateScreen = 0x829920A8;  // (UI manager, description, r5, r6) -> screen
+constexpr uint32_t kNotifyLayerScreen = 0x8299A940;  // (layer, screen id, 0), Rev 1
+struct UiCreateArgs {
+  uint32_t manager = 0;
+  uint32_t description = 0;
+  uint32_t r5 = 0;
+  uint32_t r6 = 0;
+};
+UiCreateArgs g_last_create;
+UiCreateArgs g_hud_create;
+uint32_t g_hud_screen = 0;
+uint32_t g_hud_layer = 0;
+uint32_t g_hud_slot = 0;
+
 // The debug window's memory diff of an event: copy, wait, copy (bytes changing on their own),
 // send the event, wait for its animation, copy (the event's changes), wait, copy (drop what
 // still changes). Runs on the game thread, while driving.
@@ -932,6 +950,34 @@ void HudModPump(PPCContext& ctx, uint8_t* base, uint32_t stack) {
     if (request.kind == hudmod::Request::Kind::kRerunSetup) {
       CallGuest(ctx, base, stack, kHudComponentsSetup, {state.hud, state.setup_r4, state.setup_r5});
       hudmod::NoteResult(fmt::format("re-ran the components' setup on HUD {:08X}", state.hud));
+      continue;
+    }
+    if (request.kind == hudmod::Request::Kind::kRebuildHudScreen) {
+      const uint32_t old_screen = g_hud_screen;
+      if (!old_screen || !g_hud_create.manager || !g_hud_slot ||
+          LoadGuestWord(base, g_hud_slot) != old_screen) {
+        hudmod::NoteResult(fmt::format(
+            "rebuild: not ready (screen {:08X}, manager {:08X}, slot {:08X} holds {:08X})",
+            old_screen, g_hud_create.manager, g_hud_slot,
+            g_hud_slot ? LoadGuestWord(base, g_hud_slot) : 0));
+        continue;
+      }
+      const UiCreateArgs args = g_hud_create;
+      const uint32_t slot = g_hud_slot;
+      const uint32_t layer = g_hud_layer;
+      REXLOG_INFO("HUD mod: rebuild: removing screen {:08X}", old_screen);
+      CallGuest(ctx, base, stack, kRemoveScreen, {args.manager, old_screen, 0});
+      const uint32_t new_screen = CallGuest(ctx, base, stack, kCreateScreen,
+                                            {args.manager, args.description, args.r5, args.r6});
+      if (new_screen) {
+        StoreGuestWord(base + slot, new_screen);
+        const uint32_t id = uint32_t(base[new_screen + 12]) << 8 | base[new_screen + 13];
+        CallGuest(ctx, base, stack, kNotifyLayerScreen, {layer, id, 0});
+        g_hud_slot = slot;
+        g_hud_layer = layer;
+      }
+      hudmod::NoteResult(fmt::format("rebuild: removed {:08X}, created {:08X}", old_screen,
+                                     new_screen));
       continue;
     }
     if (request.kind == hudmod::Request::Kind::kDiffEvent) {
@@ -1496,6 +1542,10 @@ constexpr uint32_t kHudScreenVtable = 0x820063BC;  // the race HUD screen (947_H
 // screen: logged, to find what rebuilds the HUD's scene on unpause.
 void Fm4HudScreenCreated(PPCContext& ctx, uint8_t* base, PPCRegister& r1, PPCRegister& r3) {
   FM4_HOOK_CENSUS();
+  g_hud_screen = r3.u32;
+  g_hud_create = g_last_create;
+  REXLOG_INFO("HUD screen creation args: manager {:08X} description {:08X} ({:08X}, {:08X})",
+              g_hud_create.manager, g_hud_create.description, g_hud_create.r5, g_hud_create.r6);
   REXLOG_INFO("HUD screen created at {:08X}, called from {}", r3.u32,
               GuestCallers(ctx, base, r1.u32));
 }
@@ -1504,6 +1554,21 @@ void Fm4HudScreenOther(PPCContext& ctx, uint8_t* base, PPCRegister& r1, PPCRegis
   FM4_HOOK_CENSUS();
   REXLOG_INFO("HUD screen sub_824BC738 on {:08X} (vtable {:08X}), called from {}", r3.u32,
               LoadGuestWord(base, r3.u32), GuestCallers(ctx, base, r1.u32));
+}
+
+void Fm4UiCreateScreen(PPCRegister& r3, PPCRegister& r4, PPCRegister& r5, PPCRegister& r6) {
+  FM4_HOOK_CENSUS();
+  g_last_create = {r3.u32, r4.u32, r5.u32, r6.u32};
+}
+
+void Fm4UiLayerScreenStored(PPCRegister& r29, PPCRegister& r30, PPCRegister& r31) {
+  FM4_HOOK_CENSUS();
+  if (r29.u32 && r29.u32 == g_hud_screen) {
+    g_hud_slot = r30.u32 + 12;
+    g_hud_layer = r31.u32;
+    REXLOG_INFO("HUD screen {:08X} stored in layer {:08X} at {:08X}", r29.u32, r31.u32,
+                g_hud_slot);
+  }
 }
 
 void Fm4ScreenActivated(PPCContext& ctx, uint8_t* base, PPCRegister& r1, PPCRegister& r3) {

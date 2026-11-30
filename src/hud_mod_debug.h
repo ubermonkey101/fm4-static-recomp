@@ -39,6 +39,8 @@ struct Request {
     kReapplyDiff,
     // Binds the node named `node`, then sets its property `event` to `fvalue`.
     kSetNamedNodeProperty,
+    // Removes the race HUD screen and creates it again, as pausing and resuming do.
+    kRebuildHudScreen,
   } kind = Kind::kEvent;
   Target target = Target::kHud;
   std::string event;
