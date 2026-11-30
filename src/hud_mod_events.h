@@ -13,7 +13,7 @@ namespace fm4_static_recomp::hudmod {
 std::span<const std::string_view> HudSceneEvents();
 
 // The game's UI event name hash (Rev 1 0x822A27C0): h = h * 0x1003F + c over at most 100
-// characters (signed), the top bit cleared.
+// characters (signed) and the terminating zero, the top bit cleared.
 uint32_t UiEventHash(std::string_view name);
 
 // The HUD scene event with this hash, or empty.

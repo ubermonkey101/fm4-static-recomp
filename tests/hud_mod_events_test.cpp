@@ -6,11 +6,12 @@ using fm4_static_recomp::hudmod::UiEventHash;
 using fm4_static_recomp::hudmod::UiEventName;
 
 TEST_CASE("UI event hashes match the game's", "[hud_mod]") {
-  // The hashes the game's own hash function gave in a race log (Rev 1 0x822A27C0).
-  CHECK(UiEventHash("HIDE") == 0x3A213282u);
-  CHECK(UiEventHash("SHOW") == 0x39791DFDu);
-  CHECK(UiEventHash("HIDDEN") == 0x1873134Au);
-  CHECK(UiEventHash("HIDE_TIMERS") == 0x33111E8Bu);
+  // Hashes the game itself sent in a race (logged at Rev 1 0x822B1D58).
+  CHECK(UiEventHash("HIDE_TIMERS") == 0x2FC18435u);
+  CHECK(UiEventHash("SB_MODE_TIME") == 0x38E99227u);
+  CHECK(UiEventHash("HIDE") == 0x00AD6DFEu);
+  CHECK(UiEventHash("HIDDEN") == 0x179BBF36u);
+  CHECK(UiEventHash("SHOWN") == 0x519E02AFu);
   CHECK(UiEventHash("") == 0u);
 }
 

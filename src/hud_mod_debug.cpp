@@ -75,7 +75,7 @@ class HudModDialog : public rex::ui::ImGuiDialog {
     ImGui::RadioButton("Timers panel (+112)", &target_, int(Target::kTimers));
     ImGui::SameLine();
     ImGui::RadioButton("Minimap (+116)", &target_, int(Target::kMinimap));
-    for (const char* quick : {"SHOW", "HIDE", "HIDDEN", "HIDE_TIMERS", "SHOW_MAIN", "HIDE_MAIN"}) {
+    for (const char* quick : {"SHOWN", "SHOW", "HIDE", "HIDDEN", "HIDE_TIMERS", "SHOW_MAIN", "HIDE_MAIN"}) {
       if (ImGui::Button(quick)) {
         Queue({Request::Kind::kEvent, Target(target_), quick});
       }

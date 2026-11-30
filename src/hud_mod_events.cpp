@@ -9,7 +9,8 @@ namespace fm4_static_recomp::hudmod {
 namespace {
 
 constexpr std::string_view kEvents[] = {
-    "SHOW", "HIDE", "HIDDEN", "HIDE_TIMERS", "SHOW_MAIN", "HIDE_MAIN", "HIDE_PLACE",
+    "SHOW", "SHOWN", "HIDE", "HIDDEN", "HIDE_TIMERS", "SB_MODE_TIME", "SHOWTOTALTIME", "SHOWLIST",
+    "HIDETARGET", "BLURRED", "FOCUS", "SHOW_MAIN", "HIDE_MAIN", "HIDE_PLACE",
     "HIDE_SPLIT_TIMES", "HIDE_MINI_SCOREBOARD", "HIDE_MIRROR", "SB_LINES_1", "SB_LINES_2",
     "SB_LINES_3", "SB_LINES_4", "SB_LINES_5", "SB_SCORING", "SB_PENALTY", "SB_DRIFTING",
     "SB_BANK", "SB_LOSE", "SB_ICON_ON_1", "SB_ICON_ON_2", "SB_ICON_ON_3", "SB_ICON_ON_4",
@@ -32,9 +33,15 @@ constexpr std::string_view kEvents[] = {
 std::span<const std::string_view> HudSceneEvents() { return kEvents; }
 
 uint32_t UiEventHash(std::string_view name) {
+  // The game's loop adds each character after multiplying, the terminating zero included,
+  // and stops after 100 characters.
   uint32_t hash = 0;
-  for (size_t i = 0; i < name.size() && i < 100; ++i) {
+  size_t i = 0;
+  for (; i < name.size() && i < 100; ++i) {
     hash = hash * 0x1003Fu + uint32_t(int32_t(int8_t(name[i])));
+  }
+  if (i < 100) {
+    hash *= 0x1003Fu;
   }
   return hash & 0x7FFFFFFFu;
 }
