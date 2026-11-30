@@ -632,9 +632,16 @@ address = 0x82522F40
 name = "Fm4HudOptionsApply"
 registers = ["r3"]
 
-# In that pass, r3 = Options/Timers ("Lap time and position") just read; 0 sends
-# HIDE_MINI_SCOREBOARD.
+# In that pass, r3 = Options/Timers just read; 0 sends HIDE_MINI_SCOREBOARD (the
+# online mini scoreboard, not the lap time and position panel).
 [[midasm_hook]]
 address = 0x82523014
 name = "Fm4HudTimersOption"
+registers = ["r3"]
+
+# The HUD components' setup (sub_82645130): r3 = Options/Timers ("Lap time and
+# position") just read; 0 sends HIDE_TIMERS, which hides that panel.
+[[midasm_hook]]
+address = 0x82645634
+name = "Fm4HudTimersComponent"
 registers = ["r3"]

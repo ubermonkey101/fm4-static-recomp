@@ -1236,14 +1236,21 @@ void Fm4HudOptionsApply(PPCRegister& r3) {
   }
 }
 
-// Options/Timers as the options pass read it; fm4_hud_timers_force 0 or 1 replaces it.
-void Fm4HudTimersOption(PPCRegister& r3) {
+// Options/Timers as the HUD components' setup read it: 0 sends HIDE_TIMERS, the lap time
+// and position panel. fm4_hud_timers_force 0 or 1 replaces it.
+void Fm4HudTimersComponent(PPCRegister& r3) {
   FM4_HOOK_CENSUS();
   const int32_t force = REXCVAR_GET(fm4_hud_timers_force);
-  REXLOG_INFO("HUD Options/Timers read {} (force {})", r3.u32, force);
+  REXLOG_INFO("HUD components: Options/Timers read {} (force {})", r3.u32, force);
   if (force == 0 || force == 1) {
     r3.u64 = uint64_t(force);
   }
+}
+
+// Options/Timers as the options pass read it, for the online mini scoreboard: logged only.
+void Fm4HudTimersOption(PPCRegister& r3) {
+  FM4_HOOK_CENSUS();
+  REXLOG_INFO("HUD options pass: Options/Timers read {} (mini scoreboard, left as is)", r3.u32);
 }
 
 namespace {
