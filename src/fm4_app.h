@@ -9,6 +9,7 @@
 #include <chrono>
 #include <cstdlib>
 #include <filesystem>
+#include <fstream>
 #include <memory>
 #include <mutex>
 #include <span>
@@ -57,6 +58,7 @@
 #include "ui/graphics_page.h"
 #include "ui/guest_frame_stats.h"
 #include "ui/hostui/host_ui.h"
+#include "ui/hostui/ui_archive.h"
 #include "ui/hostui/ui_fonts.h"
 
 REXCVAR_DECLARE(std::string, fm4_config_root);
@@ -65,6 +67,8 @@ REXCVAR_DECLARE(std::string, fm4_dump_disc_shaders);
 REXCVAR_DECLARE(std::string, fm4_build_shader_cache);
 REXCVAR_DECLARE(std::string, fm4_shader_list_dir);
 REXCVAR_DECLARE(std::string, fm4_export_ui_fonts);
+REXCVAR_DECLARE(std::string, fm4_export_ui_members);
+REXCVAR_DECLARE(std::string, fm4_export_ui_filter);
 REXCVAR_DECLARE(bool, fm4_show_fps);
 REXCVAR_DECLARE(bool, controller_vibration);
 
@@ -127,7 +131,8 @@ class Fm4App final : public rex::ReXApp {
     const fm4_static_recomp::ToolMode mode = fm4_static_recomp::CurrentToolMode();
     if (mode == fm4_static_recomp::ToolMode::kInstall ||
         mode == fm4_static_recomp::ToolMode::kShaderCache ||
-        mode == fm4_static_recomp::ToolMode::kUiFonts) {
+        mode == fm4_static_recomp::ToolMode::kUiFonts ||
+        mode == fm4_static_recomp::ToolMode::kUiMembers) {
       config.gpu_plugin.clear();
       config.audio_factory = nullptr;
       config.tool_mode = true;
@@ -202,6 +207,35 @@ class Fm4App final : public rex::ReXApp {
       } else {
         REXLOG_ERROR("UI fonts: {}", error);
       }
+      return true;
+    }
+    if (fm4_static_recomp::CurrentToolMode() == fm4_static_recomp::ToolMode::kUiMembers) {
+      const std::filesystem::path out_dir = std::string(REXCVAR_GET(fm4_export_ui_members));
+      const std::string filter = REXCVAR_GET(fm4_export_ui_filter);
+      const auto archive =
+          fm4_static_recomp::hostui::UiArchive::Open(paths.game_data_root / "Media" / "UI.zip");
+      if (!archive) {
+        REXLOG_ERROR("UI members: cannot open UI.zip");
+        return true;
+      }
+      size_t written = 0;
+      for (const std::string& name : archive->MemberNames()) {
+        if (!filter.empty() && name.find(filter) == std::string::npos) {
+          continue;
+        }
+        const auto data = archive->Read(name);
+        if (!data) {
+          REXLOG_ERROR("UI members: cannot read {}", name);
+          continue;
+        }
+        const std::filesystem::path path = out_dir / name;
+        std::error_code ec;
+        std::filesystem::create_directories(path.parent_path(), ec);
+        std::ofstream file(path, std::ios::binary | std::ios::trunc);
+        file.write(reinterpret_cast<const char*>(data->data()), std::streamsize(data->size()));
+        written += file ? 1 : 0;
+      }
+      REXLOG_INFO("UI members: wrote {} to {}", written, out_dir.string());
       return true;
     }
     if (fm4_static_recomp::CurrentToolMode() == fm4_static_recomp::ToolMode::kNone &&

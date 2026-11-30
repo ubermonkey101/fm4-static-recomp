@@ -202,7 +202,8 @@ return_on_true = true
 [[midasm_hook]]
 address = 0x822F7D48
 name = "Fm4MainLoopStep"
-registers = ["r30", "f31"]
+context = true
+registers = ["r1", "r30", "f31"]
 
 # A car's update splits that step into ceil(step * CarPhysicsUpdateHz) substeps
 # (PhysicsSettings.ini, 359; 239 when r28 is set): r31 is the count, r30 the car.

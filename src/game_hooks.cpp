@@ -755,8 +755,75 @@ void ApplyPixelShaderConstantOverride() {
 }
 }  // namespace
 
-void Fm4MainLoopStep(PPCRegister& r30, PPCRegister& f31) {
+// HUD mod spike (Rev 1): the race HUD as its components' setup last saw it, and F5 to F8 to
+// send UI events to it and its timers component (the lap time and position panel), to find
+// the one that shows the panel again. Only while driving: the HUD is rebuilt after menus.
+#if defined(_WIN32)
+extern "C" __declspec(dllimport) short __stdcall GetAsyncKeyState(int key);
+#else
+static short GetAsyncKeyState(int) { return 0; }
+#endif
+namespace {
+constexpr int kVkF5 = 0x74;
+constexpr int kVkF6 = 0x75;
+constexpr int kVkF7 = 0x76;
+constexpr int kVkF8 = 0x77;
+std::atomic<uint32_t> g_hud{0};
+constexpr uint32_t kHudTimersComponent = 112;
+constexpr uint32_t kSendUiEvent = 0x823989C0;  // (control, event name hash), Rev 1
+
+// The game's event name hash (0x822A27C0): h = h * 0x1003F + c over at most 100 characters.
+uint32_t UiEventHash(std::string_view name) {
+  uint32_t hash = 0;
+  for (size_t i = 0; i < name.size() && i < 100; ++i) {
+    hash = hash * 0x1003Fu + uint32_t(int32_t(int8_t(name[i])));
+  }
+  return hash & 0x7FFFFFFFu;
+}
+}  // namespace
+
+namespace fm4_static_recomp {
+void HudEventKeys(PPCContext& ctx, uint8_t* base, uint32_t stack) {
+  struct Key {
+    int vk;
+    bool to_component;
+    const char* event;
+  };
+  static constexpr Key kKeys[] = {{kVkF5, false, "HIDE_TIMERS"},
+                                  {kVkF6, true, "SHOW"},
+                                  {kVkF7, true, "HIDE"},
+                                  {kVkF8, true, "HIDDEN"}};
+  static bool down[std::size(kKeys)] = {};
+  for (size_t i = 0; i < std::size(kKeys); ++i) {
+    const bool now = (GetAsyncKeyState(kKeys[i].vk) & 0x8000) != 0;
+    const bool pressed = now && !down[i];
+    down[i] = now;
+    if (!pressed) {
+      continue;
+    }
+    const uint32_t hud = g_hud.load(std::memory_order_relaxed);
+    if (!hud || input::CurrentInputContext() != input::InputContext::kDriving) {
+      REXLOG_INFO("HUD event {}: not sent (no HUD or not driving)", kKeys[i].event);
+      continue;
+    }
+    const uint32_t target =
+        kKeys[i].to_component ? LoadGuestWord(base, hud + kHudTimersComponent) : hud;
+    if (!target) {
+      REXLOG_INFO("HUD event {}: not sent (no timers component)", kKeys[i].event);
+      continue;
+    }
+    const uint32_t hash = UiEventHash(kKeys[i].event);
+    CallGuest(ctx, base, stack, kSendUiEvent, {target, hash});
+    REXLOG_INFO("HUD event {} ({:08X}) sent to {} {:08X}", kKeys[i].event, hash,
+                kKeys[i].to_component ? "timers component" : "HUD", target);
+  }
+}
+}  // namespace fm4_static_recomp
+
+void Fm4MainLoopStep(PPCContext& ctx, uint8_t* base, PPCRegister& r1, PPCRegister& r30,
+                     PPCRegister& f31) {
   FM4_HOOK_CENSUS();
+  fm4_static_recomp::HudEventKeys(ctx, base, r1.u32);
   g_showroom_pending_ms.fetch_add(r30.u32, std::memory_order_relaxed);
   g_ui_pending_ms.fetch_add(r30.u32, std::memory_order_relaxed);
   if (!g_car_stepped.exchange(false, std::memory_order_relaxed) &&
@@ -1238,8 +1305,12 @@ void Fm4HudOptionsApply(PPCRegister& r3) {
 
 // Options/Timers as the HUD components' setup read it: 0 sends HIDE_TIMERS, the lap time
 // and position panel. fm4_hud_timers_force 0 or 1 replaces it.
-void Fm4HudTimersComponent(PPCRegister& r3) {
+void Fm4HudTimersComponent(PPCRegister& r3, PPCRegister& r31) {
   FM4_HOOK_CENSUS();
+  g_hud.store(r31.u32, std::memory_order_relaxed);
+  REXLOG_INFO("HUD components: HUD {:08X}, timers component {:08X}", r31.u32,
+              LoadGuestWord(rex::system::kernel_state()->memory()->virtual_membase(),
+                            r31.u32 + kHudTimersComponent));
   const int32_t force = REXCVAR_GET(fm4_hud_timers_force);
   REXLOG_INFO("HUD components: Options/Timers read {} (force {})", r3.u32, force);
   if (force == 0 || force == 1) {

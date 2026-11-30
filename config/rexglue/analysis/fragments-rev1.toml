@@ -644,4 +644,4 @@ registers = ["r3"]
 [[midasm_hook]]
 address = 0x82645634
 name = "Fm4HudTimersComponent"
-registers = ["r3"]
+registers = ["r3", "r31"]
