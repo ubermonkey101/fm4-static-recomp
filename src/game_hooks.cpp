@@ -778,7 +778,6 @@ uint32_t g_hud_mod_node_scene = 0;
 // The race HUD screen as the game last created it, for the debug window's rebuild: the UI
 // manager, the arguments of its creation (sub_829920A8), the screen, and its layer and the
 // layer node word holding it.
-constexpr uint32_t kRemoveScreen = 0x82993648;  // (UI manager, screen, 0), Rev 1
 constexpr uint32_t kCreateScreen = 0x829920A8;  // (UI manager, description, r5, r6) -> screen
 constexpr uint32_t kNotifyLayerScreen = 0x8299A940;  // (layer, screen id, 0), Rev 1
 struct UiCreateArgs {
@@ -792,6 +791,10 @@ UiCreateArgs g_hud_create;
 uint32_t g_hud_screen = 0;
 uint32_t g_hud_layer = 0;
 uint32_t g_hud_slot = 0;
+// Set by the debug window's rebuild; the UI update's hooks do it: 1 = mark the screen for the
+// removal pass, 2 = marked, create it again after the pass.
+int g_hud_rebuild = 0;
+uint32_t g_hud_rebuild_old = 0;
 
 // The debug window's memory diff of an event: copy, wait, copy (bytes changing on their own),
 // send the event, wait for its animation, copy (the event's changes), wait, copy (drop what
@@ -962,22 +965,10 @@ void HudModPump(PPCContext& ctx, uint8_t* base, uint32_t stack) {
             g_hud_slot ? LoadGuestWord(base, g_hud_slot) : 0));
         continue;
       }
-      const UiCreateArgs args = g_hud_create;
-      const uint32_t slot = g_hud_slot;
-      const uint32_t layer = g_hud_layer;
-      REXLOG_INFO("HUD mod: rebuild: removing screen {:08X}", old_screen);
-      CallGuest(ctx, base, stack, kRemoveScreen, {args.manager, old_screen, 0});
-      const uint32_t new_screen = CallGuest(ctx, base, stack, kCreateScreen,
-                                            {args.manager, args.description, args.r5, args.r6});
-      if (new_screen) {
-        StoreGuestWord(base + slot, new_screen);
-        const uint32_t id = uint32_t(base[new_screen + 12]) << 8 | base[new_screen + 13];
-        CallGuest(ctx, base, stack, kNotifyLayerScreen, {layer, id, 0});
-        g_hud_slot = slot;
-        g_hud_layer = layer;
-      }
-      hudmod::NoteResult(fmt::format("rebuild: removed {:08X}, created {:08X}", old_screen,
-                                     new_screen));
+      g_hud_rebuild_old = old_screen;
+      g_hud_rebuild = 1;
+      hudmod::NoteResult(fmt::format("rebuild: screen {:08X} goes at the next UI update",
+                                     old_screen));
       continue;
     }
     if (request.kind == hudmod::Request::Kind::kDiffEvent) {
@@ -1569,6 +1560,45 @@ void Fm4UiLayerScreenStored(PPCRegister& r29, PPCRegister& r30, PPCRegister& r31
     REXLOG_INFO("HUD screen {:08X} stored in layer {:08X} at {:08X}", r29.u32, r31.u32,
                 g_hud_slot);
   }
+}
+
+void Fm4UiBeforeRemovalPass(PPCRegister& r31) {
+  FM4_HOOK_CENSUS();
+  if (g_hud_rebuild != 1) {
+    return;
+  }
+  if (r31.u32 != g_hud_create.manager || g_hud_screen != g_hud_rebuild_old) {
+    REXLOG_INFO("HUD mod: rebuild dropped (manager {:08X}, screen {:08X})", r31.u32,
+                g_hud_screen);
+    g_hud_rebuild = 0;
+    return;
+  }
+  uint8_t* const base = rex::system::kernel_state()->memory()->virtual_membase();
+  base[g_hud_rebuild_old + 77] = 1;
+  g_hud_rebuild = 2;
+  REXLOG_INFO("HUD mod: rebuild: screen {:08X} marked for the removal pass", g_hud_rebuild_old);
+}
+
+void Fm4UiAfterRemovalPass(PPCContext& ctx, uint8_t* base, PPCRegister& r1, PPCRegister& r31) {
+  FM4_HOOK_CENSUS();
+  if (g_hud_rebuild != 2) {
+    return;
+  }
+  g_hud_rebuild = 0;
+  const UiCreateArgs args = g_hud_create;
+  const uint32_t slot = g_hud_slot;
+  const uint32_t layer = g_hud_layer;
+  const uint32_t new_screen = CallGuest(ctx, base, r1.u32, kCreateScreen,
+                                        {args.manager, args.description, args.r5, args.r6});
+  if (new_screen) {
+    StoreGuestWord(base + slot, new_screen);
+    const uint32_t id = uint32_t(base[new_screen + 12]) << 8 | base[new_screen + 13];
+    CallGuest(ctx, base, r1.u32, kNotifyLayerScreen, {layer, id, 0});
+    g_hud_slot = slot;
+    g_hud_layer = layer;
+  }
+  fm4_static_recomp::hudmod::NoteResult(fmt::format("rebuild: removed {:08X}, created {:08X}",
+                                                    g_hud_rebuild_old, new_screen));
 }
 
 void Fm4ScreenActivated(PPCContext& ctx, uint8_t* base, PPCRegister& r1, PPCRegister& r3) {

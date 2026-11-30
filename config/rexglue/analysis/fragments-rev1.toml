@@ -695,3 +695,17 @@ registers = ["r3", "r4", "r5", "r6"]
 address = 0x8239ADBC
 name = "Fm4UiLayerScreenStored"
 registers = ["r29", "r30", "r31"]
+
+# The UI update (sub_82997298, r31 = the UI manager): just before its removal pass (which
+# removes the screens with byte +77 set) and just after it, before the layers create their
+# screens. The HUD mod's rebuild marks the race HUD screen before, and creates it again after.
+[[midasm_hook]]
+address = 0x8299731C
+name = "Fm4UiBeforeRemovalPass"
+registers = ["r31"]
+
+[[midasm_hook]]
+address = 0x82997324
+name = "Fm4UiAfterRemovalPass"
+context = true
+registers = ["r1", "r31"]
