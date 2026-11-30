@@ -1472,22 +1472,52 @@ void Fm4HudOptionsApply(PPCRegister& r3) {
   }
 }
 
-// The HUD components' setup's entry (Rev 1): the HUD and its arguments, for the debug window.
-void Fm4HudComponentsSetup(PPCContext& ctx, uint8_t* base, PPCRegister& r1, PPCRegister& r3,
-                           PPCRegister& r4, PPCRegister& r5) {
-  FM4_HOOK_CENSUS();
-  fm4_static_recomp::hudmod::SetHudState({r3.u32, r4.u32, r5.u32});
-  // Who rebuilt the HUD's scene and called this: the return address, then each caller's
-  // saved link register (at back chain - 8), for the debug window's show.
+// A guest call stack at a function's entry: the return address, then each caller's saved
+// link register (at back chain - 8).
+std::string GuestCallers(const PPCContext& ctx, const uint8_t* base, uint32_t r1) {
   std::string callers = fmt::format("{:08X}", uint32_t(ctx.lr));
-  uint32_t frame = r1.u32;
-  for (int i = 0; i < 10 && frame; ++i) {
+  uint32_t frame = r1;
+  for (int i = 0; i < 12 && frame; ++i) {
     frame = LoadGuestWord(base, frame);
     if (!frame) {
       break;
     }
     callers += fmt::format(" {:08X}", LoadGuestWord(base, frame - 8));
   }
+  return callers;
+}
+
+constexpr uint32_t kHudScreenVtable = 0x820063BC;  // the race HUD screen (947_HUD), Rev 1
+
+// The race HUD screen's constructor and sub_824BC738 (Rev 1), and screen activation for that
+// screen: logged, to find what rebuilds the HUD's scene on unpause.
+void Fm4HudScreenCreated(PPCContext& ctx, uint8_t* base, PPCRegister& r1, PPCRegister& r3) {
+  FM4_HOOK_CENSUS();
+  REXLOG_INFO("HUD screen created at {:08X}, called from {}", r3.u32,
+              GuestCallers(ctx, base, r1.u32));
+}
+
+void Fm4HudScreenOther(PPCContext& ctx, uint8_t* base, PPCRegister& r1, PPCRegister& r3) {
+  FM4_HOOK_CENSUS();
+  REXLOG_INFO("HUD screen sub_824BC738 on {:08X} (vtable {:08X}), called from {}", r3.u32,
+              LoadGuestWord(base, r3.u32), GuestCallers(ctx, base, r1.u32));
+}
+
+void Fm4ScreenActivated(PPCContext& ctx, uint8_t* base, PPCRegister& r1, PPCRegister& r3) {
+  FM4_HOOK_CENSUS();
+  const uint32_t vtable = LoadGuestWord(base, r3.u32);
+  REXLOG_INFO("screen activated: {:08X} vtable {:08X}{} scene {:08X} +92 {:08X}, called from {}",
+              r3.u32, vtable, vtable == kHudScreenVtable ? " (race HUD)" : "",
+              LoadGuestWord(base, r3.u32 + 8), LoadGuestWord(base, r3.u32 + 92),
+              GuestCallers(ctx, base, r1.u32));
+}
+
+// The HUD components' setup's entry (Rev 1): the HUD and its arguments, for the debug window.
+void Fm4HudComponentsSetup(PPCContext& ctx, uint8_t* base, PPCRegister& r1, PPCRegister& r3,
+                           PPCRegister& r4, PPCRegister& r5) {
+  FM4_HOOK_CENSUS();
+  fm4_static_recomp::hudmod::SetHudState({r3.u32, r4.u32, r5.u32});
+  const std::string callers = GuestCallers(ctx, base, r1.u32);
   REXLOG_INFO("HUD components' setup: HUD {:08X} ({:08X}, {:08X}) scene {:08X}, called from {}",
               r3.u32, r4.u32, r5.u32, LoadGuestWord(base, r3.u32 + 84), callers);
 }

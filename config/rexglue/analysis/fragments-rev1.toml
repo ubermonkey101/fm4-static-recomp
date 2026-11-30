@@ -660,3 +660,24 @@ registers = ["r1", "r3", "r4", "r5"]
 address = 0x822B1D58
 name = "Fm4UiEventSent"
 registers = ["r3", "r4"]
+
+# The race HUD screen (947_HUD): its constructor's and sub_824BC738's entries (r3 = the
+# screen), and every screen's activation (sub_829878A8, r3 = the screen), logged with their
+# callers to find what rebuilds the HUD's scene when the game unpauses.
+[[midasm_hook]]
+address = 0x824BC678
+name = "Fm4HudScreenCreated"
+context = true
+registers = ["r1", "r3"]
+
+[[midasm_hook]]
+address = 0x824BC738
+name = "Fm4HudScreenOther"
+context = true
+registers = ["r1", "r3"]
+
+[[midasm_hook]]
+address = 0x829878A8
+name = "Fm4ScreenActivated"
+context = true
+registers = ["r1", "r3"]
