@@ -298,7 +298,7 @@ registers = ["r3"]
 # CHudOptions constructor
 [[midasm_hook]]
 address = 0x824B0008
-name = "Fm4RaceSubmenuSceneCreated"
+name = "Fm4HudOptionsCreated"
 registers = ["r3"]
 
 # CPhotoModeIngame constructor
@@ -328,7 +328,7 @@ registers = ["r3"]
 # CHudOptions deleting destructor
 [[midasm_hook]]
 address = 0x824B0100
-name = "Fm4RaceMenuSceneDestroyed"
+name = "Fm4HudOptionsDestroyed"
 registers = ["r3"]
 
 # CPhotoModeIngame deleting destructor

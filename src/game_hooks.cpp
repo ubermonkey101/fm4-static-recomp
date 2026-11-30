@@ -39,6 +39,7 @@
 #include "custom_music.h"
 #include "car_dirt.h"
 #include "game_hooks.h"
+#include "hud_diff.h"
 #include "guest_addresses.h"
 #include "input/controller_layout.h"
 #include "input/input_context.h"
@@ -1205,6 +1206,20 @@ void Fm4RaceMenuSceneDestroyed(PPCRegister& r3) {
   FM4_HOOK_CENSUS();
   fm4_static_recomp::input::GameInputContext().RaceMenuSceneDestroyed(r3.u32);
   REXLOG_INFO("Race menu scene destroyed {:08X}", r3.u32);
+}
+
+// The race's HUD options screen: a race submenu, and under fm4_debug_hud_diff the guest
+// memory it changes.
+void Fm4HudOptionsCreated(PPCRegister& r3) {
+  FM4_HOOK_CENSUS();
+  Fm4RaceSubmenuSceneCreated(r3);
+  fm4_static_recomp::HudDiffOpen();
+}
+
+void Fm4HudOptionsDestroyed(PPCRegister& r3) {
+  FM4_HOOK_CENSUS();
+  fm4_static_recomp::HudDiffClose();
+  Fm4RaceMenuSceneDestroyed(r3);
 }
 
 namespace {
