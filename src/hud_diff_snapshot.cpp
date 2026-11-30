@@ -28,7 +28,7 @@ namespace {
 // them, not in the physical (GPU) ranges from 0xA0000000.
 constexpr uint64_t kFirst = 0x40000000;
 constexpr uint64_t kEnd = 0xA0000000;
-constexpr size_t kLogLimit = 4000;
+constexpr size_t kLogLimit = 300;
 
 struct Region {
   uint32_t address;
@@ -38,6 +38,7 @@ struct Region {
 std::mutex g_mutex;
 std::vector<Region> g_regions;
 int g_visit = 0;
+std::map<uint32_t, HudToggle> g_candidates;
 
 bool Readable(DWORD protect) {
   if (protect & (PAGE_GUARD | PAGE_NOACCESS)) {
@@ -107,7 +108,7 @@ void HudDiffClose() {
       const uint64_t end =
           std::min<uint64_t>(uint64_t(old_region.address) + old_region.bytes.size(),
                              uint64_t(new_region.address) + new_region.bytes.size());
-      if (start >= end || changes.size() >= kLogLimit) {
+      if (start >= end) {
         continue;
       }
       const auto before = std::span(old_region.bytes).subspan(start - old_region.address,
@@ -115,15 +116,18 @@ void HudDiffClose() {
       const auto after = std::span(new_region.bytes).subspan(start - new_region.address,
                                                              end - start);
       std::vector<HudDiffChange> found =
-          DiffSmallBytes(uint32_t(start), before, after, kLogLimit - changes.size());
+          DiffSmallBytes(uint32_t(start), before, after, SIZE_MAX);
       changes.insert(changes.end(), found.begin(), found.end());
     }
   }
-  REXLOG_INFO("HUD diff {}: closed, {} candidate bytes{}", g_visit, changes.size(),
-              changes.size() >= kLogLimit ? " (log limit reached)" : "");
-  for (const HudDiffChange& change : changes) {
-    REXLOG_INFO("HUD diff {}: {:08X} {:02X} -> {:02X}", g_visit, change.address, change.before,
-                change.after);
+  NarrowToggles(g_candidates, changes, g_visit == 1);
+  REXLOG_INFO("HUD diff {}: closed, {} bytes changed, {} toggled on every visit so far", g_visit,
+              changes.size(), g_candidates.size());
+  if (g_candidates.size() <= kLogLimit) {
+    for (const auto& [address, toggle] : g_candidates) {
+      REXLOG_INFO("HUD diff {}: {:08X} {:02X} -> {:02X}", g_visit, address, toggle.before,
+                  toggle.after);
+    }
   }
   g_regions.clear();
   g_regions.shrink_to_fit();

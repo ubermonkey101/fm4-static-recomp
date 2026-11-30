@@ -20,4 +20,24 @@ std::vector<HudDiffChange> DiffSmallBytes(uint32_t address, std::span<const uint
   return changes;
 }
 
+void NarrowToggles(std::map<uint32_t, HudToggle>& candidates,
+                   const std::vector<HudDiffChange>& changes, bool first_visit) {
+  if (first_visit) {
+    candidates.clear();
+    for (const HudDiffChange& change : changes) {
+      candidates[change.address] = {change.before, change.after};
+    }
+    return;
+  }
+  std::map<uint32_t, HudToggle> kept;
+  for (const HudDiffChange& change : changes) {
+    const auto it = candidates.find(change.address);
+    if (it != candidates.end() && change.before == it->second.after &&
+        change.after == it->second.before) {
+      kept[change.address] = {change.before, change.after};
+    }
+  }
+  candidates = std::move(kept);
+}
+
 }  // namespace fm4_static_recomp
