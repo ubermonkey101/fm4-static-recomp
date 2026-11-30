@@ -765,6 +765,35 @@ constexpr uint32_t kHudTimersComponent = 112;
 constexpr uint32_t kHudMinimapComponent = 116;
 constexpr uint32_t kSendUiEvent = 0x823989C0;       // (control, event name hash), Rev 1
 constexpr uint32_t kHudComponentsSetup = 0x82645130;  // (HUD, r4, r5), Rev 1
+constexpr uint32_t kBindSceneNode = 0x8299A810;  // (control, name, handle) -> bound, Rev 1
+constexpr uint32_t kSetNodeInt = 0x82999410;     // (handle, value): node +244, +281 = 1, Rev 1
+
+// The node the debug window last bound: a 12-byte handle, +4 the node, +8 the scene.
+uint32_t g_hud_mod_node = 0;
+uint32_t g_hud_mod_node_scene = 0;
+
+// The node's object, as the handle setters reach it: [[node + 4] + 0].
+uint32_t HudModNodeObject(const uint8_t* base) {
+  if (!g_hud_mod_node) {
+    return 0;
+  }
+  const uint32_t inner = LoadGuestWord(base, g_hud_mod_node + 4);
+  return inner ? LoadGuestWord(base, inner) : 0;
+}
+
+std::string HudModNodeFields(const uint8_t* base, uint32_t object) {
+  std::string text = fmt::format("node {:08X} object {:08X}: +188 {} +244 {} +281 {}",
+                                 g_hud_mod_node, object,
+                                 std::bit_cast<float>(LoadGuestWord(base, object + 188)),
+                                 LoadGuestWord(base, object + 244), base[object + 281]);
+  for (uint32_t offset = 160; offset < 320; offset += 16) {
+    text += fmt::format("\n  +{:03}:{:08X} {:08X} {:08X} {:08X}", offset,
+                        LoadGuestWord(base, object + offset), LoadGuestWord(base, object + offset + 4),
+                        LoadGuestWord(base, object + offset + 8),
+                        LoadGuestWord(base, object + offset + 12));
+  }
+  return text;
+}
 }  // namespace
 
 namespace fm4_static_recomp {
@@ -776,6 +805,46 @@ void HudModPump(PPCContext& ctx, uint8_t* base, uint32_t stack) {
     const hudmod::HudState state = hudmod::GetHudState();
     if (!state.hud) {
       hudmod::NoteResult("no HUD seen yet");
+      continue;
+    }
+    // Below the hooked frame: the nested call's frame starts at stack - 0x70.
+    const uint32_t scratch_name = stack - 0x60;
+    const uint32_t scratch_handle = stack - 0x20;
+    if (request.kind == hudmod::Request::Kind::kBindNode) {
+      const std::string name = request.event.substr(0, 47);
+      std::memcpy(base + scratch_name, name.c_str(), name.size() + 1);
+      for (uint32_t i = 0; i < 12; i += 4) {
+        StoreGuestWord(base + scratch_handle + i, 0);
+      }
+      const uint32_t bound =
+          CallGuest(ctx, base, stack, kBindSceneNode, {state.hud, scratch_name, scratch_handle});
+      g_hud_mod_node = bound ? LoadGuestWord(base, scratch_handle + 4) : 0;
+      g_hud_mod_node_scene = bound ? LoadGuestWord(base, scratch_handle + 8) : 0;
+      hudmod::NoteResult(bound ? fmt::format("bound {}: node {:08X} scene {:08X} object {:08X}",
+                                             name, g_hud_mod_node, g_hud_mod_node_scene,
+                                             HudModNodeObject(base))
+                               : fmt::format("no node {} in the HUD scene", name));
+      continue;
+    }
+    if (request.kind == hudmod::Request::Kind::kReadNode ||
+        request.kind == hudmod::Request::Kind::kSetNodeInt ||
+        request.kind == hudmod::Request::Kind::kSetNodeFloat) {
+      const uint32_t object = HudModNodeObject(base);
+      if (!object) {
+        hudmod::NoteResult("no node bound (Bind first, again after a pause)");
+        continue;
+      }
+      if (request.kind == hudmod::Request::Kind::kSetNodeInt) {
+        StoreGuestWord(base + scratch_handle, 0);
+        StoreGuestWord(base + scratch_handle + 4, g_hud_mod_node);
+        StoreGuestWord(base + scratch_handle + 8, g_hud_mod_node_scene);
+        CallGuest(ctx, base, stack, kSetNodeInt, {scratch_handle, request.value});
+        hudmod::NoteResult(fmt::format("set +244 = {}", request.value));
+      } else if (request.kind == hudmod::Request::Kind::kSetNodeFloat) {
+        StoreGuestWord(base + object + 188, std::bit_cast<uint32_t>(request.fvalue));
+        hudmod::NoteResult(fmt::format("set +188 = {}", request.fvalue));
+      }
+      hudmod::NoteResult(HudModNodeFields(base, object));
       continue;
     }
     if (request.kind == hudmod::Request::Kind::kRerunSetup) {

@@ -71,6 +71,33 @@ class HudModDialog : public rex::ui::ImGuiDialog {
       Queue({Request::Kind::kRerunSetup, Target::kHud, {}});
     }
 
+    ImGui::SeparatorText("Scene node");
+    ImGui::SetNextItemWidth(220);
+    ImGui::InputText("##node", node_name_, sizeof(node_name_));
+    ImGui::SameLine();
+    if (ImGui::Button("Bind")) {
+      Queue({Request::Kind::kBindNode, Target::kHud, node_name_});
+    }
+    ImGui::SameLine();
+    if (ImGui::Button("Read")) {
+      Queue({Request::Kind::kReadNode, Target::kHud, {}});
+    }
+    if (ImGui::Button("+244 = 0")) {
+      Queue({Request::Kind::kSetNodeInt, Target::kHud, {}, 0});
+    }
+    ImGui::SameLine();
+    if (ImGui::Button("+244 = 1")) {
+      Queue({Request::Kind::kSetNodeInt, Target::kHud, {}, 1});
+    }
+    ImGui::SameLine();
+    if (ImGui::Button("+188 = 0.0")) {
+      Queue({Request::Kind::kSetNodeFloat, Target::kHud, {}, 0, 0.0f});
+    }
+    ImGui::SameLine();
+    if (ImGui::Button("+188 = 1.0")) {
+      Queue({Request::Kind::kSetNodeFloat, Target::kHud, {}, 0, 1.0f});
+    }
+
     ImGui::SeparatorText("Send an event");
     ImGui::RadioButton("HUD", &target_, int(Target::kHud));
     ImGui::SameLine();
@@ -115,9 +142,8 @@ class HudModDialog : public rex::ui::ImGuiDialog {
  private:
   static void Queue(Request request) {
     const std::lock_guard lock(g_mutex);
-    REXLOG_INFO("HUD mod: queued {} {}",
-                request.kind == Request::Kind::kRerunSetup ? "setup re-run" : "event",
-                request.event);
+    REXLOG_INFO("HUD mod: queued request {} {} {} {}", int(request.kind), request.event,
+                request.value, request.fvalue);
     g_requests.push_back(std::move(request));
   }
 
@@ -135,6 +161,7 @@ class HudModDialog : public rex::ui::ImGuiDialog {
     ImGui::EndChild();
   }
 
+  char node_name_[64] = "COMPONENT_TIMERS";
   int target_ = int(Target::kTimers);
   int selected_ = 0;
 };

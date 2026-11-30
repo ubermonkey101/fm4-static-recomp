@@ -22,9 +22,16 @@ namespace fm4_static_recomp::hudmod {
 enum class Target : int { kHud = 0, kTimers = 1, kMinimap = 2 };
 
 struct Request {
-  enum class Kind { kEvent, kRerunSetup } kind = Kind::kEvent;
+  // kBindNode binds the HUD scene node named `event` (Rev 1 0x8299A810); the node requests
+  // act on the last bound node: kReadNode logs its fields, kSetNodeInt calls the node setter
+  // Rev 1 0x82999410 (field +244, marks +281) with `value`, kSetNodeFloat stores `fvalue` at
+  // +188 as Rev 1 0x829994B8 does.
+  enum class Kind { kEvent, kRerunSetup, kBindNode, kReadNode, kSetNodeInt, kSetNodeFloat } kind =
+      Kind::kEvent;
   Target target = Target::kHud;
   std::string event;
+  uint32_t value = 0;
+  float fvalue = 0.0f;
 };
 
 // The HUD's components' setup (Rev 1 0x82645130) as last seen: the HUD and its arguments.
