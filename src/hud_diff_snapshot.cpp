@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <chrono>
 #include <mutex>
+#include <string>
 
 #include <rex/cvar.h>
 #include <rex/logging.h>
@@ -68,6 +69,55 @@ std::vector<Region> Snapshot() {
   return regions;
 }
 
+// How far before a candidate the start of the object holding it may be, and how many pointer
+// hops lead back to the title's static data (0x82000000 to 0x9FFFFFFF), which is at the same
+// address every run.
+constexpr uint32_t kObjectReach = 0x4000;
+constexpr int kChainDepth = 4;
+constexpr size_t kPointersPerLevel = 12;
+
+bool IsStatic(uint32_t address) { return address >= 0x82000000 && address < 0xA0000000; }
+
+std::string HexBytes(const std::vector<Region>& regions, uint32_t address, uint32_t length) {
+  std::string text;
+  for (const Region& region : regions) {
+    if (address >= region.address && address + length <= region.address + region.bytes.size()) {
+      for (uint32_t i = 0; i < length; ++i) {
+        text += fmt::format("{}{:02X}", i && i % 4 == 0 ? " " : "",
+                            region.bytes[address - region.address + i]);
+      }
+    }
+  }
+  return text;
+}
+
+// Logs who points into the object around `target`, then who points at those, up to static data.
+void LogPointerChains(const std::vector<Region>& regions, uint32_t target, int depth,
+                      const std::string& path) {
+  const uint32_t low = target > kObjectReach ? target - kObjectReach : 0;
+  std::vector<uint32_t> pointers;
+  for (const Region& region : regions) {
+    std::vector<uint32_t> found = FindPointersInto(
+        region.address, region.bytes, low, target, kPointersPerLevel - pointers.size());
+    pointers.insert(pointers.end(), found.begin(), found.end());
+    if (pointers.size() >= kPointersPerLevel) {
+      break;
+    }
+  }
+  for (const uint32_t pointer : pointers) {
+    std::string word = HexBytes(regions, pointer, 4);
+    const uint32_t value = uint32_t(std::stoul(word, nullptr, 16));
+    const std::string step =
+        fmt::format("[{:08X}]={:08X} +{:X}", pointer, value, target - value) + path;
+    REXLOG_INFO("HUD chain d{}: {}", depth, step);
+    if (IsStatic(pointer)) {
+      REXLOG_INFO("HUD chain STATIC: {}", step);
+    } else if (depth < kChainDepth) {
+      LogPointerChains(regions, pointer, depth + 1, " -> " + step);
+    }
+  }
+}
+
 }  // namespace
 
 void HudDiffOpen() {
@@ -127,6 +177,16 @@ void HudDiffClose() {
     for (const auto& [address, toggle] : g_candidates) {
       REXLOG_INFO("HUD diff {}: {:08X} {:02X} -> {:02X}", g_visit, address, toggle.before,
                   toggle.after);
+    }
+  }
+  // Once the candidates are few, where they sit and how static data reaches them.
+  if (g_visit >= 3 && !g_candidates.empty() && g_candidates.size() <= 8) {
+    for (const auto& [address, toggle] : g_candidates) {
+      const uint32_t row = address & ~0x3Fu;
+      for (uint32_t at = row - 0x40; at < row + 0x80; at += 0x20) {
+        REXLOG_INFO("HUD bytes {:08X}: {}", at, HexBytes(now, at, 0x20));
+      }
+      LogPointerChains(now, address, 1, "");
     }
   }
   g_regions.clear();

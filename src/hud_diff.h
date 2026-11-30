@@ -38,6 +38,11 @@ struct HudToggle {
 void NarrowToggles(std::map<uint32_t, HudToggle>& candidates,
                    const std::vector<HudDiffChange>& changes, bool first_visit);
 
+// The 4-byte aligned big-endian words of a region at guest `address` whose value is in
+// [low, high]: pointers into an object that holds a candidate. Returns their guest addresses.
+std::vector<uint32_t> FindPointersInto(uint32_t address, std::span<const uint8_t> bytes,
+                                       uint32_t low, uint32_t high, size_t limit);
+
 // Copies the committed, readable guest memory at the screen's opening.
 void HudDiffOpen();
 // Compares with the copy and logs the candidates.

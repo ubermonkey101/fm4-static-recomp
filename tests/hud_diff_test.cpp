@@ -7,6 +7,7 @@
 #include "hud_diff.h"
 
 using fm4_static_recomp::DiffSmallBytes;
+using fm4_static_recomp::FindPointersInto;
 using fm4_static_recomp::HudToggle;
 using fm4_static_recomp::NarrowToggles;
 
@@ -41,4 +42,13 @@ TEST_CASE("HUD diff keeps only bytes that toggle back and forth on every visit",
   CHECK(candidates.at(0x100).after == 1);
   NarrowToggles(candidates, {{0x100, 1, 0}}, false);
   CHECK(candidates.size() == 1);
+}
+
+TEST_CASE("HUD diff finds aligned big-endian pointers into a range", "[hud_diff]") {
+  // Region at 0x1002: the first aligned word is at 0x1004.
+  const std::vector<uint8_t> bytes{0x41, 0x85, 0x41, 0x85, 0xF8, 0x00, 0x00, 0x00,
+                                   0x00, 0x01, 0x41, 0x85, 0xF8, 0x10};
+  const auto found = FindPointersInto(0x1002, bytes, 0x4185F000, 0x4185F83C, 10);
+  REQUIRE(found.size() == 1);
+  CHECK(found[0] == 0x1004);
 }

@@ -20,6 +20,20 @@ std::vector<HudDiffChange> DiffSmallBytes(uint32_t address, std::span<const uint
   return changes;
 }
 
+std::vector<uint32_t> FindPointersInto(uint32_t address, std::span<const uint8_t> bytes,
+                                       uint32_t low, uint32_t high, size_t limit) {
+  std::vector<uint32_t> found;
+  const size_t skip = (4 - (address & 3)) & 3;
+  for (size_t i = skip; i + 4 <= bytes.size() && found.size() < limit; i += 4) {
+    const uint32_t word = uint32_t(bytes[i]) << 24 | uint32_t(bytes[i + 1]) << 16 |
+                          uint32_t(bytes[i + 2]) << 8 | uint32_t(bytes[i + 3]);
+    if (word >= low && word <= high) {
+      found.push_back(uint32_t(address + i));
+    }
+  }
+  return found;
+}
+
 void NarrowToggles(std::map<uint32_t, HudToggle>& candidates,
                    const std::vector<HudDiffChange>& changes, bool first_visit) {
   if (first_visit) {
