@@ -23,10 +23,9 @@ enum class Target : int { kHud = 0, kTimers = 1, kMinimap = 2 };
 
 struct Request {
   // kBindNode binds the HUD scene node named `event` (Rev 1 0x8299A810); the node requests
-  // act on the last bound node: kReadNode logs its fields, kSetNodeInt calls the node setter
-  // Rev 1 0x82999410 (field +244, marks +281) with `value`, kSetNodeFloat stores `fvalue` at
-  // +188 as Rev 1 0x829994B8 does.
-  enum class Kind { kEvent, kRerunSetup, kBindNode, kReadNode, kSetNodeInt, kSetNodeFloat } kind =
+  // act on the last bound node: kReadNode logs its object's fields, kSetNodeProperty sets the
+  // scene property named `event` (such as "opacity") to `fvalue` (Rev 1 0x822FECC0).
+  enum class Kind { kEvent, kRerunSetup, kBindNode, kReadNode, kSetNodeProperty } kind =
       Kind::kEvent;
   Target target = Target::kHud;
   std::string event;

@@ -327,7 +327,7 @@ std::u16string ReadElementText(const uint8_t* base, uint32_t element) {
 // Calls a guest function from a hook on a copy of the live context, below the
 // hooked frame's stack, leaving the hooked code's registers as they were.
 uint32_t CallGuest(PPCContext& ctx, uint8_t* base, uint32_t stack, uint32_t address,
-                   std::initializer_list<uint32_t> args) {
+                   std::initializer_list<uint32_t> args, double f1 = 0.0) {
   PPCFunc* const function = rex::runtime::ResolveIndirectFunction(address);
   if (!function) {
     return 0;
@@ -343,6 +343,7 @@ uint32_t CallGuest(PPCContext& ctx, uint8_t* base, uint32_t stack, uint32_t addr
   for (uint32_t arg : args) {
     registers[index++]->u64 = arg;
   }
+  nested.f1.f64 = f1;
   function(nested, base);
   ctx.fpscr.csr = saved_csr;
   ctx.fpscr.setcsr(saved_csr);
@@ -766,7 +767,9 @@ constexpr uint32_t kHudMinimapComponent = 116;
 constexpr uint32_t kSendUiEvent = 0x823989C0;       // (control, event name hash), Rev 1
 constexpr uint32_t kHudComponentsSetup = 0x82645130;  // (HUD, r4, r5), Rev 1
 constexpr uint32_t kBindSceneNode = 0x8299A810;  // (control, name, handle) -> bound, Rev 1
-constexpr uint32_t kSetNodeInt = 0x82999410;     // (handle, value): node +244, +281 = 1, Rev 1
+// (scene, node, property name hash, f1 value), Rev 1; the property hash is the scene name hash
+// (Rev 1 0x82998C58), the UI event hash with five top bits cleared.
+constexpr uint32_t kSetNodeProperty = 0x822FECC0;
 
 // The node the debug window last bound: a 12-byte handle, +4 the node, +8 the scene.
 uint32_t g_hud_mod_node = 0;
@@ -827,22 +830,18 @@ void HudModPump(PPCContext& ctx, uint8_t* base, uint32_t stack) {
       continue;
     }
     if (request.kind == hudmod::Request::Kind::kReadNode ||
-        request.kind == hudmod::Request::Kind::kSetNodeInt ||
-        request.kind == hudmod::Request::Kind::kSetNodeFloat) {
+        request.kind == hudmod::Request::Kind::kSetNodeProperty) {
       const uint32_t object = HudModNodeObject(base);
       if (!object) {
         hudmod::NoteResult("no node bound (Bind first, again after a pause)");
         continue;
       }
-      if (request.kind == hudmod::Request::Kind::kSetNodeInt) {
-        StoreGuestWord(base + scratch_handle, 0);
-        StoreGuestWord(base + scratch_handle + 4, g_hud_mod_node);
-        StoreGuestWord(base + scratch_handle + 8, g_hud_mod_node_scene);
-        CallGuest(ctx, base, stack, kSetNodeInt, {scratch_handle, request.value});
-        hudmod::NoteResult(fmt::format("set +244 = {}", request.value));
-      } else if (request.kind == hudmod::Request::Kind::kSetNodeFloat) {
-        StoreGuestWord(base + object + 188, std::bit_cast<uint32_t>(request.fvalue));
-        hudmod::NoteResult(fmt::format("set +188 = {}", request.fvalue));
+      if (request.kind == hudmod::Request::Kind::kSetNodeProperty) {
+        const uint32_t property = hudmod::UiEventHash(request.event) & 0x07FFFFFFu;
+        CallGuest(ctx, base, stack, kSetNodeProperty,
+                  {g_hud_mod_node_scene, g_hud_mod_node, property}, request.fvalue);
+        hudmod::NoteResult(fmt::format("set {} ({:08X}) = {}", request.event, property,
+                                       request.fvalue));
       }
       hudmod::NoteResult(HudModNodeFields(base, object));
       continue;

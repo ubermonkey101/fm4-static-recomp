@@ -82,20 +82,21 @@ class HudModDialog : public rex::ui::ImGuiDialog {
     if (ImGui::Button("Read")) {
       Queue({Request::Kind::kReadNode, Target::kHud, {}});
     }
-    if (ImGui::Button("+244 = 0")) {
-      Queue({Request::Kind::kSetNodeInt, Target::kHud, {}, 0});
+    if (ImGui::Button("opacity 0")) {
+      Queue({Request::Kind::kSetNodeProperty, Target::kHud, "opacity", 0, 0.0f});
     }
     ImGui::SameLine();
-    if (ImGui::Button("+244 = 1")) {
-      Queue({Request::Kind::kSetNodeInt, Target::kHud, {}, 1});
+    if (ImGui::Button("opacity 1")) {
+      Queue({Request::Kind::kSetNodeProperty, Target::kHud, "opacity", 0, 1.0f});
     }
+    ImGui::SetNextItemWidth(140);
+    ImGui::InputText("##property", property_name_, sizeof(property_name_));
     ImGui::SameLine();
-    if (ImGui::Button("+188 = 0.0")) {
-      Queue({Request::Kind::kSetNodeFloat, Target::kHud, {}, 0, 0.0f});
-    }
+    ImGui::SetNextItemWidth(90);
+    ImGui::InputFloat("##value", &property_value_);
     ImGui::SameLine();
-    if (ImGui::Button("+188 = 1.0")) {
-      Queue({Request::Kind::kSetNodeFloat, Target::kHud, {}, 0, 1.0f});
+    if (ImGui::Button("Set property")) {
+      Queue({Request::Kind::kSetNodeProperty, Target::kHud, property_name_, 0, property_value_});
     }
 
     ImGui::SeparatorText("Send an event");
@@ -162,6 +163,8 @@ class HudModDialog : public rex::ui::ImGuiDialog {
   }
 
   char node_name_[64] = "COMPONENT_TIMERS";
+  char property_name_[32] = "scale.x";
+  float property_value_ = 1.0f;
   int target_ = int(Target::kTimers);
   int selected_ = 0;
 };
