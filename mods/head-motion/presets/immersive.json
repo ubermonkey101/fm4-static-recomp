@@ -1,5 +1,5 @@
 {
-  "about": "The test preset's G-force motion (about 2.5x the game's, plus sideways movement), with rotation from the body's roll and the road, and road bumpiness that grows with speed. The F7 window scales all of it live.",
+  "about": "The test preset's G-force motion (about 2.5x the game's, plus sideways movement), with rotation from the body's roll and the road, and road bumpiness that grows with speed. The head motion window (backslash) scales all of it live.",
   "edit": [
     {"layer": 0, "expect": ["Gs_Longitudinal", "CarSpaceXYZOffset"], "set": {"Param.z": -0.08},
      "why": "accelerating: head back 8 cm at 1 g (game: 3 cm)"},
@@ -28,7 +28,7 @@
      "set": {"InputType": "SuspensionBias_Lateral", "InputClampMin": -1.0, "InputClampMax": 1.0,
              "InputToParamMapping": "Linear", "Param.x": 0.0, "Param.y": 0.0, "Param.z": 2.0, "Param.w": 0.0,
              "SpringK": 300.0, "SpringDPercent": 0.8},
-     "why": "rotation: head rolls 2 deg with the body's roll on its suspension (game: none; the F7 Roll axis or Body slider can turn it round)"},
+     "why": "rotation: head rolls 2 deg with the body's roll on its suspension (game: none; the head motion window's Roll axis or Body slider can turn it round)"},
 
     {"from": 30, "expect": ["SpeedMPH", "CarSpaceXYZOffset"],
      "set": {"OutputType": "CarSpaceYPROffset", "NoiseSeed": 41.7, "NoiseFreq": 11.0,
