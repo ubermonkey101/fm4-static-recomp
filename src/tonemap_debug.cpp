@@ -30,6 +30,7 @@ struct CallerBlock {
 };
 
 std::atomic<bool> g_open{false};
+std::atomic<bool> g_compare{false};
 std::mutex g_mutex;
 std::map<uint32_t, CallerBlock> g_callers;
 
@@ -93,6 +94,7 @@ class TonemapDialog : public rex::ui::ImGuiDialog {
       ImGui::End();
       return;
     }
+    DrawCompare();
     DrawExposure();
     const std::map<uint32_t, CallerBlock> callers = Snapshot();
     DrawCallers(callers);
@@ -104,6 +106,21 @@ class TonemapDialog : public rex::ui::ImGuiDialog {
   static std::map<uint32_t, CallerBlock> Snapshot() {
     const std::lock_guard lock(g_mutex);
     return g_callers;
+  }
+
+  static void DrawCompare() {
+    bool compare = ComparingWithGame();
+    if (compare) {
+      ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(1.0f, 0.8f, 0.2f, 1.0f));
+    }
+    if (ImGui::Checkbox("Game defaults (compare; F10)", &compare)) {
+      ToggleCompareWithGame();
+    }
+    if (compare) {
+      ImGui::SameLine();
+      ImGui::TextUnformatted("ON: showing the game's own tonemap");
+      ImGui::PopStyleColor();
+    }
   }
 
   void DrawExposure() {
@@ -238,6 +255,14 @@ void NoteTonemapBlock(uint32_t caller, const TonemapBlock& game, const TonemapBl
   block.adjusted = adjusted;
   ++block.calls;
   block.at = std::chrono::steady_clock::now();
+}
+
+bool ComparingWithGame() { return g_compare.load(std::memory_order_relaxed); }
+
+void ToggleCompareWithGame() {
+  const bool on = !g_compare.load(std::memory_order_relaxed);
+  g_compare.store(on, std::memory_order_relaxed);
+  REXLOG_INFO("Tonemap: compare with the game {}", on ? "on (game defaults shown)" : "off");
 }
 
 std::unique_ptr<rex::ui::ImGuiDialog> CreateTonemapDialog(rex::ui::ImGuiDrawer* drawer) {

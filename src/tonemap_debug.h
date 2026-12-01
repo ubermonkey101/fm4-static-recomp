@@ -23,6 +23,12 @@ namespace fm4_static_recomp::tonemapdebug {
 // is closed.
 void NoteTonemapBlock(uint32_t caller, const TonemapBlock& game, const TonemapBlock& adjusted);
 
+// Compare with the game (F10, or the window's checkbox): while on, the setter's hook leaves the
+// block as the game made it (no exposure offset, no overrides); the settings stay as they are.
+// For this session only.
+bool ComparingWithGame();
+void ToggleCompareWithGame();
+
 std::unique_ptr<rex::ui::ImGuiDialog> CreateTonemapDialog(rex::ui::ImGuiDrawer* drawer);
 
 }  // namespace fm4_static_recomp::tonemapdebug

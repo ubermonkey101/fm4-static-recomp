@@ -1374,6 +1374,7 @@ void Fm4TonemapConstants(PPCContext& ctx, uint8_t* base, PPCRegister& r4) {
   LogTonemapSettings(exposure_offset);
   TonemapBlock adjusted = game;
   const bool changed =
+      !fm4_static_recomp::tonemapdebug::ComparingWithGame() &&
       fm4_static_recomp::AdjustTonemapBlock(adjusted, exposure_offset, TonemapOverrides());
   LogTonemapBlock(uint32_t(ctx.lr), game, adjusted, exposure_offset);
   fm4_static_recomp::tonemapdebug::NoteTonemapBlock(uint32_t(ctx.lr), game, adjusted);

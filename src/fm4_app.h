@@ -312,12 +312,16 @@ class Fm4App final : public rex::ReXApp {
         tonemap_dialog_ = fm4_static_recomp::tonemapdebug::CreateTonemapDialog(imgui_drawer());
       }
     });
+    // F10 flips between the tonemap as adjusted and the game's own, to compare.
+    rex::ui::RegisterBind("bind_tonemap_compare", "F10", "Compare the tonemap with the game's",
+                          [] { fm4_static_recomp::tonemapdebug::ToggleCompareWithGame(); });
   }
 
   void OnShutdown() override {
     rex::ui::UnregisterBind("bind_toggle_fullscreen");
     rex::ui::UnregisterBind("bind_game_menu");
     rex::ui::UnregisterBind("bind_tonemap_debug");
+    rex::ui::UnregisterBind("bind_tonemap_compare");
     tonemap_dialog_.reset();
     fm4_static_recomp::ShutdownCustomMusic();
     fm4_static_recomp::SetInputTick(nullptr);
