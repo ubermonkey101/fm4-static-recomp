@@ -47,7 +47,7 @@ function Resolve-LauncherFolder([string]$Given) {
 function Get-InstallPaths([string]$LauncherFolder) {
     $data = Join-Path $LauncherFolder 'data'
     $settings = Join-Path $data 'config\launcher.toml'
-    if (-not (Test-Path -LiteralPath $settings)) { throw "No $settings: finish the launcher's setup first." }
+    if (-not (Test-Path -LiteralPath $settings)) { throw "No ${settings}: finish the launcher's setup first." }
     $active = Select-String -LiteralPath $settings -Pattern '^\s*active_version\s*=\s*"([^"]+)"' | Select-Object -First 1
     if (-not $active) { throw "$settings names no active version: finish the launcher's setup first." }
     $version = $active.Matches[0].Groups[1].Value
@@ -84,8 +84,12 @@ function Invoke-InstallBuild($Paths) {
     Push-Location -LiteralPath $Paths.Source
     try {
         $build = Join-Path $Paths.Source 'tools\build.ps1'
+        # Windows PowerShell turns each stderr line of a redirected native command into an
+        # error record, which Stop would throw on: the exit code decides instead.
+        $ErrorActionPreference = 'Continue'
         & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $build *> $buildLog
         $exit = $LASTEXITCODE
+        $ErrorActionPreference = 'Stop'
     }
     finally {
         Pop-Location

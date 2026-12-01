@@ -8,6 +8,8 @@ param(
     [string]$LauncherFolder
 )
 
+Set-StrictMode -Version Latest
+$ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'TonemapMod.Common.ps1')
 
 $launcher = Resolve-LauncherFolder $LauncherFolder
