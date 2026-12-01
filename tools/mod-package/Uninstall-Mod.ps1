@@ -32,4 +32,9 @@ if (-not (Invoke-InstallBuild $paths)) {
     throw "The vanilla game did not build. Run this again; if it fails again, run the launcher's setup again, and send $($paths.Log)."
 }
 Remove-Item -LiteralPath $paths.State -Recurse -Force
+$headMotion = Join-Path $ModRoot 'head-motion\Uninstall-HeadMotion.ps1'
+if (Test-Path -LiteralPath $headMotion) {
+    Write-ModLog 'Putting the game''s own camera file back ...'
+    & $headMotion -GameFolder $paths.Game
+}
 Write-ModLog 'Removed; the vanilla game is built. Settings the mod saved in graphics.toml are ignored by it.'

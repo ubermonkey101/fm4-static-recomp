@@ -8,15 +8,16 @@
 param(
     [string]$BaseCommit = '160ef51f716ebc6f90692d368d68f3a820fcecfe',
     [string]$BaseVersion = '0.3.3',
-    [string]$ModVersion = '1.1.0',
+    [string]$ModVersion = '1.2.0',
     [string]$Name = 'FM4-Mods',
-    [string]$Title = 'FM4 mods (tonemap controls, HUD toggle)',
+    [string]$Title = 'FM4 mods (tonemap controls, HUD toggle, head motion)',
     # What the installer prints when it is done, one line each.
     [string[]]$Summary = @(
         'F6: the GRAPHICS page, last rows EXPOSURE and CONTRAST (saved).',
         'F9: the tonemap debug window (live exposure and contrast, the tonemap numbers, overrides).',
         "F10: compare with the game's own tonemap (on/off).",
-        'Right stick click (or F8) while driving: show or hide Lap time and position (hidden at the start).'
+        'Right stick click (or F8) while driving: show or hide Lap time and position (hidden at the start).',
+        'Backslash (\): the head motion window, a tab per camera view (saved).'
     )
 )
 
@@ -100,6 +101,16 @@ $manifest = [ordered]@{
     [Text.UTF8Encoding]::new($false))
 foreach ($script in 'Mod.Common.ps1', 'Install-Mod.ps1', 'Uninstall-Mod.ps1', 'README.txt') {
     Copy-Item -LiteralPath (Join-Path $PSScriptRoot "mod-package\$script") -Destination $staging
+}
+# Data parts the installer applies to the game folder (head motion's camera file generator).
+$headMotion = Join-Path $root 'mods\head-motion'
+if (Test-Path -LiteralPath $headMotion) {
+    $target = Join-Path $staging 'head-motion'
+    [void](New-Item -ItemType Directory -Force -Path $target)
+    foreach ($item in 'make_camera_physics.py', 'Install-HeadMotion.ps1', 'Uninstall-HeadMotion.ps1',
+                      'README.md', 'presets') {
+        Copy-Item -LiteralPath (Join-Path $headMotion $item) -Destination $target -Recurse
+    }
 }
 
 $zip = Join-Path $artifacts "$name.zip"

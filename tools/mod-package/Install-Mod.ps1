@@ -31,31 +31,48 @@ if ($Manifest.rev1_xex_sha256 -notcontains $discHash) {
     Write-ModLog 'WARNING: the game folder is not a Rev 1 disc. The mod builds, but its hooks are Rev 1 only and do nothing on 1.0.'
 }
 
-# Every file must be vanilla (or already this mod's: a rerun after a failed build).
+# Every file must be vanilla, already this mod's (a rerun after a failed build), or an earlier
+# version of these mods' (installed over: the backup the earlier install kept is the original).
 $installed = Test-Path -LiteralPath $paths.Installed
+if ($installed) {
+    $earlier = Get-Content -Raw -LiteralPath $paths.Installed | ConvertFrom-Json
+    Write-ModLog "Installing over the mods installed before (version $($earlier.mod_version))."
+}
 foreach ($file in $Manifest.files) {
     $target = Join-Path $paths.Source $file.path
     $present = Test-Path -LiteralPath $target
     $current = if ($present) { Get-NormalizedSha256 $target } else { $null }
     if ($current -eq $file.mod_sha256) { continue }
     if ($file.base_sha256) {
-        if ($current -ne $file.base_sha256) {
+        if ($current -eq $file.base_sha256) { continue }
+        $saved = Join-Path $paths.Backup $file.path
+        $earlierMod = $installed -and (Test-Path -LiteralPath $saved) -and
+            ((Get-NormalizedSha256 $saved) -eq $file.base_sha256)
+        if (-not $earlierMod) {
             throw "$($file.path) is not the $($Manifest.base_version) original (changed by another mod or by hand). Nothing was changed."
         }
     }
-    elseif ($present) {
+    elseif ($present -and -not $installed) {
         throw "$($file.path) already exists and is not this mod's. Nothing was changed."
     }
 }
 
-if (-not $installed) {
-    Write-ModLog 'Backing up the files the mod replaces ...'
-    foreach ($file in $Manifest.files) {
-        if (-not $file.base_sha256) { continue }
-        $saved = Join-Path $paths.Backup $file.path
-        [void](New-Item -ItemType Directory -Force -Path (Split-Path $saved -Parent))
-        Copy-Item -LiteralPath (Join-Path $paths.Source $file.path) -Destination $saved -Force
+# Back up each original not backed up yet (all of them on a first install).
+$backedUp = $false
+foreach ($file in $Manifest.files) {
+    if (-not $file.base_sha256) { continue }
+    $saved = Join-Path $paths.Backup $file.path
+    if (Test-Path -LiteralPath $saved) { continue }
+    $target = Join-Path $paths.Source $file.path
+    if ((Get-NormalizedSha256 $target) -ne $file.base_sha256) {
+        throw "No original of $($file.path) to back up. Nothing was changed."
     }
+    if (-not $backedUp) {
+        Write-ModLog 'Backing up the files the mod replaces ...'
+        $backedUp = $true
+    }
+    [void](New-Item -ItemType Directory -Force -Path (Split-Path $saved -Parent))
+    Copy-Item -LiteralPath $target -Destination $saved -Force
 }
 Write-ModLog 'Copying the mod files ...'
 foreach ($file in $Manifest.files) {
@@ -79,6 +96,13 @@ if (-not (Invoke-InstallBuild $paths)) {
         throw "The mod did not build; the vanilla game is back. Send $($paths.Log) and $(Join-Path $paths.Data 'logs\fm4-mod-build.log')."
     }
     throw "The mod did not build, and neither did the vanilla game afterwards. Run the launcher's setup again (or reinstall), and send $($paths.Log)."
+}
+
+# Data parts: mods that change game files rather than code (head motion: the camera file).
+$headMotion = Join-Path $ModRoot 'head-motion\Install-HeadMotion.ps1'
+if (Test-Path -LiteralPath $headMotion) {
+    Write-ModLog 'Installing the head motion camera file ...'
+    & $headMotion -GameFolder $paths.Game
 }
 
 Write-ModLog ''
