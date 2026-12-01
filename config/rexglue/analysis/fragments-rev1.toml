@@ -623,3 +623,24 @@
 0x8280B768 = { size = 0x8 }
 0x8280B770 = { size = 0x8 }
 0x8280B778 = { size = 0x14 }
+
+# Tonemap controls (Rev 1 only; no 1.0 addresses known): fm4_exposure_offset and the
+# fm4_tonemap_override diagnostics adjust the block the tonemap constant setter reads
+# (src/game_hooks.cpp, src/tonemap_adjust.h).
+
+# The tonemap constant setter's entry (sub_822C01E0: r3 = the pass, r4 = the block of 20 floats
+# it writes as filmicParams1/2, tonemapAdaptiveLuminanceKeys, tonemapAdaptiveExposure,
+# tonemapWeightRange and filmicParamsE). The bloom and tonemap pass (sub_823697F0) and three
+# other passes call it; lr tells them apart in the log.
+[[midasm_hook]]
+address = 0x822C01E0
+name = "Fm4TonemapConstants"
+context = true
+registers = ["r4"]
+
+# Its only return (li r3,1 at loc_822C0360), r31 = the block: the block is put back as the
+# caller made it, in case a caller keeps it across frames.
+[[midasm_hook]]
+address = 0x822C0360
+name = "Fm4TonemapConstantsDone"
+registers = ["r31"]

@@ -44,6 +44,7 @@
 #include "input/input_context.h"
 #include "input/prompt_strings.h"
 #include "quick_race_laps.h"
+#include "tonemap_adjust.h"
 #include "scripted_input.h"
 #include "shadow_map.h"
 #include "string_log.h"
@@ -152,6 +153,13 @@ REXCVAR_DEFINE_STRING(fm4_race_msaa, "2x", "Forza Motorsport 4",
     .allowed({"4x", "2x", "off"});
 REXCVAR_DEFINE_BOOL(fm4_crowds_every_race, false, "Forza Motorsport 4",
                     "Crowds in every race, where the game leaves them out (1- and 16-car races)");
+REXCVAR_DEFINE_INT32(fm4_exposure_offset, 0, "Forza Motorsport 4",
+                     "Exposure offset in tenths of a stop, -30 to 30 (10: one stop brighter), "
+                     "added to the game's auto-exposure in its own tonemap; Rev 1. Applies at "
+                     "once");
+REXCVAR_DEFINE_STRING(fm4_tonemap_override, "", "Forza Motorsport 4",
+                      "Diagnostics (Rev 1): floats of the tonemap block replaced, as "
+                      "<index 0-19>=<value>,... (the log's 'Tonemap block' lines number them)");
 REXCVAR_DEFINE_STRING(fm4_render_scenario_omit, "", "Forza Motorsport 4",
                       "Diagnostics: render scenario values left to the game, comma-separated: "
                       "tiling, lod_thresholds, focus_lod, other_lod, lod_distances, keep_lod0, "
@@ -1261,6 +1269,128 @@ void Fm4QuickRaceTrackQuery(PPCRegister& r4) {
     REXLOG_INFO("Quick Race laps: track select shows {}", laps);
   }
   r4.u64 = address;
+}
+
+// Tonemap controls (Rev 1): the block the tonemap constant setter reads (tonemap_adjust.h)
+// gets fm4_exposure_offset and the fm4_tonemap_override diagnostics at the setter's entry and
+// is put back at its return, so the game's own values never change. Its luminance keys and
+// exposures come from the track's ToneMapAdaptiveExposure (or ToneMapCockpitExposure in the
+// cockpit view); the exposure offset shifts every exposure, so the game's auto-exposure adapts
+// as before and lands that many stops brighter or darker.
+namespace {
+
+using fm4_static_recomp::TonemapBlock;
+
+TonemapBlock LoadTonemapBlock(const uint8_t* guest) {
+  TonemapBlock block;
+  for (size_t i = 0; i < block.size(); ++i) {
+    block[i] = std::bit_cast<float>(LoadGuestWord(guest + 4 * i));
+  }
+  return block;
+}
+
+void StoreTonemapBlock(uint8_t* guest, const TonemapBlock& block) {
+  for (size_t i = 0; i < block.size(); ++i) {
+    StoreGuestWord(guest + 4 * i, std::bit_cast<uint32_t>(block[i]));
+  }
+}
+
+// fm4_tonemap_override as parsed; nothing when it does not parse (logged once per text).
+std::vector<fm4_static_recomp::TonemapOverride> TonemapOverrides() {
+  static std::mutex mutex;
+  static std::string parsed_text;
+  static std::vector<fm4_static_recomp::TonemapOverride> overrides;
+  const std::string text = REXCVAR_GET(fm4_tonemap_override);
+  const std::lock_guard lock(mutex);
+  if (text != parsed_text) {
+    parsed_text = text;
+    const auto parsed = fm4_static_recomp::ParseTonemapOverrides(text);
+    overrides = parsed.value_or(std::vector<fm4_static_recomp::TonemapOverride>{});
+    if (!parsed) {
+      REXLOG_WARN("Tonemap: fm4_tonemap_override '{}' ignored: expected <index 0-19>=<value>,...",
+                  text);
+    } else if (!overrides.empty()) {
+      REXLOG_INFO("Tonemap: fm4_tonemap_override sets {} floats: {}", overrides.size(), text);
+    }
+  }
+  return overrides;
+}
+
+// The block as the game made it, per caller, last logged: a caller's block is logged again
+// when it changes (a new track, camera or time of day), at most every two seconds.
+struct TonemapLogState {
+  TonemapBlock block{};
+  std::chrono::steady_clock::time_point at{};
+};
+
+void LogTonemapBlock(uint32_t caller, const TonemapBlock& game, const TonemapBlock& adjusted,
+                     float exposure_offset) {
+  static std::mutex mutex;
+  static std::unordered_map<uint32_t, TonemapLogState> logged;
+  const auto now = std::chrono::steady_clock::now();
+  const std::lock_guard lock(mutex);
+  auto [it, first] = logged.try_emplace(caller);
+  TonemapLogState& state = it->second;
+  // The weight range (floats 16-19) may move every frame; the rest is the track's.
+  const bool same = std::equal(game.begin(), game.begin() + 16, state.block.begin());
+  if (!first && (same || now - state.at < std::chrono::seconds(2))) {
+    return;
+  }
+  state.block = game;
+  state.at = now;
+  REXLOG_INFO("Tonemap block from {:08X}: {}", caller,
+              fm4_static_recomp::FormatTonemapBlock(game));
+  if (adjusted != game) {
+    REXLOG_INFO("Tonemap block from {:08X} adjusted (exposure offset {:+.1f} stops): {}", caller,
+                exposure_offset, fm4_static_recomp::FormatTonemapBlock(adjusted));
+  }
+}
+
+void LogTonemapSettings(float exposure_offset) {
+  static std::atomic<float> logged{0.0f};
+  if (logged.exchange(exposure_offset, std::memory_order_relaxed) != exposure_offset) {
+    REXLOG_INFO("Tonemap: exposure offset {:+.1f} stops", exposure_offset);
+  }
+}
+
+// The block at the setter's entry and the game's copy of it, for its return. The setter calls
+// no guest code that reaches it again.
+thread_local uint32_t g_tonemap_block = 0;
+thread_local TonemapBlock g_tonemap_saved{};
+
+}  // namespace
+
+void Fm4TonemapConstants(PPCContext& ctx, uint8_t* base, PPCRegister& r4) {
+  FM4_HOOK_CENSUS();
+  g_tonemap_block = 0;
+  if (!r4.u32) {
+    return;
+  }
+  uint8_t* const guest = base + r4.u32;
+  const TonemapBlock game = LoadTonemapBlock(guest);
+  const float exposure_offset =
+      fm4_static_recomp::ExposureOffsetStops(REXCVAR_GET(fm4_exposure_offset));
+  LogTonemapSettings(exposure_offset);
+  TonemapBlock adjusted = game;
+  const bool changed =
+      fm4_static_recomp::AdjustTonemapBlock(adjusted, exposure_offset, TonemapOverrides());
+  LogTonemapBlock(uint32_t(ctx.lr), game, adjusted, exposure_offset);
+  if (!changed) {
+    return;
+  }
+  g_tonemap_saved = game;
+  g_tonemap_block = r4.u32;
+  StoreTonemapBlock(guest, adjusted);
+}
+
+void Fm4TonemapConstantsDone(PPCRegister& r31) {
+  FM4_HOOK_CENSUS();
+  if (!g_tonemap_block || r31.u32 != g_tonemap_block) {
+    return;
+  }
+  StoreTonemapBlock(rex::system::kernel_state()->memory()->virtual_membase() + g_tonemap_block,
+                    g_tonemap_saved);
+  g_tonemap_block = 0;
 }
 
 bool Fm4SkipVblankCallback() {

@@ -106,8 +106,18 @@ const Setting kBloom = {"fm4_full_rate_bloom", false, {{"CONSOLE", "false"}, {"F
 const Setting kSoftParticles = {"fm4_soft_particles", false, {{"OFF", "false"}, {"ON", "true"}}};
 const Setting kCrowds = {
     "fm4_crowds_every_race", false, {{"CONSOLE", "false"}, {"EVERY RACE", "true"}}};
+// Tenths of a stop; the launch option also takes the values between, up to +-3 stops.
+const Setting kExposure = {"fm4_exposure_offset",
+                           false,
+                           {{"-2.0 EV", "-20"}, {"-1.8 EV", "-18"}, {"-1.6 EV", "-16"},
+                            {"-1.4 EV", "-14"}, {"-1.2 EV", "-12"}, {"-1.0 EV", "-10"},
+                            {"-0.8 EV", "-8"},  {"-0.6 EV", "-6"},  {"-0.4 EV", "-4"},
+                            {"-0.2 EV", "-2"},  {"GAME", "0"},      {"+0.2 EV", "2"},
+                            {"+0.4 EV", "4"},   {"+0.6 EV", "6"},   {"+0.8 EV", "8"},
+                            {"+1.0 EV", "10"},  {"+1.2 EV", "12"},  {"+1.4 EV", "14"},
+                            {"+1.6 EV", "16"},  {"+1.8 EV", "18"},  {"+2.0 EV", "20"}}};
 
-// Every setting but the frame rate, the resolution scale and the upscaler's.
+// Every setting but the frame rate, the resolution scale, the upscaler's and the exposure.
 const Setting* const kPresetSettings[] = {
     &kPostAa, &kShowroomMsaa, &kRaceMsaa, &kAnisotropy, &kSceneryShadows, &kReflectionUpdates,
     &kDetail, &kMirror, &kBloom, &kSoftParticles, &kCrowds, &kMotionBlur, &kDepthOfField,
@@ -118,7 +128,7 @@ const Setting* const kSettings[] = {
     &kFrameRate, &kVsync, &kScale, &kUpscaler, &kDlssPreset, &kSharpness, &kPostAa,
     &kShowroomMsaa, &kRaceMsaa, &kAnisotropy,
     &kSceneryShadows, &kReflectionUpdates, &kDetail, &kMirror, &kBloom, &kSoftParticles, &kCrowds,
-    &kMotionBlur, &kDepthOfField, &kCarDirt};
+    &kMotionBlur, &kDepthOfField, &kCarDirt, &kExposure};
 
 struct Preset {
   const char* label;
@@ -235,6 +245,10 @@ const RowText kRows[] = {
      "Applies from the next screen."},
     {"CAR DIRT", &kCarDirt,
      "The dirt cars gather in a race. Off leaves cars clean."},
+    {"EXPOSURE", &kExposure,
+     "Brightens or darkens the picture inside the game's own HDR tonemap, in stops: the "
+     "auto-exposure still adapts to tunnels, shade and the cockpit, and lands this much "
+     "brighter or darker. Game is the console's. Applies at once. Rev 1 discs only."},
 };
 
 const RowText& Text(const char* label) {
@@ -943,6 +957,22 @@ std::unique_ptr<MenuScreen> CreateGraphicsPage(config::HostConfig& config,
 
   MenuRow car_dirt = Row("CAR DIRT", kCarDirt, draft);
   rows.push_back(std::move(car_dirt));
+
+  MenuRow exposure = Row("EXPOSURE", kExposure, draft);
+  // Stops at the ends instead of wrapping from +2.0 to -2.0; a value between the choices
+  // (a launch option) starts from the nearest one.
+  exposure.adjust = [draft](int direction) {
+    const int count = int(kExposure.choices.size());
+    int index = Find(kExposure, draft->Value(kExposure));
+    if (index < 0) {
+      const int tenths = std::clamp(std::atoi(draft->Value(kExposure).c_str()), -20, 20);
+      index = (tenths + 20) / 2;
+    } else {
+      index = std::clamp(index + direction, 0, count - 1);
+    }
+    draft->Change(kExposure, kExposure.choices[size_t(index)].value);
+  };
+  rows.push_back(std::move(exposure));
 
   auto screen = std::make_unique<MenuScreen>("GRAPHICS", std::move(rows));
   screen->set_apply([draft, &config] { SaveAndApply(*draft, config); });
