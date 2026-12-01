@@ -61,10 +61,13 @@ roll to the car-space sums there.
 
 ## The window
 
-- **Muscle** (every movement output: the head's mass, held by the neck) and **Brain** (every
-  rotation output: gaze and balance corrections) each have a strength and a sluggishness (the
-  springs' response time: stiffness / sluggishness squared). By default the brain is quicker
-  (0.75) and the muscles slower (1.4) than the camera file.
+- **Muscle** (large-scale corrections, the head's mass held by the neck: acceleration, braking,
+  cornering, body lean) and **Brain** (processed corrections to quick disturbances: surface bumps,
+  road bumpiness, high-speed shake, slip, collisions) each have a strength, a sluggishness (the
+  springs' response time: stiffness / sluggishness squared), their own movement axes (side, up,
+  fore-aft) and rotation axes (yaw, pitch, roll), and their sources, each of which can move to
+  the other group. By default the brain is quicker (0.75) and the muscles slower (1.4) than the
+  camera file.
 - **Horizon correction** (brain): how much the view levels its pitch and roll to the world; 100 %
   locks it to the horizon. It needs the car's rotation matrix: `--fm4_head_motion_attitude`
   (`<car|cam>:<offset>:<rows>:<pitch sign>:<roll sign>`, see `src/head_motion.h`), found with

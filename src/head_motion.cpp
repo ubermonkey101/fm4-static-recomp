@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <cctype>
+#include <cstring>
 #include <charconv>
 #include <cmath>
 
@@ -73,8 +74,16 @@ bool IsImpulseOutput(uint32_t output) {
          output == kCameraXyzImpulse;
 }
 
-Group GroupOf(const Layer& layer) {
-  return IsRotationOutput(layer.output) ? Group::kBrain : Group::kMuscle;
+Group DefaultGroup(Source source) {
+  switch (source) {
+    case Source::kAcceleration:
+    case Source::kBraking:
+    case Source::kCornering:
+    case Source::kBody:
+      return Group::kMuscle;
+    default:
+      return Group::kBrain;
+  }
 }
 
 const char* GroupName(Group group) { return group == Group::kBrain ? "brain" : "muscle"; }
@@ -206,10 +215,10 @@ Layer Apply(const Layer& file, const Settings& settings) {
     return file;
   }
   Layer layer = file;
-  const GroupSettings& group = settings.group[size_t(GroupOf(file))];
+  const GroupSettings& group = settings.group[size_t(settings.source_group[size_t(source)])];
   const float scale = settings.master * settings.source[size_t(source)] * group.strength;
   const std::array<float, 3>& axes =
-      GroupOf(file) == Group::kBrain ? settings.rotation : settings.translation;
+      IsRotationOutput(file.output) ? group.rotation : group.translation;
   for (size_t i = 0; i < 3; ++i) {
     layer.param[i] = file.param[i] * scale * axes[i];
   }
@@ -232,20 +241,23 @@ Layer Apply(const Layer& file, const Settings& settings) {
 std::string Serialize(const Settings& s) {
   std::string text = fmt::format("enabled = {}\nmaster = {:.3f}\n", s.enabled ? 1 : 0, s.master);
   for (int i = 0; i < kSourceCount; ++i) {
-    text += fmt::format("{} = {:.3f}\n", kSourceNames[i], s.source[i]);
+    text += fmt::format("{} = {:.3f}\n{}_group = {}\n", kSourceNames[i], s.source[i],
+                        kSourceNames[i], s.source_group[i] == Group::kBrain ? 1 : 0);
   }
-  for (int i = 0; i < 3; ++i) {
-    text += fmt::format("{} = {:.3f}\n", kTranslationKeys[i], s.translation[i]);
+  for (int g = 0; g < kGroupCount; ++g) {
+    const char* const name = GroupName(Group(g));
+    const GroupSettings& group = s.group[g];
+    text += fmt::format("{}_strength = {:.3f}\n{}_sluggishness = {:.3f}\n", name, group.strength,
+                        name, group.sluggishness);
+    for (int i = 0; i < 3; ++i) {
+      text += fmt::format("{}_{} = {:.3f}\n", name, kTranslationKeys[i], group.translation[i]);
+    }
+    for (int i = 0; i < 3; ++i) {
+      text += fmt::format("{}_{} = {:.3f}\n", name, kRotationKeys[i], group.rotation[i]);
+    }
   }
-  for (int i = 0; i < 3; ++i) {
-    text += fmt::format("{} = {:.3f}\n", kRotationKeys[i], s.rotation[i]);
-  }
-  text += fmt::format(
-      "muscle_strength = {:.3f}\nmuscle_sluggishness = {:.3f}\nbrain_strength = {:.3f}\n"
-      "brain_sluggishness = {:.3f}\nhorizon = {:.3f}\nbump_low_speed = {:.3f}\n"
-      "bump_high_speed = {:.3f}\n",
-      s.group[0].strength, s.group[0].sluggishness, s.group[1].strength, s.group[1].sluggishness,
-      s.horizon, s.bump_low_speed, s.bump_high_speed);
+  text += fmt::format("horizon = {:.3f}\nbump_low_speed = {:.3f}\nbump_high_speed = {:.3f}\n",
+                      s.horizon, s.bump_low_speed, s.bump_high_speed);
   return text;
 }
 
@@ -281,14 +293,6 @@ std::optional<Settings> Parse(std::string_view text) {
       any = true;
     } else if (key == "master") {
       set(s.master, 0, kMultiplierMax);
-    } else if (key == "muscle_strength") {
-      set(s.group[0].strength, 0, kMultiplierMax);
-    } else if (key == "muscle_sluggishness") {
-      set(s.group[0].sluggishness, kSluggishnessMin, kSluggishnessMax);
-    } else if (key == "brain_strength") {
-      set(s.group[1].strength, 0, kMultiplierMax);
-    } else if (key == "brain_sluggishness") {
-      set(s.group[1].sluggishness, kSluggishnessMin, kSluggishnessMax);
     } else if (key == "horizon") {
       set(s.horizon, 0, 1);
     } else if (key == "bump_low_speed") {
@@ -298,11 +302,34 @@ std::optional<Settings> Parse(std::string_view text) {
     } else {
       for (int i = 0; i < kSourceCount; ++i) {
         if (key == kSourceNames[i]) set(s.source[i], 0, kMultiplierMax);
+        if (key.starts_with(kSourceNames[i]) && key.substr(strlen(kSourceNames[i])) == "_group") {
+          s.source_group[i] = number != 0 ? Group::kBrain : Group::kMuscle;
+          any = true;
+        }
       }
+      for (int g = 0; g < kGroupCount; ++g) {
+        const std::string_view name = GroupName(Group(g));
+        if (!key.starts_with(name) || key.size() <= name.size() + 1 || key[name.size()] != '_') {
+          continue;
+        }
+        const std::string_view field = key.substr(name.size() + 1);
+        GroupSettings& group = s.group[g];
+        if (field == "strength") set(group.strength, 0, kMultiplierMax);
+        if (field == "sluggishness") set(group.sluggishness, kSluggishnessMin, kSluggishnessMax);
+        for (int i = 0; i < 3; ++i) {
+          // Axes may be negative, to turn a direction around.
+          if (field == kTranslationKeys[i]) set(group.translation[i], -kMultiplierMax, kMultiplierMax);
+          if (field == kRotationKeys[i]) set(group.rotation[i], -kMultiplierMax, kMultiplierMax);
+        }
+      }
+      // Before the groups had their own axes, one set applied to all: keep it for both.
       for (int i = 0; i < 3; ++i) {
-        // Axes may be negative, to turn a direction around.
-        if (key == kTranslationKeys[i]) set(s.translation[i], -kMultiplierMax, kMultiplierMax);
-        if (key == kRotationKeys[i]) set(s.rotation[i], -kMultiplierMax, kMultiplierMax);
+        if (key == kTranslationKeys[i]) {
+          for (GroupSettings& group : s.group) set(group.translation[i], -kMultiplierMax, kMultiplierMax);
+        }
+        if (key == kRotationKeys[i]) {
+          for (GroupSettings& group : s.group) set(group.rotation[i], -kMultiplierMax, kMultiplierMax);
+        }
       }
     }
   }

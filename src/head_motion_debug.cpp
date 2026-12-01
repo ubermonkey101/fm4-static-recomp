@@ -122,16 +122,19 @@ constexpr uint32_t kCameraFromSums = 0x20, kCameraCar = 0x14;
 std::string Describe(const Settings& s) {
   std::string text = fmt::format("on={} master={:.2f}", s.enabled, s.master);
   for (int i = 0; i < kSourceCount; ++i) {
-    text += fmt::format(" {}={:.2f}", SourceName(Source(i)), s.source[i]);
+    text += fmt::format(" {}={:.2f}({})", SourceName(Source(i)), s.source[i],
+                        GroupName(s.source_group[i])[0]);
   }
-  return text + fmt::format(
-                    " muscle {:.2f}x slug {:.2f} side/up/fore={:.2f}/{:.2f}/{:.2f}"
-                    " brain {:.2f}x slug {:.2f} yaw/pitch/roll={:.2f}/{:.2f}/{:.2f} horizon={:.2f}"
-                    " bumps low/high={:.2f}/{:.2f}",
-                    s.group[0].strength, s.group[0].sluggishness, s.translation[0],
-                    s.translation[1], s.translation[2], s.group[1].strength,
-                    s.group[1].sluggishness, s.rotation[0], s.rotation[1], s.rotation[2],
-                    s.horizon, s.bump_low_speed, s.bump_high_speed);
+  for (int g = 0; g < kGroupCount; ++g) {
+    const GroupSettings& group = s.group[g];
+    text += fmt::format(" {} {:.2f}x slug {:.2f} side/up/fore={:.2f}/{:.2f}/{:.2f}"
+                        " yaw/pitch/roll={:.2f}/{:.2f}/{:.2f}",
+                        GroupName(Group(g)), group.strength, group.sluggishness,
+                        group.translation[0], group.translation[1], group.translation[2],
+                        group.rotation[0], group.rotation[1], group.rotation[2]);
+  }
+  return text + fmt::format(" horizon={:.2f} bumps low/high={:.2f}/{:.2f}", s.horizon,
+                            s.bump_low_speed, s.bump_high_speed);
 }
 
 bool GuestPointer(uint32_t address) { return address >= 0x40000000 && address < 0xF0000000; }
@@ -433,6 +436,60 @@ class HeadMotionDialog final : public rex::ui::ImGuiDialog {
     }
   }
 
+  // One group: strength, sluggishness, its own movement and rotation axes, the sources it
+  // reacts to (each can move to the other group) and, for the brain, the horizon.
+  static void DrawGroup(Settings& s, Group group_id, const char* title) {
+    static constexpr std::array<const char*, kSourceCount> kLabels{
+        "Acceleration", "Braking", "Cornering", "Body roll / pitch", "Surface bumps",
+        "Road bumpiness", "High-speed shake", "Wheel slip", "Collisions"};
+    static constexpr std::array<const char*, kSourceCount> kTips{
+        "Head back and pitch under throttle (Gs_Longitudinal > 0)",
+        "Head forward, down and pitch under braking (Gs_Longitudinal < 0)",
+        "Sideways slide, roll and yaw in corners (Gs_Lateral)",
+        "The car body rolling and pitching on its suspension (SuspensionBias)",
+        "Each wheel's bump on the road surface (SurfaceBumpOffset)",
+        "Speed-driven road texture from low speed: grows with speed (SpeedMPH noise)",
+        "The game's high-speed shake from 100 mph up (SpeedMPH noise)",
+        "Wobble when the tyres slide (Slip)",
+        "Jolts from hitting walls and cars (Collision)"};
+    const bool brain = group_id == Group::kBrain;
+    GroupSettings& g = s.group[size_t(group_id)];
+    ImGui::PushID(GroupName(group_id));
+    ImGui::SeparatorText(title);
+    Slider("Strength", &g.strength, 0, 4, "Everything this group does");
+    Sluggishness("Sluggishness", &g.sluggishness, Settings{}.group[size_t(group_id)].sluggishness);
+
+    ImGui::TextDisabled("Movement");
+    Slider("Side", &g.translation[0], -3, 3, "Sideways head movement (negative turns it round)");
+    Slider("Up / down", &g.translation[1], -3, 3, "Vertical head movement");
+    Slider("Fore / aft", &g.translation[2], -3, 3, "Forward and back head movement");
+    ImGui::TextDisabled("Rotation");
+    Slider("Yaw", &g.rotation[0], -3, 3, "Head turning left and right (negative turns it round)");
+    Slider("Pitch", &g.rotation[1], -3, 3, "Head nodding");
+    Slider("Roll", &g.rotation[2], -3, 3, "Head tilting");
+    if (brain) {
+      DrawHorizon(s);
+    }
+
+    ImGui::TextDisabled("Reacts to");
+    bool any = false;
+    for (int i = 0; i < kSourceCount; ++i) {
+      if (s.source_group[i] != group_id) continue;
+      any = true;
+      Slider(kLabels[i], &s.source[i], 0, 4, kTips[i]);
+      ImGui::SameLine();
+      ImGui::PushID(i);
+      if (ImGui::SmallButton(brain ? "to muscle" : "to brain")) {
+        s.source_group[i] = brain ? Group::kMuscle : Group::kBrain;
+      }
+      ImGui::PopID();
+    }
+    if (!any) {
+      ImGui::TextDisabled("  (nothing: move a source here from the other group)");
+    }
+    ImGui::PopID();
+  }
+
   void DrawControls() {
     Settings& s = settings_;
     ImGui::Checkbox("Head motion on (off: the camera file's values)", &s.enabled);
@@ -450,41 +507,8 @@ class HeadMotionDialog final : public rex::ui::ImGuiDialog {
     ImGui::SeparatorText("Overall");
     Slider("Master", &s.master, 0, 3, "Every head motion layer below at once");
 
-    GroupSettings& muscle = s.group[size_t(Group::kMuscle)];
-    ImGui::SeparatorText("Muscle: the head's mass, held by the neck (movement)");
-    Slider("Muscle strength", &muscle.strength, 0, 4,
-           "Every movement of the head: shoved by G-forces, bumps and hits");
-    Sluggishness("Muscle sluggishness", &muscle.sluggishness, Settings{}.group[0].sluggishness);
-    Slider("Side", &s.translation[0], -3, 3, "Sideways head movement (negative turns it round)");
-    Slider("Up / down", &s.translation[1], -3, 3, "Vertical head movement");
-    Slider("Fore / aft", &s.translation[2], -3, 3, "Forward and back head movement");
-
-    GroupSettings& brain = s.group[size_t(Group::kBrain)];
-    ImGui::SeparatorText("Brain: gaze and balance corrections (rotation)");
-    Slider("Brain strength", &brain.strength, 0, 4, "Every rotation of the head");
-    Sluggishness("Brain sluggishness", &brain.sluggishness, Settings{}.group[1].sluggishness);
-    Slider("Yaw", &s.rotation[0], -3, 3, "Head turning left and right (negative turns it round)");
-    Slider("Pitch", &s.rotation[1], -3, 3, "Head nodding");
-    Slider("Roll", &s.rotation[2], -3, 3, "Head tilting");
-    DrawHorizon(s);
-
-    ImGui::SeparatorText("What the head reacts to");
-    constexpr std::array<const char*, kSourceCount> kLabels{
-        "Acceleration", "Braking", "Cornering", "Body roll / pitch", "Surface bumps",
-        "Road bumpiness", "High-speed shake", "Wheel slip", "Collisions"};
-    constexpr std::array<const char*, kSourceCount> kTips{
-        "Head back and pitch under throttle (Gs_Longitudinal > 0)",
-        "Head forward, down and pitch under braking (Gs_Longitudinal < 0)",
-        "Sideways slide, roll and yaw in corners (Gs_Lateral)",
-        "The car body rolling and pitching on its suspension (SuspensionBias)",
-        "Each wheel's bump on the road surface (SurfaceBumpOffset)",
-        "Speed-driven road texture from low speed: grows with speed (SpeedMPH noise)",
-        "The game's high-speed shake from 100 mph up (SpeedMPH noise)",
-        "Wobble when the tyres slide (Slip)",
-        "Jolts from hitting walls and cars (Collision)"};
-    for (int i = 0; i < kSourceCount; ++i) {
-      Slider(kLabels[i], &s.source[i], 0, 4, kTips[i]);
-    }
+    DrawGroup(s, Group::kMuscle, "Muscle: large-scale corrections, the head's mass held by the neck");
+    DrawGroup(s, Group::kBrain, "Brain: processed corrections, quick and fine");
 
     ImGui::SeparatorText("Road bumpiness against speed");
     Slider("At 20 mph and below", &s.bump_low_speed, 0, 4,

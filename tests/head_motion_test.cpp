@@ -63,47 +63,65 @@ TEST_CASE("Default settings keep amounts and make the brain quicker, the muscles
   const Layer r = Apply(roll, Settings{});
   CHECK(r.param == roll.param);
   CHECK(r.curve_out == roll.curve_out);
-  CHECK(r.spring_k > roll.spring_k);  // brain: stiffer spring, quicker
+  CHECK(r.spring_k < roll.spring_k);  // cornering is muscle: softer spring, slower
 
+  Layer slip = MakeLayer(10, kCameraYprOffset, -2, 2);
+  slip.param = {0.5f, 0, 0, 0};
+  slip.sprung = true;
+  slip.spring_k = 750;
+  const Layer s = Apply(slip, Settings{});
+  CHECK(s.param == slip.param);
+  CHECK(s.spring_k > slip.spring_k);  // slip is brain: stiffer spring, quicker
+}
+
+TEST_CASE("Sources start in their group and can move", "[head_motion]") {
+  const Settings defaults;
+  for (Source source : {Source::kAcceleration, Source::kBraking, Source::kCornering, Source::kBody}) {
+    CHECK(defaults.source_group[size_t(source)] == Group::kMuscle);
+  }
+  for (Source source : {Source::kSurfaceBumps, Source::kRoadBumpiness, Source::kSpeedShake,
+                        Source::kSlip, Source::kCollisions}) {
+    CHECK(defaults.source_group[size_t(source)] == Group::kBrain);
+  }
+  Settings s;
+  s.group[size_t(Group::kMuscle)].strength = 2;
+  s.group[size_t(Group::kBrain)].strength = 0.5f;
   Layer side = MakeLayer(kGsLateral, kCarXyzOffset, 0, 1);
   side.param = {0.06f, 0, 0, 0};
-  side.sprung = true;
-  side.spring_k = 485;
-  const Layer s = Apply(side, Settings{});
-  CHECK(s.param == side.param);
-  CHECK(s.spring_k < side.spring_k);  // muscle: softer spring, slower
+  CHECK(Apply(side, s).param[0] == Approx(0.12f));
+  s.source_group[size_t(Source::kCornering)] = Group::kBrain;
+  CHECK(Apply(side, s).param[0] == Approx(0.03f));
 }
 
-TEST_CASE("Movement is muscle, rotation is brain", "[head_motion]") {
-  CHECK(GroupOf(MakeLayer(kGsLateral, kCarXyzOffset, 0, 1)) == Group::kMuscle);
-  CHECK(GroupOf(MakeLayer(kGsLateral, kCameraXyzImpulse, 0, 1)) == Group::kMuscle);
-  CHECK(GroupOf(MakeLayer(kGsLateral, kCarYprOffset, 0, 1)) == Group::kBrain);
-  CHECK(GroupOf(MakeLayer(kGsLateral, kCameraYprImpulse, 0, 1)) == Group::kBrain);
-}
-
-TEST_CASE("Param scales by master, source and the output's axes", "[head_motion]") {
-  Layer roll = MakeLayer(kGsLateral, kCarYprOffset, 0, 1);
+TEST_CASE("Param scales by master, source and its group's strength and axes", "[head_motion]") {
+  Layer roll = MakeLayer(kGsLateral, kCarYprOffset, 0, 1);  // cornering: muscle
   roll.param = {0.8f, 0.5f, -3, 7};
   Layer side = MakeLayer(kGsLateral, kCarXyzOffset, 0, 1);
   side.param = {0.06f, 0.01f, 0.02f, 7};
+  Layer jolt = MakeLayer(7, kCameraXyzImpulse, -3, 0);  // collisions: brain
+  jolt.param = {0.1f, 0, 0, 0};
 
   Settings s;
   s.master = 2;
   s.source[size_t(Source::kCornering)] = 1.5f;
-  s.group[size_t(Group::kBrain)].strength = 0.5f;
-  s.group[size_t(Group::kMuscle)].strength = 2;
-  s.rotation = {1, 0, -0.5f};      // yaw kept, pitch off, roll halved and turned round
-  s.translation = {2, 1, 1};
+  GroupSettings& muscle = s.group[size_t(Group::kMuscle)];
+  muscle.strength = 0.5f;
+  muscle.rotation = {1, 0, -0.5f};  // yaw kept, pitch off, roll halved and turned round
+  muscle.translation = {2, 1, 1};
+  GroupSettings& brain = s.group[size_t(Group::kBrain)];
+  brain.translation = {3, 1, 1};
 
-  const Layer r = Apply(roll, s);  // brain: 2 x 1.5 x 0.5
+  const Layer r = Apply(roll, s);  // 2 x 1.5 x 0.5
   CHECK(r.param[0] == Approx(0.8f * 1.5f));
   CHECK(r.param[1] == Approx(0));
   CHECK(r.param[2] == Approx(-3 * 1.5f * -0.5f));
   CHECK(r.param[3] == 7);  // w is not an axis
 
-  const Layer t = Apply(side, s);  // muscle: 2 x 1.5 x 2
-  CHECK(t.param[0] == Approx(0.06f * 6 * 2));
-  CHECK(t.param[1] == Approx(0.01f * 6));
+  const Layer t = Apply(side, s);  // 1.5 x muscle side 2
+  CHECK(t.param[0] == Approx(0.06f * 1.5f * 2));
+  CHECK(t.param[1] == Approx(0.01f * 1.5f));
+
+  CHECK(Apply(jolt, s).param[0] == Approx(0.1f * 2 * 3));  // master 2 x brain side 3
 }
 
 TEST_CASE("Sluggishness scales each group's springs, impulses too", "[head_motion]") {
@@ -225,10 +243,10 @@ TEST_CASE("Settings survive a save and load", "[head_motion]") {
   s.enabled = false;
   s.master = 1.25f;
   s.source[size_t(Source::kRoadBumpiness)] = 2.5f;
-  s.translation = {-1, 0.5f, 2};
-  s.rotation = {0.75f, 1, -1.5f};
-  s.group[0] = {1.5f, 2.25f};
-  s.group[1] = {0.5f, 0.5f};
+  s.group[0] = {1.5f, 2.25f, {-1, 0.5f, 2}, {0.75f, 1, -1.5f}};
+  s.group[1] = {0.5f, 0.5f, {1, 2, 3}, {-1, 0, 1}};
+  s.source_group[size_t(Source::kSlip)] = Group::kMuscle;
+  s.source_group[size_t(Source::kBody)] = Group::kBrain;
   s.horizon = 0.6f;
   s.bump_low_speed = 0.25f;
   s.bump_high_speed = 2;
@@ -244,7 +262,9 @@ TEST_CASE("Loading clamps values, skips junk and keeps defaults", "[head_motion]
   REQUIRE(loaded);
   CHECK(loaded->master == kMultiplierMax);
   CHECK(loaded->source[size_t(Source::kBraking)] == 0);
-  CHECK(loaded->rotation[2] == -kMultiplierMax);
+  // The old shared "roll" goes to both groups.
+  CHECK(loaded->group[0].rotation[2] == -kMultiplierMax);
+  CHECK(loaded->group[1].rotation[2] == -kMultiplierMax);
   CHECK(loaded->group[size_t(Group::kBrain)].sluggishness == kSluggishnessMin);
   CHECK(loaded->group[size_t(Group::kMuscle)].sluggishness == Settings{}.group[0].sluggishness);
   CHECK(loaded->horizon == 1);

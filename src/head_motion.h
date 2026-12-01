@@ -88,19 +88,23 @@ bool IsImpulseOutput(uint32_t output);
 Source Classify(const Layer& layer);
 int CurvePoints(const Layer& layer);  // 3, 5, or 0 for a mapping without points
 
-// The two ways a head reacts. Muscle: the head's mass shoved by the forces and held by the neck,
-// large and slow: every movement (position) output. Brain: gaze and balance corrections the
-// brain makes, small and quick: every rotation output, and the horizon correction.
+// The two ways a head reacts, each with its own movement and rotation. Muscle: large-scale
+// corrections, the head's mass shoved by sustained loads and held by the neck (acceleration,
+// braking, cornering, the body's lean): slow. Brain: processed corrections to quick disturbances
+// (bumps, road, shake, slip, hits) and the horizon correction: sharp. Which group a source is in
+// is a setting.
 enum class Group { kMuscle, kBrain };
 inline constexpr int kGroupCount = 2;
-Group GroupOf(const Layer& layer);
 const char* GroupName(Group group);
+Group DefaultGroup(Source source);
 
 struct GroupSettings {
   float strength = 1.0f;
   // How slowly the group's springs follow: 1 = the camera file's, 2 = twice as slow (spring
   // stiffness / 4), 0.5 = twice as quick. Layers without a spring (noise) are not affected.
   float sluggishness = 1.0f;
+  std::array<float, 3> translation{1, 1, 1};  // side, up, fore-aft (negative turns it round)
+  std::array<float, 3> rotation{1, 1, 1};     // yaw, pitch, roll
   bool operator==(const GroupSettings&) const = default;
 };
 
@@ -108,11 +112,14 @@ struct Settings {
   bool enabled = true;  // false leaves every layer as the file has it
   float master = 1.0f;
   std::array<float, kSourceCount> source{1, 1, 1, 1, 1, 1, 1, 1, 1};
+  std::array<Group, kSourceCount> source_group = [] {
+    std::array<Group, kSourceCount> groups{};
+    for (int i = 0; i < kSourceCount; ++i) groups[i] = DefaultGroup(Source(i));
+    return groups;
+  }();
   // By default the brain corrects quicker than the camera file, the muscles follow slower.
-  std::array<GroupSettings, kGroupCount> group{GroupSettings{1.0f, 1.4f},
-                                               GroupSettings{1.0f, 0.75f}};
-  std::array<float, 3> translation{1, 1, 1};  // muscle axes: side, up, fore-aft
-  std::array<float, 3> rotation{1, 1, 1};     // brain axes: yaw, pitch, roll
+  std::array<GroupSettings, kGroupCount> group{GroupSettings{.sluggishness = 1.4f},
+                                               GroupSettings{.sluggishness = 0.75f}};
   // Brain: how much the view levels itself to the horizon (roll and pitch against the world),
   // 0 to 1; at 1 it stays locked to the horizon.
   float horizon = 0.0f;
@@ -128,9 +135,10 @@ inline constexpr float kBumpHighMph = 140.0f;
 inline constexpr float kMultiplierMax = 5.0f;
 inline constexpr float kSluggishnessMin = 0.25f, kSluggishnessMax = 4.0f;
 
-// The layer as the settings make it from its file values: param scaled by master, source, its
-// group's strength and its axis; its spring (sprung offsets and impulses) by its group's
-// sluggishness; road bumpiness's curve by speed. Types and everything else stay. A disabled
+// The layer as the settings make it from its file values: param scaled by master, its source,
+// and its source's group's strength and axis (movement or rotation, by the output); its spring
+// (sprung offsets and impulses) by that group's sluggishness; road bumpiness's curve by speed.
+// Types and everything else stay. A disabled
 // layer or a kOther one comes back unchanged.
 Layer Apply(const Layer& file, const Settings& settings);
 
