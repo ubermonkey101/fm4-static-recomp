@@ -1,14 +1,23 @@
 # Copyright (c) 2026, i2kiselev
 # BSD 3-Clause License: see LICENSE in the repository root.
-# Packs the tonemap mod for a vanilla launcher install into .artifacts\FM4-Tonemap-Mod-<mod>-for-<base>.zip:
+# Packs this branch as a mod for a vanilla launcher install into .artifacts\<Name>-<mod>-for-<base>.zip:
 # the source files this branch changes since the base release (those the launcher's source payload
 # holds), their base and mod hashes (carriage returns dropped), and the install scripts in
-# tools\tonemap-mod.
+# tools\mod-package.
 [CmdletBinding()]
 param(
     [string]$BaseCommit = '160ef51f716ebc6f90692d368d68f3a820fcecfe',
     [string]$BaseVersion = '0.3.3',
-    [string]$ModVersion = '1.0.0'
+    [string]$ModVersion = '1.0.0',
+    [string]$Name = 'FM4-Mods',
+    [string]$Title = 'FM4 mods (tonemap controls, HUD toggle)',
+    # What the installer prints when it is done, one line each.
+    [string[]]$Summary = @(
+        'F6: the GRAPHICS page, last row EXPOSURE (saved).',
+        'F9: the tonemap debug window (live exposure, the tonemap numbers, overrides).',
+        "F10: compare with the game's own tonemap (on/off).",
+        'Right stick click (or F8) while driving: show or hide Lap time and position (hidden at the start).'
+    )
 )
 
 Set-StrictMode -Version Latest
@@ -56,7 +65,7 @@ if ($changed.Count -eq 0) { throw "Nothing changed since $BaseCommit." }
 $dirty = @(Invoke-Git (@('status', '--porcelain', '--') + @($changed | ForEach-Object Path)))
 if ($dirty.Count -ne 0) { throw "Commit these first: $($dirty -join '; ')" }
 
-$name = "FM4-Tonemap-Mod-$ModVersion-for-$BaseVersion"
+$name = "$Name-$ModVersion-for-$BaseVersion"
 $artifacts = Join-Path $root '.artifacts'
 $staging = Join-Path $artifacts $name
 if (Test-Path -LiteralPath $staging) { Remove-Item -LiteralPath $staging -Recurse -Force }
@@ -76,7 +85,8 @@ $files = foreach ($entry in $changed) {
 }
 $manifest = [ordered]@{
     schema_version = 1
-    mod = 'tonemap'
+    title = $Title
+    summary = @($Summary)
     mod_version = $ModVersion
     mod_commit = (Invoke-Git @('rev-parse', 'HEAD')).Trim()
     base_version = $BaseVersion
@@ -88,8 +98,8 @@ $manifest = [ordered]@{
 }
 [IO.File]::WriteAllText((Join-Path $staging 'manifest.json'), ($manifest | ConvertTo-Json -Depth 4) + "`r`n",
     [Text.UTF8Encoding]::new($false))
-foreach ($script in 'TonemapMod.Common.ps1', 'Install-TonemapMod.ps1', 'Uninstall-TonemapMod.ps1', 'README.txt') {
-    Copy-Item -LiteralPath (Join-Path $PSScriptRoot "tonemap-mod\$script") -Destination $staging
+foreach ($script in 'Mod.Common.ps1', 'Install-Mod.ps1', 'Uninstall-Mod.ps1', 'README.txt') {
+    Copy-Item -LiteralPath (Join-Path $PSScriptRoot "mod-package\$script") -Destination $staging
 }
 
 $zip = Join-Path $artifacts "$name.zip"

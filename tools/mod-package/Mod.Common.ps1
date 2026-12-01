@@ -1,6 +1,6 @@
 # Copyright (c) 2026, i2kiselev
 # BSD 3-Clause License: see LICENSE in the repository root.
-# Shared by Install-TonemapMod.ps1 and Uninstall-TonemapMod.ps1 (Windows PowerShell 5.1).
+# Shared by Install-Mod.ps1 and Uninstall-Mod.ps1 (Windows PowerShell 5.1).
 
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
@@ -52,7 +52,7 @@ function Get-InstallPaths([string]$LauncherFolder) {
     if (-not $active) { throw "$settings names no active version: finish the launcher's setup first." }
     $version = $active.Matches[0].Groups[1].Value
     $source = Join-Path $data "source\$version"
-    $state = Join-Path $source '.tonemap-mod'
+    $state = Join-Path $source '.fm4-mod'
     [pscustomobject]@{
         Data = $data
         Version = $version
@@ -63,7 +63,7 @@ function Get-InstallPaths([string]$LauncherFolder) {
         State = $state
         Backup = Join-Path $state 'backup'
         Installed = Join-Path $state 'installed.json'
-        Log = Join-Path $data 'logs\tonemap-mod.log'
+        Log = Join-Path $data 'logs\fm4-mod.log'
     }
 }
 
@@ -77,7 +77,7 @@ function Assert-NotRunning {
 # Builds the install's source with the launcher's toolchain, then rewrites the launcher's
 # settings schema (graphics-settings.json), as the launcher's setup does.
 function Invoke-InstallBuild($Paths) {
-    $buildLog = Join-Path $Paths.Data 'logs\tonemap-mod-build.log'
+    $buildLog = Join-Path $Paths.Data 'logs\fm4-mod-build.log'
     Write-ModLog "Building (a few minutes; log: $buildLog) ..."
     $previous = $env:FM4_TOOLCHAIN_ROOT
     $env:FM4_TOOLCHAIN_ROOT = $Paths.Toolchain
@@ -101,7 +101,7 @@ function Invoke-InstallBuild($Paths) {
         return $false
     }
     Write-ModLog 'Built.'
-    $schemaLog = Join-Path $Paths.Data 'logs\tonemap-mod-schema.log'
+    $schemaLog = Join-Path $Paths.Data 'logs\fm4-mod-schema.log'
     $env:FM4_TOOLCHAIN_ROOT = $Paths.Toolchain
     try {
         . (Join-Path $Paths.Source 'tools\release-common.ps1')

@@ -1,16 +1,21 @@
-FM4 Static Recomp: tonemap mod (EXPOSURE, F9 tonemap window, F10 compare)
-===========================================================================
+FM4 Static Recomp: FM4 mods (tonemap controls, HUD toggle)
+==========================================================
 
 For a launcher install of FM4 Static Recomp 0.3.3 built from a Rev 1 disc.
 
 What it adds
-- F6 -> GRAPHICS -> EXPOSURE (last row): -2.0 to +2.0 stops, saved. It shifts the game's
-  own auto-exposure inside its HDR tonemap, so the game still adapts to tunnels, shade and the
-  cockpit and lands that much brighter or darker.
-  Launch option: --fm4_exposure_offset=N (tenths of a stop, -30 to 30).
-- F9: the tonemap debug window, mid-race too: a live exposure slider (not saved), the game's
-  tonemap numbers, and overrides of single numbers.
-- F10: compare. Shows the game's own tonemap until pressed again (settings are kept).
+- Tonemap controls
+  - F6 -> GRAPHICS -> EXPOSURE (last row): -2.0 to +2.0 stops, saved. It shifts the game's
+    own auto-exposure inside its HDR tonemap, so the game still adapts to tunnels, shade and
+    the cockpit and lands that much brighter or darker.
+    Launch option: --fm4_exposure_offset=N (tenths of a stop, -30 to 30).
+  - F9: the tonemap debug window, mid-race too: a live exposure slider (not saved), the
+    game's tonemap numbers, and overrides of single numbers.
+  - F10: compare. Shows the game's own tonemap until pressed again (settings are kept).
+- HUD toggle
+  - Lap time and position starts hidden while driving. Clicking the right stick (or F8)
+    shows it, clicking again hides it; the choice lasts through pauses.
+    Launch option --fm4_hud_timers_toggle=false turns the toggle off.
 
 The game's code is recompiled on your PC, so the mod is source: the installer puts its files
 into the launcher's copy of the source and rebuilds the game there with the launcher's own
@@ -22,17 +27,17 @@ Install
 2. Extract this zip anywhere (for example into the launcher folder).
 3. In PowerShell (no administrator needed), with your launcher folder:
 
-   powershell -NoProfile -ExecutionPolicy Bypass -File "<this folder>\Install-TonemapMod.ps1" -LauncherFolder "D:\FM4"
+   powershell -NoProfile -ExecutionPolicy Bypass -File "<this folder>\Install-Mod.ps1" -LauncherFolder "D:\FM4"
 
 4. Start the launcher and press PLAY as usual.
 
 Uninstall
 
-   powershell -NoProfile -ExecutionPolicy Bypass -File "<this folder>\Uninstall-TonemapMod.ps1" -LauncherFolder "D:\FM4"
+   powershell -NoProfile -ExecutionPolicy Bypass -File "<this folder>\Uninstall-Mod.ps1" -LauncherFolder "D:\FM4"
 
 Notes
 - A launcher update builds the new version from its own (vanilla) source: install a mod for
   that version again afterwards.
-- Logs: data\logs\tonemap-mod.log and data\logs\tonemap-mod-build.log; the game's own log
-  (data\logs\runtime.log) has "Tonemap" lines.
-- Rev 1 only: on a 1.0 disc the game builds and runs, but EXPOSURE, F9 and F10 do nothing.
+- Logs: data\logs\fm4-mod.log and data\logs\fm4-mod-build.log; the game's own log
+  (data\logs\runtime.log) has "Tonemap" and "HUD toggle" lines.
+- Rev 1 only: on a 1.0 disc the game builds and runs, but none of this does anything.

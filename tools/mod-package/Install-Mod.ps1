@@ -1,7 +1,7 @@
 # Copyright (c) 2026, i2kiselev
 # BSD 3-Clause License: see LICENSE in the repository root.
-# Installs the tonemap mod into an FM4 Static Recomp launcher install and rebuilds the game.
-#   powershell -NoProfile -ExecutionPolicy Bypass -File Install-TonemapMod.ps1 -LauncherFolder "D:\FM4"
+# Installs the mod in this folder (manifest.json) into an FM4 Static Recomp launcher install and rebuilds the game.
+#   powershell -NoProfile -ExecutionPolicy Bypass -File Install-Mod.ps1 -LauncherFolder "D:\FM4"
 [CmdletBinding()]
 param(
     # The folder with FM4StaticRecompLauncher.exe (found by itself when the mod sits inside it).
@@ -10,13 +10,13 @@ param(
 
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
-. (Join-Path $PSScriptRoot 'TonemapMod.Common.ps1')
+. (Join-Path $PSScriptRoot 'Mod.Common.ps1')
 
 $launcher = Resolve-LauncherFolder $LauncherFolder
 $paths = Get-InstallPaths $launcher
 [void](New-Item -ItemType Directory -Force -Path (Split-Path $paths.Log -Parent))
 $script:ModLog = $paths.Log
-Write-ModLog "Tonemap mod $($Manifest.mod_version) for FM4 Static Recomp $($Manifest.base_version): installing into $launcher"
+Write-ModLog "$($Manifest.title) $($Manifest.mod_version) for FM4 Static Recomp $($Manifest.base_version): installing into $launcher"
 
 if ($paths.Version -ne $Manifest.base_version) {
     throw "The launcher's active version is $($paths.Version); this mod is for $($Manifest.base_version) only."
@@ -28,7 +28,7 @@ Assert-NotRunning
 
 $discHash = (Get-FileHash -LiteralPath (Join-Path $paths.Game 'default.xex') -Algorithm SHA256).Hash
 if ($Manifest.rev1_xex_sha256 -notcontains $discHash) {
-    Write-ModLog 'WARNING: the game folder is not a Rev 1 disc. The mod builds, but its hooks are Rev 1 only: EXPOSURE and F9/F10 do nothing on 1.0.'
+    Write-ModLog 'WARNING: the game folder is not a Rev 1 disc. The mod builds, but its hooks are Rev 1 only and do nothing on 1.0.'
 }
 
 # Every file must be vanilla (or already this mod's: a rerun after a failed build).
@@ -76,14 +76,12 @@ if (-not (Invoke-InstallBuild $paths)) {
     Restore-Vanilla $paths
     Remove-Item -LiteralPath $paths.State -Recurse -Force
     if (Invoke-InstallBuild $paths) {
-        throw "The mod did not build; the vanilla game is back. Send $($paths.Log) and $(Join-Path $paths.Data 'logs\tonemap-mod-build.log')."
+        throw "The mod did not build; the vanilla game is back. Send $($paths.Log) and $(Join-Path $paths.Data 'logs\fm4-mod-build.log')."
     }
     throw "The mod did not build, and neither did the vanilla game afterwards. Run the launcher's setup again (or reinstall), and send $($paths.Log)."
 }
 
 Write-ModLog ''
 Write-ModLog 'Installed. Start the game from the launcher as usual.'
-Write-ModLog '  F6: the GRAPHICS page, last row EXPOSURE (saved).'
-Write-ModLog '  F9: the tonemap debug window (live exposure, the tonemap numbers, overrides).'
-Write-ModLog "  F10: compare with the game's own tonemap (on/off)."
-Write-ModLog 'A launcher update replaces the mod with the new vanilla version.'
+foreach ($line in $Manifest.summary) { Write-ModLog "  $line" }
+Write-ModLog 'A launcher update replaces the mod with the new vanilla version; README.txt has the details.'
