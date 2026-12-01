@@ -116,8 +116,18 @@ const Setting kExposure = {"fm4_exposure_offset",
                             {"+0.4 EV", "4"},   {"+0.6 EV", "6"},   {"+0.8 EV", "8"},
                             {"+1.0 EV", "10"},  {"+1.2 EV", "12"},  {"+1.4 EV", "14"},
                             {"+1.6 EV", "16"},  {"+1.8 EV", "18"},  {"+2.0 EV", "20"}}};
+// Percent; the launch option also takes the values between.
+const Setting kContrast = {"fm4_contrast_offset",
+                           false,
+                           {{"-50 %", "-50"}, {"-45 %", "-45"}, {"-40 %", "-40"}, {"-35 %", "-35"},
+                            {"-30 %", "-30"}, {"-25 %", "-25"}, {"-20 %", "-20"}, {"-15 %", "-15"},
+                            {"-10 %", "-10"}, {"-5 %", "-5"},   {"GAME", "0"},    {"+5 %", "5"},
+                            {"+10 %", "10"},  {"+15 %", "15"},  {"+20 %", "20"},  {"+25 %", "25"},
+                            {"+30 %", "30"},  {"+35 %", "35"},  {"+40 %", "40"},  {"+45 %", "45"},
+                            {"+50 %", "50"}}};
 
-// Every setting but the frame rate, the resolution scale, the upscaler's and the exposure.
+// Every setting but the frame rate, the resolution scale, the upscaler's, the exposure and the
+// contrast.
 const Setting* const kPresetSettings[] = {
     &kPostAa, &kShowroomMsaa, &kRaceMsaa, &kAnisotropy, &kSceneryShadows, &kReflectionUpdates,
     &kDetail, &kMirror, &kBloom, &kSoftParticles, &kCrowds, &kMotionBlur, &kDepthOfField,
@@ -128,7 +138,7 @@ const Setting* const kSettings[] = {
     &kFrameRate, &kVsync, &kScale, &kUpscaler, &kDlssPreset, &kSharpness, &kPostAa,
     &kShowroomMsaa, &kRaceMsaa, &kAnisotropy,
     &kSceneryShadows, &kReflectionUpdates, &kDetail, &kMirror, &kBloom, &kSoftParticles, &kCrowds,
-    &kMotionBlur, &kDepthOfField, &kCarDirt, &kExposure};
+    &kMotionBlur, &kDepthOfField, &kCarDirt, &kExposure, &kContrast};
 
 struct Preset {
   const char* label;
@@ -249,6 +259,11 @@ const RowText kRows[] = {
      "Brightens or darkens the picture inside the game's own HDR tonemap, in stops: the "
      "auto-exposure still adapts to tunnels, shade and the cockpit, and lands this much "
      "brighter or darker. Game is the console's. Applies at once. Rev 1 discs only."},
+    {"CONTRAST", &kContrast,
+     "Deepens or flattens the picture on the game's own filmic tonemap curve, in its HDR "
+     "pipeline: plus darkens shadows and brightens highlights, minus does the reverse, and "
+     "middle grey stays where the game puts it. Game is the console's. Applies at once. Rev 1 "
+     "discs only."},
 };
 
 const RowText& Text(const char* label) {
@@ -958,21 +973,29 @@ std::unique_ptr<MenuScreen> CreateGraphicsPage(config::HostConfig& config,
   MenuRow car_dirt = Row("CAR DIRT", kCarDirt, draft);
   rows.push_back(std::move(car_dirt));
 
-  MenuRow exposure = Row("EXPOSURE", kExposure, draft);
-  // Stops at the ends instead of wrapping from +2.0 to -2.0; a value between the choices
-  // (a launch option) starts from the nearest one.
-  exposure.adjust = [draft](int direction) {
-    const int count = int(kExposure.choices.size());
-    int index = Find(kExposure, draft->Value(kExposure));
-    if (index < 0) {
-      const int tenths = std::clamp(std::atoi(draft->Value(kExposure).c_str()), -20, 20);
-      index = (tenths + 20) / 2;
-    } else {
-      index = std::clamp(index + direction, 0, count - 1);
-    }
-    draft->Change(kExposure, kExposure.choices[size_t(index)].value);
+  // EXPOSURE and CONTRAST step through whole numbers evenly spaced from their first choice to
+  // their last, stopping at the ends instead of wrapping; a value between the choices (a
+  // launch option) starts from the nearest one.
+  const auto stepped_row = [&draft](const char* label, const Setting& setting) {
+    MenuRow row = Row(label, setting, draft);
+    row.adjust = [&setting, draft](int direction) {
+      const int count = int(setting.choices.size());
+      int index = Find(setting, draft->Value(setting));
+      if (index < 0) {
+        const int low = std::atoi(setting.choices.front().value);
+        const int high = std::atoi(setting.choices.back().value);
+        const int step = (high - low) / (count - 1);
+        const int value = std::clamp(std::atoi(draft->Value(setting).c_str()), low, high);
+        index = (value - low + step / 2) / step;
+      } else {
+        index = std::clamp(index + direction, 0, count - 1);
+      }
+      draft->Change(setting, setting.choices[size_t(index)].value);
+    };
+    return row;
   };
-  rows.push_back(std::move(exposure));
+  rows.push_back(stepped_row("EXPOSURE", kExposure));
+  rows.push_back(stepped_row("CONTRAST", kContrast));
 
   auto screen = std::make_unique<MenuScreen>("GRAPHICS", std::move(rows));
   screen->set_apply([draft, &config] { SaveAndApply(*draft, config); });

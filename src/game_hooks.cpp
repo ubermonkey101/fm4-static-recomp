@@ -167,6 +167,9 @@ REXCVAR_DEFINE_INT32(fm4_exposure_offset, 0, "Forza Motorsport 4",
                      "Exposure offset in tenths of a stop, -30 to 30 (10: one stop brighter), "
                      "added to the game's auto-exposure in its own tonemap; Rev 1. Applies at "
                      "once");
+REXCVAR_DEFINE_INT32(fm4_contrast_offset, 0, "Forza Motorsport 4",
+                     "Contrast in percent, -50 to 50, on the game's own filmic tonemap curve "
+                     "(its linear section), middle grey kept; Rev 1. Applies at once");
 REXCVAR_DEFINE_STRING(fm4_tonemap_override, "", "Forza Motorsport 4",
                       "Diagnostics (Rev 1): floats of the tonemap block replaced, as "
                       "<index 0-19>=<value>,... (the log's 'Tonemap block' lines number them)");
@@ -1552,36 +1555,45 @@ std::vector<fm4_static_recomp::TonemapOverride> TonemapOverrides() {
 // when it changes (a new track, camera or time of day), at most every two seconds.
 struct TonemapLogState {
   TonemapBlock block{};
+  TonemapBlock adjusted{};
   std::chrono::steady_clock::time_point at{};
 };
 
 void LogTonemapBlock(uint32_t caller, const TonemapBlock& game, const TonemapBlock& adjusted,
-                     float exposure_offset) {
+                     float exposure_offset, int32_t contrast) {
   static std::mutex mutex;
   static std::unordered_map<uint32_t, TonemapLogState> logged;
   const auto now = std::chrono::steady_clock::now();
   const std::lock_guard lock(mutex);
   auto [it, first] = logged.try_emplace(caller);
   TonemapLogState& state = it->second;
-  // The weight range (floats 16-19) may move every frame; the rest is the track's.
-  const bool same = std::equal(game.begin(), game.begin() + 16, state.block.begin());
+  // The weight range (floats 16-19) may move every frame; the rest is the track's and the
+  // settings'.
+  const bool same = std::equal(game.begin(), game.begin() + 16, state.block.begin()) &&
+                    std::equal(adjusted.begin(), adjusted.begin() + 16, state.adjusted.begin());
   if (!first && (same || now - state.at < std::chrono::seconds(2))) {
     return;
   }
   state.block = game;
+  state.adjusted = adjusted;
   state.at = now;
   REXLOG_INFO("Tonemap block from {:08X}: {}", caller,
               fm4_static_recomp::FormatTonemapBlock(game));
   if (adjusted != game) {
-    REXLOG_INFO("Tonemap block from {:08X} adjusted (exposure offset {:+.1f} stops): {}", caller,
-                exposure_offset, fm4_static_recomp::FormatTonemapBlock(adjusted));
+    REXLOG_INFO("Tonemap block from {:08X} adjusted (exposure offset {:+.1f} stops, contrast "
+                "{:+d} %): {}",
+                caller, exposure_offset, contrast, fm4_static_recomp::FormatTonemapBlock(adjusted));
   }
 }
 
-void LogTonemapSettings(float exposure_offset) {
-  static std::atomic<float> logged{0.0f};
-  if (logged.exchange(exposure_offset, std::memory_order_relaxed) != exposure_offset) {
+void LogTonemapSettings(float exposure_offset, int32_t contrast) {
+  static std::atomic<float> logged_exposure{0.0f};
+  static std::atomic<int32_t> logged_contrast{0};
+  if (logged_exposure.exchange(exposure_offset, std::memory_order_relaxed) != exposure_offset) {
     REXLOG_INFO("Tonemap: exposure offset {:+.1f} stops", exposure_offset);
+  }
+  if (logged_contrast.exchange(contrast, std::memory_order_relaxed) != contrast) {
+    REXLOG_INFO("Tonemap: contrast {:+d} %", contrast);
   }
 }
 
@@ -1602,12 +1614,15 @@ void Fm4TonemapConstants(PPCContext& ctx, uint8_t* base, PPCRegister& r4) {
   const TonemapBlock game = LoadTonemapBlock(guest);
   const float exposure_offset =
       fm4_static_recomp::ExposureOffsetStops(REXCVAR_GET(fm4_exposure_offset));
-  LogTonemapSettings(exposure_offset);
+  const int32_t contrast = std::clamp(REXCVAR_GET(fm4_contrast_offset),
+                                      -fm4_static_recomp::kContrastLimitPercent,
+                                      fm4_static_recomp::kContrastLimitPercent);
+  LogTonemapSettings(exposure_offset, contrast);
   TonemapBlock adjusted = game;
-  const bool changed =
-      !fm4_static_recomp::tonemapdebug::ComparingWithGame() &&
-      fm4_static_recomp::AdjustTonemapBlock(adjusted, exposure_offset, TonemapOverrides());
-  LogTonemapBlock(uint32_t(ctx.lr), game, adjusted, exposure_offset);
+  const bool changed = !fm4_static_recomp::tonemapdebug::ComparingWithGame() &&
+                       fm4_static_recomp::AdjustTonemapBlock(adjusted, exposure_offset, contrast,
+                                                             TonemapOverrides());
+  LogTonemapBlock(uint32_t(ctx.lr), game, adjusted, exposure_offset, contrast);
   fm4_static_recomp::tonemapdebug::NoteTonemapBlock(uint32_t(ctx.lr), game, adjusted);
   if (!changed) {
     return;

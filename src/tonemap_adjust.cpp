@@ -14,6 +14,86 @@ float ExposureOffsetStops(int32_t tenths) {
          10.0f;
 }
 
+FilmicCurve FilmicCurveOf(const TonemapBlock& block) {
+  return {block[0], block[1], block[2], block[3], block[4], block[5], block[6], block[7]};
+}
+
+namespace {
+
+double FilmicRaw(const FilmicCurve& curve, double u) {
+  return (u * (curve.a * u + curve.c * curve.b) + curve.d * curve.e) /
+             (u * (curve.a * u + curve.b) + curve.d * curve.f) -
+         curve.e / curve.f;
+}
+
+// The u in (0, white] where the picture is `target`, by bisection in log space; the curve
+// rises from 0 to 1 there.
+std::optional<double> SolveFilmic(const FilmicCurve& curve, double target) {
+  double low = std::log2(curve.white) - 30.0;
+  double high = std::log2(curve.white);
+  if (!(FilmicOutput(curve, std::exp2(low)) < target && FilmicOutput(curve, std::exp2(high)) > target)) {
+    return std::nullopt;
+  }
+  for (int i = 0; i < 80; ++i) {
+    const double middle = 0.5 * (low + high);
+    (FilmicOutput(curve, std::exp2(middle)) < target ? low : high) = middle;
+  }
+  const double u = std::exp2(0.5 * (low + high));
+  return std::isfinite(u) && u > 0.0 ? std::optional<double>(u) : std::nullopt;
+}
+
+}  // namespace
+
+double FilmicOutput(const FilmicCurve& curve, double u) {
+  return FilmicRaw(curve, u) / FilmicRaw(curve, curve.white);
+}
+
+bool FilmicCurveValid(const FilmicCurve& curve) {
+  for (const double term : {curve.white, curve.a, curve.b, curve.c, curve.d, curve.e, curve.f,
+                            curve.exposure}) {
+    if (!std::isfinite(term) || term <= 0.0) {
+      return false;
+    }
+  }
+  const double at_white = FilmicRaw(curve, curve.white);
+  return std::isfinite(at_white) && at_white > 0.0;
+}
+
+bool ApplyContrast(TonemapBlock& block, int32_t percent) {
+  percent = std::clamp(percent, -kContrastLimitPercent, kContrastLimitPercent);
+  if (percent == 0) {
+    return false;
+  }
+  const FilmicCurve game = FilmicCurveOf(block);
+  if (!FilmicCurveValid(game)) {
+    return false;
+  }
+  const std::optional<double> grey = SolveFilmic(game, kMiddleGrey);
+  if (!grey) {
+    return false;
+  }
+  const double scale = std::exp2(-1.5 * double(percent) / double(kContrastLimitPercent));
+  FilmicCurve adjusted = game;
+  adjusted.b *= scale;
+  adjusted.c *= scale;
+  if (!FilmicCurveValid(adjusted)) {
+    return false;
+  }
+  const std::optional<double> adjusted_grey = SolveFilmic(adjusted, kMiddleGrey);
+  if (!adjusted_grey) {
+    return false;
+  }
+  // The scene value that was middle grey (u / exposure) reaches the new curve's middle grey.
+  const double exposure = game.exposure * (*adjusted_grey / *grey);
+  if (!std::isfinite(exposure) || exposure <= 0.0) {
+    return false;
+  }
+  block[2] = float(adjusted.b);
+  block[3] = float(adjusted.c);
+  block[7] = float(exposure);
+  return true;
+}
+
 namespace {
 
 std::string_view Trim(std::string_view text) {
@@ -73,7 +153,7 @@ std::optional<std::vector<TonemapOverride>> ParseTonemapOverrides(std::string_vi
   return overrides;
 }
 
-bool AdjustTonemapBlock(TonemapBlock& block, float exposure_offset_stops,
+bool AdjustTonemapBlock(TonemapBlock& block, float exposure_offset_stops, int32_t contrast_percent,
                         std::span<const TonemapOverride> overrides) {
   const TonemapBlock before = block;
   if (exposure_offset_stops != 0.0f) {
@@ -81,6 +161,7 @@ bool AdjustTonemapBlock(TonemapBlock& block, float exposure_offset_stops,
       block[kAdaptiveExposureFirst + i] += exposure_offset_stops;
     }
   }
+  ApplyContrast(block, contrast_percent);
   for (const TonemapOverride& entry : overrides) {
     block[entry.index] = entry.value;
   }

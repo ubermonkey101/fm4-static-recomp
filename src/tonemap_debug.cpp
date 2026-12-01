@@ -34,16 +34,16 @@ std::atomic<bool> g_compare{false};
 std::mutex g_mutex;
 std::map<uint32_t, CallerBlock> g_callers;
 
-// What each float is, as far as known: the setter's filmicParamsE gives 2-6 (Hable's B-F).
+// What each float is: floats 0-7 are the track's filmicTone in its file order.
 constexpr std::array<const char*, kTonemapBlockFloats> kFloatNames = {
-    "filmic 1.x (?)",
-    "filmic 1.y (?)",
-    "filmic 1.z: linear strength (B)",
-    "filmic 1.w: linear angle (C)",
-    "filmic 2.x: toe strength (D)",
-    "filmic 2.y: toe numerator (E)",
-    "filmic 2.z: toe denominator (F)",
-    "filmic 2.w (?)",
+    "filmic: white point",
+    "filmic: shoulder strength (A)",
+    "filmic: linear strength (B)",
+    "filmic: linear angle (C)",
+    "filmic: toe strength (D)",
+    "filmic: toe numerator (E)",
+    "filmic: toe denominator (F)",
+    "filmic: exposure",
     "luminance key: extra dark",
     "luminance key: dark",
     "luminance key: light",
@@ -124,11 +124,11 @@ class TonemapDialog : public rex::ui::ImGuiDialog {
   }
 
   void DrawExposure() {
-    ImGui::SeparatorText("Exposure offset");
+    ImGui::SeparatorText("Exposure offset (stops)");
     const int tenths = std::atoi(rex::cvar::GetFlagByName("fm4_exposure_offset").c_str());
     float stops = float(tenths) / 10.0f;
     ImGui::SetNextItemWidth(320);
-    if (ImGui::SliderFloat("stops##exposure", &stops, -3.0f, 3.0f, "%+.1f")) {
+    if (ImGui::SliderFloat("##exposure", &stops, -3.0f, 3.0f, "%+.1f")) {
       SetExposure(int(std::lround(stops * 10.0f)));
     }
     ImGui::SameLine();
@@ -141,15 +141,38 @@ class TonemapDialog : public rex::ui::ImGuiDialog {
         SetExposure(tenths + step);
       }
     }
+    ImGui::SeparatorText("Contrast (percent, middle grey kept)");
+    int percent = std::atoi(rex::cvar::GetFlagByName("fm4_contrast_offset").c_str());
+    ImGui::SetNextItemWidth(320);
+    if (ImGui::SliderInt("##contrast", &percent, -kContrastLimitPercent, kContrastLimitPercent,
+                         "%+d")) {
+      SetContrast(percent);
+    }
+    ImGui::SameLine();
+    if (ImGui::Button("0##contrast")) {
+      SetContrast(0);
+    }
+    for (const int step : {-10, 10}) {
+      ImGui::SameLine();
+      if (ImGui::Button(fmt::format("{:+d}##cstep{}", step, step).c_str())) {
+        SetContrast(percent + step);
+      }
+    }
     ImGui::TextDisabled(
-        "Live for this session only; the GRAPHICS page (F6) saves EXPOSURE. Ctrl+click the "
-        "slider to type a value.");
+        "Live for this session only; the GRAPHICS page (F6) saves EXPOSURE and CONTRAST. "
+        "Ctrl+click a slider to type a value.");
   }
 
   static void SetExposure(int tenths) {
     tenths = std::clamp(tenths, -kExposureOffsetLimitTenths, kExposureOffsetLimitTenths);
     rex::cvar::SetFlagByName("fm4_exposure_offset", std::to_string(tenths));
     REXLOG_INFO("Tonemap debug window: fm4_exposure_offset = {}", tenths);
+  }
+
+  static void SetContrast(int percent) {
+    percent = std::clamp(percent, -kContrastLimitPercent, kContrastLimitPercent);
+    rex::cvar::SetFlagByName("fm4_contrast_offset", std::to_string(percent));
+    REXLOG_INFO("Tonemap debug window: fm4_contrast_offset = {}", percent);
   }
 
   static void DrawCallers(const std::map<uint32_t, CallerBlock>& callers) {

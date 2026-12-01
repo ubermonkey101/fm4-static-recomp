@@ -252,7 +252,7 @@ public class GraphicsSettingsTests
         if (!File.Exists(real)) return;
         var schema = GraphicsSchema.Load(real);
         Assert.Equal(3, schema.Blocks.Count);
-        Assert.Equal(21, schema.SettingRows.Count());
+        Assert.Equal(22, schema.SettingRows.Count());
         Assert.Equal(new Dictionary<string, string> { ["present_effect"] = "dlss" },
             schema.SettingRows.Single(r => r.Label == "DLSS PRESET").ShownWhen);
         Assert.Equal(["CONSOLE", "HIGH", "ULTRA", "EXPERIMENTAL"], schema.Presets.Select(p => p.Label));
@@ -260,6 +260,7 @@ public class GraphicsSettingsTests
         Assert.Contains("VSYNC", labels);
         Assert.Contains("CAR DIRT", labels);
         Assert.Contains("EXPOSURE", labels);
+        Assert.Contains("CONTRAST", labels);
         Assert.DoesNotContain("CAR SHADOWS", labels);
     }
 }
