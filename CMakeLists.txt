@@ -38,6 +38,8 @@ set(FM4_HOST_SOURCES
     src/custom_music.cpp
     src/mixer_options.cpp
     src/quick_race_laps.cpp
+    src/hud_toggle.cpp
+    src/hud_mod_events.cpp
     src/car_dirt.cpp
     src/code_image_check.cpp
     src/shadow_map.cpp
@@ -117,6 +119,10 @@ if(FM4_BUILD_TESTS)
         tests/controller_layout_test.cpp
         tests/mixer_options_test.cpp
         tests/gameplay_page_test.cpp
+        tests/hud_mod_events_test.cpp
+        tests/hud_toggle_test.cpp
+        src/hud_toggle.cpp
+        src/hud_mod_events.cpp
         src/car_dirt.cpp
         src/audio_gain.cpp
         src/dlc_licenses.cpp
