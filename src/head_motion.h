@@ -7,7 +7,6 @@
 #include <optional>
 #include <string>
 #include <string_view>
-#include <vector>
 
 // The head motion mod's logic (no game or UI code): the cockpit camera's motion layers as the
 // game parsed them from <DriverCam> in Media\Camera\CameraPhysics.xml, what each one reacts to,
@@ -159,9 +158,9 @@ Layer Apply(const Layer& file, const Settings& settings);
 // the muscles' sluggishness (a time constant of 0.15 s at 1).
 float HorizonFollow(float seconds, float sluggishness);
 
-// Horizon correction. The car's (or camera's) attitude against the world from its rotation
-// matrix rows (right, up, forward; world up is +Y): pitch (nose up positive) and roll (right
-// side down positive), in radians.
+// Horizon correction. The car's attitude against the world from its rotation matrix rows
+// (right, up, forward; world up is +Y): pitch (nose up positive) and roll (right side down
+// positive), in radians.
 struct Attitude {
   float pitch = 0;
   float roll = 0;
@@ -171,129 +170,6 @@ Attitude AttitudeFromRows(const std::array<float, 3>& right, const std::array<fl
 // What to add to the head's pitch and roll so that `amount` (0..1) of the view's tilt against the
 // world goes away: the car's attitude plus the head's own pitch and roll from the layers.
 Attitude HorizonCorrection(const Attitude& car, const Attitude& head, float amount);
-
-// Where a matrix is in memory, from an object, up to two pointers deep: an offset into the
-// object, or into the object a pointer in it points to, or one further. Written "0x9A8",
-// "0x56C>0x9A8" or "0x27C>0x56C>0x9A8" (pointer slots, then the offset).
-using Site = uint64_t;
-constexpr Site MakeSite(uint32_t offset) { return offset & 0xFFFF; }
-constexpr Site MakeSite(uint32_t slot, uint32_t offset) {
-  return (Site(1) << 48) | (Site(slot & 0xFFFF) << 32) | (offset & 0xFFFF);
-}
-constexpr Site MakeSite(uint32_t slot1, uint32_t slot2, uint32_t offset) {
-  return (Site(2) << 48) | (Site(slot1 & 0xFFFF) << 32) | (Site(slot2 & 0xFFFF) << 16) |
-         (offset & 0xFFFF);
-}
-constexpr int SiteHops(Site site) { return int(site >> 48) & 3; }
-// The pointer slot of hop `i` (0 or 1).
-constexpr uint32_t SiteSlot(Site site, int i) {
-  return uint32_t(i == 0 ? (site >> 32) : (site >> 16)) & 0xFFFF;
-}
-constexpr uint32_t SiteOffset(Site site) { return uint32_t(site) & 0xFFFF; }
-std::string SiteText(Site site);
-std::optional<Site> ParseSite(std::string_view text);
-
-// Where the horizon correction reads an attitude and how (fm4_head_motion_attitude, or what the
-// calibration found), as "<car|cam>:<site>:<rows>:<pitch sign>:<roll sign>", for example
-// "cam:0x27C>0x56C>0x9A8:ruf:1:-1". The matrix is three rows of four floats from the camera's
-// car object (+0x14; the car body's own attitude) or from the camera object (the view's: the car's
-// attitude plus the head's). <rows> says which axis each stored row is (r, u, f; upper case: the
-// row is that axis negated). The signs turn the game's head pitch and roll into Attitude's (nose
-// up, right side down positive).
-struct AttitudeSource {
-  bool from_car = false;
-  Site site = 0;
-  std::array<int, 3> axis_row{0, 1, 2};      // the stored row holding right, up, forward
-  std::array<float, 3> axis_sign{1, 1, 1};   // -1 when that row is the axis negated
-  float pitch_sign = 1;
-  float roll_sign = 1;
-  bool operator==(const AttitudeSource&) const = default;
-};
-std::optional<AttitudeSource> ParseAttitudeSource(std::string_view text);
-std::string AttitudeSourceText(const AttitudeSource& source);
-// The attitude from the three stored rows (x, y, z each).
-Attitude AttitudeFromStoredRows(const AttitudeSource& source,
-                                const std::array<std::array<float, 3>, 3>& rows);
-
-// A rotation found in memory: three unit, orthogonal rows of a 4x4 matrix (row vectors, as on
-// the console) and, when its fourth row is a position (the rows' fourth column 0, then 1), that.
-using Vec3 = std::array<float, 3>;
-struct RotationBlock {
-  Site site = 0;
-  std::array<Vec3, 3> rows{};
-  Vec3 position{};
-  bool has_position = false;
-};
-
-// Finds, while the player drives, what the horizon correction needs, with no setting:
-// 1. The view's world matrix among the rotations in and behind the cockpit camera: the one whose
-//    position travels, which keeps one row upright (wheels spin, so theirs do not) and has a level
-//    row pointing the way it travels (forward).
-// 2. Which way the game's head pitch and roll turn it: for two seconds each, the head's pitch and
-//    then its roll get a small square-wave wiggle on top of what the layers do, and the view's
-//    tilt from frame to frame is matched against the head's sums from frame to frame (the car's
-//    own tilt changes slowly, so it drops out). A failed match tries again.
-// The result is a "cam" AttitudeSource; the view's right row keeps its stored sign, which the roll
-// sign takes into account.
-class HorizonCalibrator {
- public:
-  enum class Stage { kFindingView, kLearningSigns, kReady };
-
-  // A sample of the rotations in and behind the camera (about 30 a second).
-  void AddView(const std::vector<RotationBlock>& blocks);
-  // While learning: what to add to the head's pitch and roll (game units) `seconds` into the
-  // learning, and the view's matrix with the head's summed pitch and roll (game units, wiggle
-  // included) of the frame it shows. Past the learning's end it decides; ShouldRestartClock() is
-  // true once when a failed match starts over.
-  Attitude Wiggle(float seconds) const;
-  void AddResponse(const RotationBlock& view, const Attitude& head_sums, float seconds);
-  bool ShouldRestartClock();
-
-  Stage stage() const { return stage_; }
-  // The view's matrix and axes, once found (its signs are not known until kReady).
-  const std::optional<AttitudeSource>& view() const { return view_; }
-  const std::optional<AttitudeSource>& result() const { return result_; }
-  int attempts() const { return attempts_; }
-  std::string Describe() const;
-
-  static constexpr float kWiggle = 0.0175f;        // radians (1 degree)
-  static constexpr float kWigglePeriod = 0.4f;     // seconds
-  static constexpr float kWiggleEach = 2.0f;       // seconds of pitch, then of roll
-  static constexpr float kLearningEnd = 2 * kWiggleEach + 0.2f;
-
- private:
-  struct Track {
-    bool seen = false;
-    RotationBlock last;
-    int frames = 0;
-    std::array<int, 3> up_votes{};
-    std::array<float, 3> up_sign{};
-    int moving = 0;
-    float distance = 0;
-    std::array<float, 3> along{};
-    std::array<float, 3> along_abs{};
-  };
-  // Lock-in of the tilt against the wiggle: the slope and correlation of tilt on wiggle.
-  struct Fit {
-    int n = 0;
-    double t = 0, d = 0, td = 0, tt = 0, dd = 0;
-    void Add(double tilt, double wiggle);
-    double Slope() const;
-    double Correlation() const;
-  };
-  void PickView();
-  void Decide();
-
-  Stage stage_ = Stage::kFindingView;
-  std::vector<std::pair<Site, Track>> tracks_;
-  std::optional<AttitudeSource> view_;
-  std::optional<AttitudeSource> result_;
-  Fit pitch_, roll_;
-  std::optional<std::pair<Attitude, Attitude>> last_;  // the last (tilt, head sums)
-  int attempts_ = 0;
-  bool restart_clock_ = false;
-  std::string last_failure_;
-};
 
 // One "key = value" per line; Parse skips unknown keys, clamps values and keeps defaults for
 // what is missing. Nothing parseable gives std::nullopt.

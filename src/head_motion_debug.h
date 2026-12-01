@@ -32,8 +32,8 @@ void NoteCameraPhysicsSectionDone();
 void Tick();
 
 // From the layer evaluator (sub_82345D10) after it summed a camera's outputs, before it clamps
-// them: `sums` is the camera's layer vector (camera + 0x20). For the cockpit camera: the probe
-// (fm4_head_motion_probe) and the horizon correction.
+// them: `sums` is the camera's layer vector (camera + 0x20). For the cockpit camera: the horizon
+// correction, from the car body's attitude.
 void OnCameraPhysicsSummed(uint32_t sums);
 
 std::unique_ptr<rex::ui::ImGuiDialog> CreateHeadMotionDialog(rex::ui::ImGuiDrawer* drawer);
