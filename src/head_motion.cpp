@@ -3,6 +3,7 @@
 #include "head_motion.h"
 
 #include <algorithm>
+#include <cctype>
 #include <charconv>
 #include <cmath>
 
@@ -67,6 +68,99 @@ bool IsRotationOutput(uint32_t output) {
          output == kCameraYprImpulse;
 }
 
+bool IsImpulseOutput(uint32_t output) {
+  return output == kCarYprImpulse || output == kCarXyzImpulse || output == kCameraYprImpulse ||
+         output == kCameraXyzImpulse;
+}
+
+Group GroupOf(const Layer& layer) {
+  return IsRotationOutput(layer.output) ? Group::kBrain : Group::kMuscle;
+}
+
+const char* GroupName(Group group) { return group == Group::kBrain ? "brain" : "muscle"; }
+
+Attitude AttitudeFromRows(const std::array<float, 3>& right, const std::array<float, 3>& up,
+                          const std::array<float, 3>& forward) {
+  Attitude a;
+  a.pitch = std::asin(std::clamp(forward[1], -1.0f, 1.0f));
+  a.roll = std::atan2(-right[1], up[1]);
+  return a;
+}
+
+Attitude HorizonCorrection(const Attitude& car, const Attitude& head, float amount) {
+  amount = std::clamp(amount, 0.0f, 1.0f);
+  return {-amount * (car.pitch + head.pitch), -amount * (car.roll + head.roll)};
+}
+
+std::optional<AttitudeSource> ParseAttitudeSource(std::string_view text) {
+  std::array<std::string_view, 5> parts;
+  for (size_t i = 0; i < parts.size(); ++i) {
+    const size_t colon = text.find(':');
+    if ((colon == std::string_view::npos) != (i == parts.size() - 1)) {
+      return std::nullopt;
+    }
+    parts[i] = text.substr(0, colon);
+    text = colon == std::string_view::npos ? std::string_view{} : text.substr(colon + 1);
+  }
+  AttitudeSource source;
+  if (parts[0] == "car" || parts[0] == "cam") {
+    source.from_car = parts[0] == "car";
+  } else {
+    return std::nullopt;
+  }
+  std::string_view offset = parts[1];
+  int base = 10;
+  if (offset.starts_with("0x") || offset.starts_with("0X")) {
+    offset.remove_prefix(2);
+    base = 16;
+  }
+  const auto [end, error] =
+      std::from_chars(offset.data(), offset.data() + offset.size(), source.offset, base);
+  if (error != std::errc{} || end != offset.data() + offset.size() || source.offset % 4 ||
+      source.offset > 0x10000) {
+    return std::nullopt;
+  }
+  if (parts[2].size() != 3) {
+    return std::nullopt;
+  }
+  std::array<bool, 3> seen{};
+  for (int row = 0; row < 3; ++row) {
+    const char c = parts[2][row];
+    const char lower = char(std::tolower(static_cast<unsigned char>(c)));
+    const int axis = lower == 'r' ? 0 : lower == 'u' ? 1 : lower == 'f' ? 2 : -1;
+    if (axis < 0 || seen[axis]) {
+      return std::nullopt;
+    }
+    seen[axis] = true;
+    source.axis_row[axis] = row;
+    source.axis_sign[axis] = c == lower ? 1.0f : -1.0f;
+  }
+  for (int i = 0; i < 2; ++i) {
+    std::string_view sign = parts[3 + i];
+    if (sign.starts_with('+')) sign.remove_prefix(1);
+    float& field = i == 0 ? source.pitch_sign : source.roll_sign;
+    if (sign == "1") {
+      field = 1;
+    } else if (sign == "-1") {
+      field = -1;
+    } else {
+      return std::nullopt;
+    }
+  }
+  return source;
+}
+
+Attitude AttitudeFromStoredRows(const AttitudeSource& source,
+                                const std::array<std::array<float, 3>, 3>& rows) {
+  std::array<std::array<float, 3>, 3> axes;
+  for (int axis = 0; axis < 3; ++axis) {
+    for (int i = 0; i < 3; ++i) {
+      axes[axis][i] = rows[source.axis_row[axis]][i] * source.axis_sign[axis];
+    }
+  }
+  return AttitudeFromRows(axes[0], axes[1], axes[2]);
+}
+
 int CurvePoints(const Layer& layer) {
   return layer.mapping == kThreePoint ? 3 : layer.mapping == kFivePoint ? 5 : 0;
 }
@@ -112,16 +206,17 @@ Layer Apply(const Layer& file, const Settings& settings) {
     return file;
   }
   Layer layer = file;
-  const float scale = settings.master * settings.source[size_t(source)];
+  const GroupSettings& group = settings.group[size_t(GroupOf(file))];
+  const float scale = settings.master * settings.source[size_t(source)] * group.strength;
   const std::array<float, 3>& axes =
-      IsRotationOutput(file.output) ? settings.rotation : settings.translation;
+      GroupOf(file) == Group::kBrain ? settings.rotation : settings.translation;
   for (size_t i = 0; i < 3; ++i) {
     layer.param[i] = file.param[i] * scale * axes[i];
   }
-  const bool g_force = source == Source::kAcceleration || source == Source::kBraking ||
-                       source == Source::kCornering || source == Source::kBody;
-  if (g_force && file.sprung) {
-    layer.spring_k = file.spring_k * settings.response;
+  // A spring's response time goes with 1 / sqrt(stiffness): sluggishness s takes stiffness / s^2.
+  if (file.sprung || IsImpulseOutput(file.output)) {
+    const float s = std::clamp(group.sluggishness, kSluggishnessMin, kSluggishnessMax);
+    layer.spring_k = file.spring_k / (s * s);
   }
   if (source == Source::kRoadBumpiness) {
     for (int i = 0; i < CurvePoints(file); ++i) {
@@ -145,8 +240,12 @@ std::string Serialize(const Settings& s) {
   for (int i = 0; i < 3; ++i) {
     text += fmt::format("{} = {:.3f}\n", kRotationKeys[i], s.rotation[i]);
   }
-  text += fmt::format("response = {:.3f}\nbump_low_speed = {:.3f}\nbump_high_speed = {:.3f}\n",
-                      s.response, s.bump_low_speed, s.bump_high_speed);
+  text += fmt::format(
+      "muscle_strength = {:.3f}\nmuscle_sluggishness = {:.3f}\nbrain_strength = {:.3f}\n"
+      "brain_sluggishness = {:.3f}\nhorizon = {:.3f}\nbump_low_speed = {:.3f}\n"
+      "bump_high_speed = {:.3f}\n",
+      s.group[0].strength, s.group[0].sluggishness, s.group[1].strength, s.group[1].sluggishness,
+      s.horizon, s.bump_low_speed, s.bump_high_speed);
   return text;
 }
 
@@ -182,8 +281,16 @@ std::optional<Settings> Parse(std::string_view text) {
       any = true;
     } else if (key == "master") {
       set(s.master, 0, kMultiplierMax);
-    } else if (key == "response") {
-      set(s.response, kResponseMin, kResponseMax);
+    } else if (key == "muscle_strength") {
+      set(s.group[0].strength, 0, kMultiplierMax);
+    } else if (key == "muscle_sluggishness") {
+      set(s.group[0].sluggishness, kSluggishnessMin, kSluggishnessMax);
+    } else if (key == "brain_strength") {
+      set(s.group[1].strength, 0, kMultiplierMax);
+    } else if (key == "brain_sluggishness") {
+      set(s.group[1].sluggishness, kSluggishnessMin, kSluggishnessMax);
+    } else if (key == "horizon") {
+      set(s.horizon, 0, 1);
     } else if (key == "bump_low_speed") {
       set(s.bump_low_speed, 0, kMultiplierMax);
     } else if (key == "bump_high_speed") {

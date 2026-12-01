@@ -1662,6 +1662,13 @@ void Fm4CameraPhysicsSectionDone() {
   fm4_static_recomp::headmotion::NoteCameraPhysicsSectionDone();
 }
 
+// The layer evaluator (sub_82345D10) has summed a camera's layer outputs (r31 = the camera's
+// layer vector, the sums after it) and is about to clamp them.
+void Fm4CameraPhysicsSummed(PPCRegister& r31) {
+  FM4_HOOK_CENSUS();
+  fm4_static_recomp::headmotion::OnCameraPhysicsSummed(r31.u32);
+}
+
 bool Fm4SkipVblankCallback() {
   FM4_HOOK_CENSUS();
   // Runs on every vblank, so a new rate applies from the next one. A race waking

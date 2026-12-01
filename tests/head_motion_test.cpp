@@ -1,3 +1,5 @@
+#include <cmath>
+
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
 
@@ -52,15 +54,31 @@ TEST_CASE("Layers are grouped by what they react to", "[head_motion]") {
   CHECK(Classify(MakeLayer(kSpeedMph, kCarXyzOffset, -1, 261)) == Source::kOther);
 }
 
-TEST_CASE("Default settings leave every layer as the file has it", "[head_motion]") {
-  Layer layer = MakeLayer(kGsLateral, kCarYprOffset, 0, 1);
-  layer.param = {0.8f, 0, -3, 0};
-  layer.sprung = true;
-  layer.spring_k = 485;
-  const Layer applied = Apply(layer, Settings{});
-  CHECK(applied.param == layer.param);
-  CHECK(applied.spring_k == layer.spring_k);
-  CHECK(applied.curve_out == layer.curve_out);
+TEST_CASE("Default settings keep amounts and make the brain quicker, the muscles slower",
+          "[head_motion]") {
+  Layer roll = MakeLayer(kGsLateral, kCarYprOffset, 0, 1);
+  roll.param = {0.8f, 0, -3, 0};
+  roll.sprung = true;
+  roll.spring_k = 485;
+  const Layer r = Apply(roll, Settings{});
+  CHECK(r.param == roll.param);
+  CHECK(r.curve_out == roll.curve_out);
+  CHECK(r.spring_k > roll.spring_k);  // brain: stiffer spring, quicker
+
+  Layer side = MakeLayer(kGsLateral, kCarXyzOffset, 0, 1);
+  side.param = {0.06f, 0, 0, 0};
+  side.sprung = true;
+  side.spring_k = 485;
+  const Layer s = Apply(side, Settings{});
+  CHECK(s.param == side.param);
+  CHECK(s.spring_k < side.spring_k);  // muscle: softer spring, slower
+}
+
+TEST_CASE("Movement is muscle, rotation is brain", "[head_motion]") {
+  CHECK(GroupOf(MakeLayer(kGsLateral, kCarXyzOffset, 0, 1)) == Group::kMuscle);
+  CHECK(GroupOf(MakeLayer(kGsLateral, kCameraXyzImpulse, 0, 1)) == Group::kMuscle);
+  CHECK(GroupOf(MakeLayer(kGsLateral, kCarYprOffset, 0, 1)) == Group::kBrain);
+  CHECK(GroupOf(MakeLayer(kGsLateral, kCameraYprImpulse, 0, 1)) == Group::kBrain);
 }
 
 TEST_CASE("Param scales by master, source and the output's axes", "[head_motion]") {
@@ -72,35 +90,102 @@ TEST_CASE("Param scales by master, source and the output's axes", "[head_motion]
   Settings s;
   s.master = 2;
   s.source[size_t(Source::kCornering)] = 1.5f;
+  s.group[size_t(Group::kBrain)].strength = 0.5f;
+  s.group[size_t(Group::kMuscle)].strength = 2;
   s.rotation = {1, 0, -0.5f};      // yaw kept, pitch off, roll halved and turned round
   s.translation = {2, 1, 1};
 
-  const Layer r = Apply(roll, s);
-  CHECK(r.param[0] == Approx(0.8f * 3));
+  const Layer r = Apply(roll, s);  // brain: 2 x 1.5 x 0.5
+  CHECK(r.param[0] == Approx(0.8f * 1.5f));
   CHECK(r.param[1] == Approx(0));
-  CHECK(r.param[2] == Approx(-3 * 3 * -0.5f));
+  CHECK(r.param[2] == Approx(-3 * 1.5f * -0.5f));
   CHECK(r.param[3] == 7);  // w is not an axis
 
-  const Layer t = Apply(side, s);
-  CHECK(t.param[0] == Approx(0.06f * 3 * 2));
-  CHECK(t.param[1] == Approx(0.01f * 3));
+  const Layer t = Apply(side, s);  // muscle: 2 x 1.5 x 2
+  CHECK(t.param[0] == Approx(0.06f * 6 * 2));
+  CHECK(t.param[1] == Approx(0.01f * 6));
 }
 
-TEST_CASE("Response scales the springs of G-force layers only", "[head_motion]") {
+TEST_CASE("Sluggishness scales each group's springs, impulses too", "[head_motion]") {
   Settings s;
-  s.response = 2;
+  s.group[size_t(Group::kMuscle)].sluggishness = 2;  // twice as slow: stiffness / 4
+  s.group[size_t(Group::kBrain)].sluggishness = 0.5f;  // twice as quick: stiffness x 4
   Layer braking = MakeLayer(kGsLongitudinal, kCarXyzOffset, -1.5f, 0);
   braking.sprung = true;
   braking.spring_k = 176;
-  CHECK(Apply(braking, s).spring_k == Approx(352));
+  CHECK(Apply(braking, s).spring_k == Approx(44));
 
   Layer slip = MakeLayer(10, kCameraYprOffset, -2, 2);
   slip.sprung = true;
   slip.spring_k = 750;
-  CHECK(Apply(slip, s).spring_k == Approx(750));
+  CHECK(Apply(slip, s).spring_k == Approx(3000));
 
-  braking.sprung = false;
+  Layer jolt = MakeLayer(7, kCameraYprImpulse, -3, 0);  // impulses have a spring, unflagged
+  jolt.spring_k = 131;
+  CHECK(Apply(jolt, s).spring_k == Approx(524));
+
+  braking.sprung = false;  // no spring: left alone
   CHECK(Apply(braking, s).spring_k == Approx(176));
+}
+
+TEST_CASE("Attitude comes from the rotation rows", "[head_motion]") {
+  const Attitude level = AttitudeFromRows({1, 0, 0}, {0, 1, 0}, {0, 0, 1});
+  CHECK(level.pitch == Approx(0));
+  CHECK(level.roll == Approx(0));
+  // Nose up 30 degrees: forward tips up, up tips back.
+  const float c = std::cos(0.5236f), sn = std::sin(0.5236f);
+  const Attitude nose_up = AttitudeFromRows({1, 0, 0}, {0, c, -sn}, {0, sn, c});
+  CHECK(nose_up.pitch == Approx(0.5236f));
+  CHECK(nose_up.roll == Approx(0));
+  // Right side down 20 degrees.
+  const float c2 = std::cos(0.349f), s2 = std::sin(0.349f);
+  const Attitude right_down = AttitudeFromRows({c2, -s2, 0}, {s2, c2, 0}, {0, 0, 1});
+  CHECK(right_down.roll == Approx(0.349f));
+  CHECK(right_down.pitch == Approx(0));
+}
+
+TEST_CASE("The attitude source setting is read and checked", "[head_motion]") {
+  const auto car = ParseAttitudeSource("car:0x1C0:ruf:1:-1");
+  REQUIRE(car);
+  CHECK(car->from_car);
+  CHECK(car->offset == 0x1C0);
+  CHECK(car->axis_row == std::array<int, 3>{0, 1, 2});
+  CHECK(car->pitch_sign == 1);
+  CHECK(car->roll_sign == -1);
+
+  // Stored rows forward, up, right; forward negated (a right-handed camera looking down -z).
+  const auto cam = ParseAttitudeSource("cam:64:Fur:+1:+1");
+  REQUIRE(cam);
+  CHECK_FALSE(cam->from_car);
+  CHECK(cam->offset == 64);
+  CHECK(cam->axis_row == std::array<int, 3>{2, 1, 0});
+  CHECK(cam->axis_sign == std::array<float, 3>{1, 1, -1});
+  // A level car heading along -z: forward stored as (0, 0, -1) reads as level.
+  const Attitude level = AttitudeFromStoredRows(*cam, {{{0, 0, -1}, {0, 1, 0}, {1, 0, 0}}});
+  CHECK(level.pitch == Approx(0));
+  CHECK(level.roll == Approx(0));
+
+  CHECK_FALSE(ParseAttitudeSource(""));
+  CHECK_FALSE(ParseAttitudeSource("car:0x1C0:ruf:1"));        // a part missing
+  CHECK_FALSE(ParseAttitudeSource("car:0x1C2:ruf:1:1"));      // not 4-aligned
+  CHECK_FALSE(ParseAttitudeSource("car:0x1C0:rrf:1:1"));      // r twice
+  CHECK_FALSE(ParseAttitudeSource("wheel:0x1C0:ruf:1:1"));
+  CHECK_FALSE(ParseAttitudeSource("car:0x1C0:ruf:2:1"));
+  CHECK_FALSE(ParseAttitudeSource("car:0x1C0:ruf:1:1:extra"));
+}
+
+TEST_CASE("Horizon correction takes away that share of the tilt", "[head_motion]") {
+  const Attitude car{0.1f, -0.2f};
+  const Attitude head{0.02f, 0.05f};
+  const Attitude none = HorizonCorrection(car, head, 0);
+  CHECK(none.pitch == Approx(0));
+  CHECK(none.roll == Approx(0));
+  const Attitude locked = HorizonCorrection(car, head, 1);
+  CHECK(car.pitch + head.pitch + locked.pitch == Approx(0));
+  CHECK(car.roll + head.roll + locked.roll == Approx(0));
+  const Attitude half = HorizonCorrection(car, head, 0.5f);
+  CHECK(half.roll == Approx(0.075f));
+  CHECK(HorizonCorrection(car, head, 3).roll == Approx(locked.roll));  // clamped to 1
 }
 
 TEST_CASE("Road bumpiness's curve follows the low and high speed multipliers", "[head_motion]") {
@@ -142,7 +227,9 @@ TEST_CASE("Settings survive a save and load", "[head_motion]") {
   s.source[size_t(Source::kRoadBumpiness)] = 2.5f;
   s.translation = {-1, 0.5f, 2};
   s.rotation = {0.75f, 1, -1.5f};
-  s.response = 1.5f;
+  s.group[0] = {1.5f, 2.25f};
+  s.group[1] = {0.5f, 0.5f};
+  s.horizon = 0.6f;
   s.bump_low_speed = 0.25f;
   s.bump_high_speed = 2;
   const auto loaded = Parse(Serialize(s));
@@ -151,13 +238,16 @@ TEST_CASE("Settings survive a save and load", "[head_motion]") {
 }
 
 TEST_CASE("Loading clamps values, skips junk and keeps defaults", "[head_motion]") {
+  // "response" is the old single spring setting: skipped, the groups keep their defaults.
   const auto loaded = Parse("master = 99\r\nbraking = -2\nnonsense\nroll = -9\nresponse = 0\n"
-                            "cornering = abc\nunknown = 3\n");
+                            "brain_sluggishness = 0\nhorizon = 7\ncornering = abc\nunknown = 3\n");
   REQUIRE(loaded);
   CHECK(loaded->master == kMultiplierMax);
   CHECK(loaded->source[size_t(Source::kBraking)] == 0);
   CHECK(loaded->rotation[2] == -kMultiplierMax);
-  CHECK(loaded->response == kResponseMin);
+  CHECK(loaded->group[size_t(Group::kBrain)].sluggishness == kSluggishnessMin);
+  CHECK(loaded->group[size_t(Group::kMuscle)].sluggishness == Settings{}.group[0].sluggishness);
+  CHECK(loaded->horizon == 1);
   CHECK(loaded->source[size_t(Source::kCornering)] == 1);
   CHECK(loaded->enabled);
   CHECK_FALSE(Parse("nothing here\n"));

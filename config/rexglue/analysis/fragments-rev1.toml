@@ -714,7 +714,7 @@ address = 0x828D1020
 name = "Fm4PadReadC"
 registers = ["r1", "r3"]
 
-# Head motion mod (Rev 1 only; no 1.0 addresses known): the F7 window scales the cockpit
+# Head motion mod (Rev 1 only; no 1.0 addresses known): the backslash window scales the cockpit
 # camera's motion layers live (src/head_motion_debug.cpp). The camera physics loader
 # (sub_82690708) reads game:\Media\Camera\CameraPhysics.xml, or CameraPhysicsSansEffects.xml when
 # the profile's Options/CameraEffects is off, and parses each section through sub_826902B0
@@ -737,3 +737,14 @@ registers = ["r3", "r7"]
 [[midasm_hook]]
 address = 0x826908FC
 name = "Fm4CameraPhysicsSectionDone"
+
+# The layer evaluator (sub_82345D10, from each camera's update through sub_82378C20: r3 = the
+# camera's layer vector, the camera + 0x20) has added every layer's output (layer + 0x10) into
+# the sums after the vector (+0x10 car-space yaw/pitch/roll in radians, +0x20 car-space xyz,
+# +0x30 camera-space yaw/pitch/roll, +0x40 camera-space xyz, +0x50 FOV, ...) and is about to clamp
+# them (sub_822AEA38: rotations to +-pi, pitch +-pi/2, positions +-3 m). r31 = the vector.
+# The head motion window's horizon correction adds its pitch and roll here.
+[[midasm_hook]]
+address = 0x8234603C
+name = "Fm4CameraPhysicsSummed"
+registers = ["r31"]

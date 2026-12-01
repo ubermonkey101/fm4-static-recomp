@@ -6,13 +6,17 @@
 #include <array>
 #include <atomic>
 #include <bit>
+#include <chrono>
+#include <cmath>
 #include <cstring>
 #include <mutex>
+#include <optional>
 #include <string>
 #include <vector>
 
 #include <fmt/format.h>
 #include <imgui.h>
+#include <rex/cvar.h>
 #include <rex/logging.h>
 #include <rex/memory.h>
 #include <rex/system/kernel_state.h>
@@ -20,6 +24,14 @@
 
 #include "config/host_config.h"
 #include "head_motion.h"
+
+REXCVAR_DEFINE_BOOL(fm4_head_motion_probe, false, "Forza Motorsport 4",
+                    "Log the rotation matrices in the cockpit camera and its car twice a second "
+                    "(\"Head motion probe\" lines), to find the car's attitude for the horizon");
+REXCVAR_DEFINE_STRING(fm4_head_motion_attitude, "", "Forza Motorsport 4",
+                      "Where the car's rotation matrix is, for the horizon correction: "
+                      "<car|cam>:<offset>:<rows>:<pitch sign>:<roll sign> (src/head_motion.h); "
+                      "empty: no horizon correction");
 
 namespace fm4_static_recomp::headmotion {
 namespace {
@@ -94,16 +106,107 @@ std::atomic<uint32_t> g_driver_vector{0};
 std::atomic<bool> g_parsed{false};
 thread_local uint32_t t_section = ~0u;
 
+// The horizon correction, read by the game thread every frame without the lock.
+std::atomic<float> g_horizon{0.0f};
+std::atomic<bool> g_horizon_on{false};
+// What the summed hook last did, for the window (radians).
+std::atomic<float> g_last_car_pitch{0}, g_last_car_roll{0}, g_last_fix_pitch{0}, g_last_fix_roll{0};
+std::atomic<bool> g_attitude_seen{false};
+
+// The summed outputs (sub_82345D10's struct, the camera's +0x20): yaw, pitch, roll (radians) of
+// the car-space rotation at +0x10 and the camera-space rotation at +0x30.
+constexpr uint32_t kCarYpr = 0x10, kCameraYpr = 0x30;
+// The camera's car (sub_82378C20 hands the layers *(camera + 0x14)), from the sums' base.
+constexpr uint32_t kCameraFromSums = 0x20, kCameraCar = 0x14;
+
 std::string Describe(const Settings& s) {
   std::string text = fmt::format("on={} master={:.2f}", s.enabled, s.master);
   for (int i = 0; i < kSourceCount; ++i) {
     text += fmt::format(" {}={:.2f}", SourceName(Source(i)), s.source[i]);
   }
-  return text + fmt::format(" side/up/fore={:.2f}/{:.2f}/{:.2f} yaw/pitch/roll={:.2f}/{:.2f}/{:.2f} "
-                            "response={:.2f} bumps low/high={:.2f}/{:.2f}",
-                            s.translation[0], s.translation[1], s.translation[2], s.rotation[0],
-                            s.rotation[1], s.rotation[2], s.response, s.bump_low_speed,
-                            s.bump_high_speed);
+  return text + fmt::format(
+                    " muscle {:.2f}x slug {:.2f} side/up/fore={:.2f}/{:.2f}/{:.2f}"
+                    " brain {:.2f}x slug {:.2f} yaw/pitch/roll={:.2f}/{:.2f}/{:.2f} horizon={:.2f}"
+                    " bumps low/high={:.2f}/{:.2f}",
+                    s.group[0].strength, s.group[0].sluggishness, s.translation[0],
+                    s.translation[1], s.translation[2], s.group[1].strength,
+                    s.group[1].sluggishness, s.rotation[0], s.rotation[1], s.rotation[2],
+                    s.horizon, s.bump_low_speed, s.bump_high_speed);
+}
+
+bool GuestPointer(uint32_t address) { return address >= 0x40000000 && address < 0xF0000000; }
+
+// Three rows of four floats at `at` that make a rotation (unit, orthogonal).
+std::optional<std::array<std::array<float, 3>, 3>> ReadRotation(uint32_t at) {
+  std::array<std::array<float, 3>, 3> rows;
+  for (uint32_t r = 0; r < 3; ++r) {
+    for (uint32_t i = 0; i < 3; ++i) {
+      rows[r][i] = LoadF32(at + 16 * r + 4 * i);
+      if (!std::isfinite(rows[r][i])) return std::nullopt;
+    }
+  }
+  auto dot = [](const auto& a, const auto& b) { return a[0] * b[0] + a[1] * b[1] + a[2] * b[2]; };
+  for (int r = 0; r < 3; ++r) {
+    if (std::abs(dot(rows[r], rows[r]) - 1.0f) > 0.02f) return std::nullopt;
+  }
+  if (std::abs(dot(rows[0], rows[1])) > 0.02f || std::abs(dot(rows[0], rows[2])) > 0.02f ||
+      std::abs(dot(rows[1], rows[2])) > 0.02f) {
+    return std::nullopt;
+  }
+  return rows;
+}
+
+// The probe: every rotation in the camera (0x800 bytes) and its car (0x2000 bytes), twice a
+// second, with the summed head rotation. Finds where the car's attitude is.
+void Probe(uint32_t sums) {
+  static auto last = std::chrono::steady_clock::time_point{};
+  const auto now = std::chrono::steady_clock::now();
+  if (now - last < std::chrono::milliseconds(500)) {
+    return;
+  }
+  last = now;
+  const uint32_t camera = sums - kCameraFromSums;
+  const uint32_t car = LoadU32(camera + kCameraCar);
+  REXLOG_INFO("Head motion probe: camera {:08X} car {:08X} carYPR {:.4f} {:.4f} {:.4f} "
+              "camYPR {:.4f} {:.4f} {:.4f}",
+              camera, car, LoadF32(sums + kCarYpr), LoadF32(sums + kCarYpr + 4),
+              LoadF32(sums + kCarYpr + 8), LoadF32(sums + kCameraYpr),
+              LoadF32(sums + kCameraYpr + 4), LoadF32(sums + kCameraYpr + 8));
+  const std::array<std::pair<const char*, uint32_t>, 2> objects{
+      std::pair{"cam", camera}, std::pair{"car", GuestPointer(car) ? car : 0u}};
+  for (const auto& [name, base] : objects) {
+    if (!base) continue;
+    const uint32_t size = std::string_view(name) == "cam" ? 0x800 : 0x2000;
+    int found = 0;
+    for (uint32_t offset = 0; offset + 48 <= size && found < 24; offset += 4) {
+      const auto rows = ReadRotation(base + offset);
+      if (!rows) continue;
+      ++found;
+      REXLOG_INFO("Head motion probe: {}+0x{:X} ({:.3f} {:.3f} {:.3f}) ({:.3f} {:.3f} {:.3f}) "
+                  "({:.3f} {:.3f} {:.3f})",
+                  name, offset, (*rows)[0][0], (*rows)[0][1], (*rows)[0][2], (*rows)[1][0],
+                  (*rows)[1][1], (*rows)[1][2], (*rows)[2][0], (*rows)[2][1], (*rows)[2][2]);
+      offset += 44;  // the next candidate after this block
+    }
+  }
+}
+
+const std::optional<AttitudeSource>& HorizonSource() {
+  static const std::optional<AttitudeSource> source = [] {
+    const std::string text = REXCVAR_GET(fm4_head_motion_attitude);
+    if (text.empty()) {
+      REXLOG_INFO("Head motion: no fm4_head_motion_attitude, so no horizon correction");
+      return std::optional<AttitudeSource>{};
+    }
+    auto parsed = ParseAttitudeSource(text);
+    if (parsed) {
+      REXLOG_INFO("Head motion: horizon reads the car's attitude at {}", text);
+    } else {
+      REXLOG_WARN("Head motion: fm4_head_motion_attitude '{}' is not readable", text);
+    }
+    return parsed;
+  }();
+  return source;
 }
 
 }  // namespace
@@ -190,7 +293,50 @@ void Tick() {
     WriteLayer(g_begin + uint32_t(i) * kLayerSize, g_applied[i]);
   }
   applied_version = g_settings_version;
+  g_horizon.store(g_settings.horizon, std::memory_order_relaxed);
+  g_horizon_on.store(g_settings.enabled && g_settings.horizon > 0, std::memory_order_relaxed);
   REXLOG_INFO("Head motion: applied {}", Describe(g_settings));
+}
+
+void OnCameraPhysicsSummed(uint32_t sums) {
+  if (sums != g_driver_vector.load(std::memory_order_relaxed)) {
+    return;  // another camera
+  }
+  if (REXCVAR_GET(fm4_head_motion_probe)) {
+    Probe(sums);
+  }
+  if (!g_horizon_on.load(std::memory_order_relaxed)) {
+    return;
+  }
+  const auto& source = HorizonSource();
+  if (!source) {
+    return;
+  }
+  const uint32_t camera = sums - kCameraFromSums;
+  const uint32_t base = source->from_car ? LoadU32(camera + kCameraCar) : camera;
+  if (!GuestPointer(base)) {
+    return;
+  }
+  const auto rows = ReadRotation(base + source->offset);
+  if (!rows) {
+    return;  // not a rotation (yet): leave the view alone
+  }
+  const Attitude car = AttitudeFromStoredRows(*source, *rows);
+  // The head's own pitch and roll from the layers, in Attitude's signs.
+  const Attitude head{
+      source->pitch_sign * (LoadF32(sums + kCarYpr + 4) + LoadF32(sums + kCameraYpr + 4)),
+      source->roll_sign * (LoadF32(sums + kCarYpr + 8) + LoadF32(sums + kCameraYpr + 8))};
+  const Attitude fix = HorizonCorrection(car, head, g_horizon.load(std::memory_order_relaxed));
+  StoreF32(sums + kCarYpr + 4, LoadF32(sums + kCarYpr + 4) + source->pitch_sign * fix.pitch);
+  StoreF32(sums + kCarYpr + 8, LoadF32(sums + kCarYpr + 8) + source->roll_sign * fix.roll);
+  g_last_car_pitch.store(car.pitch, std::memory_order_relaxed);
+  g_last_car_roll.store(car.roll, std::memory_order_relaxed);
+  g_last_fix_pitch.store(fix.pitch, std::memory_order_relaxed);
+  g_last_fix_roll.store(fix.roll, std::memory_order_relaxed);
+  if (!g_attitude_seen.exchange(true, std::memory_order_relaxed)) {
+    REXLOG_INFO("Head motion: horizon on; car pitch {:.2f} roll {:.2f} deg", car.pitch * 57.2958f,
+                car.roll * 57.2958f);
+  }
 }
 
 namespace {
@@ -243,6 +389,50 @@ class HeadMotionDialog final : public rex::ui::ImGuiDialog {
     return changed;
   }
 
+  // 1 = the camera file's springs; logarithmic, with a button back to the group's default.
+  static void Sluggishness(const char* label, float* value, float reset) {
+    ImGui::PushID(label);
+    ImGui::SetNextItemWidth(300);
+    ImGui::SliderFloat(label, value, kSluggishnessMin, kSluggishnessMax, "%.2f",
+                       ImGuiSliderFlags_Logarithmic);
+    if (ImGui::IsItemHovered()) {
+      ImGui::SetTooltip("How slowly this group follows: 1 = the camera file's springs,\n"
+                        "2 = twice as slow, 0.5 = twice as quick. Noise is not affected.");
+    }
+    ImGui::SameLine();
+    if (ImGui::SmallButton("default")) {
+      *value = reset;
+    }
+    ImGui::PopID();
+  }
+
+  static void DrawHorizon(Settings& s) {
+    ImGui::PushID("horizon");
+    ImGui::SetNextItemWidth(300);
+    float percent = s.horizon * 100.0f;
+    if (ImGui::SliderFloat("Horizon correction", &percent, 0, 100, "%.0f %%")) {
+      s.horizon = std::clamp(percent / 100.0f, 0.0f, 1.0f);
+    }
+    if (ImGui::IsItemHovered()) {
+      ImGui::SetTooltip("How much the view levels itself to the horizon (pitch and roll).\n"
+                        "100 %% keeps it locked to the horizon.");
+    }
+    ImGui::SameLine();
+    if (ImGui::SmallButton("0")) {
+      s.horizon = 0;
+    }
+    ImGui::PopID();
+    if (!HorizonSource()) {
+      ImGui::TextColored(ImVec4(1, 0.8f, 0.2f, 1),
+                         "Horizon: not calibrated yet (needs fm4_head_motion_attitude).");
+    } else if (s.horizon > 0 && g_attitude_seen.load(std::memory_order_relaxed)) {
+      constexpr float kDegrees = 57.2958f;
+      ImGui::TextDisabled("Car pitch %.1f roll %.1f deg; correcting pitch %.1f roll %.1f deg",
+                          g_last_car_pitch.load() * kDegrees, g_last_car_roll.load() * kDegrees,
+                          g_last_fix_pitch.load() * kDegrees, g_last_fix_roll.load() * kDegrees);
+    }
+  }
+
   void DrawControls() {
     Settings& s = settings_;
     ImGui::Checkbox("Head motion on (off: the camera file's values)", &s.enabled);
@@ -259,17 +449,24 @@ class HeadMotionDialog final : public rex::ui::ImGuiDialog {
 
     ImGui::SeparatorText("Overall");
     Slider("Master", &s.master, 0, 3, "Every head motion layer below at once");
-    ImGui::PushID("response");
-    ImGui::SetNextItemWidth(300);
-    ImGui::SliderFloat("Response", &s.response, kResponseMin, kResponseMax, "%.2f",
-                       ImGuiSliderFlags_Logarithmic);
-    if (ImGui::IsItemHovered()) {
-      ImGui::SetTooltip("Spring stiffness of the G-force and body layers: higher snaps faster,\n"
-                        "lower floats and lags more");
-    }
-    ImGui::SameLine();
-    if (ImGui::SmallButton("1")) s.response = 1;
-    ImGui::PopID();
+
+    GroupSettings& muscle = s.group[size_t(Group::kMuscle)];
+    ImGui::SeparatorText("Muscle: the head's mass, held by the neck (movement)");
+    Slider("Muscle strength", &muscle.strength, 0, 4,
+           "Every movement of the head: shoved by G-forces, bumps and hits");
+    Sluggishness("Muscle sluggishness", &muscle.sluggishness, Settings{}.group[0].sluggishness);
+    Slider("Side", &s.translation[0], -3, 3, "Sideways head movement (negative turns it round)");
+    Slider("Up / down", &s.translation[1], -3, 3, "Vertical head movement");
+    Slider("Fore / aft", &s.translation[2], -3, 3, "Forward and back head movement");
+
+    GroupSettings& brain = s.group[size_t(Group::kBrain)];
+    ImGui::SeparatorText("Brain: gaze and balance corrections (rotation)");
+    Slider("Brain strength", &brain.strength, 0, 4, "Every rotation of the head");
+    Sluggishness("Brain sluggishness", &brain.sluggishness, Settings{}.group[1].sluggishness);
+    Slider("Yaw", &s.rotation[0], -3, 3, "Head turning left and right (negative turns it round)");
+    Slider("Pitch", &s.rotation[1], -3, 3, "Head nodding");
+    Slider("Roll", &s.rotation[2], -3, 3, "Head tilting");
+    DrawHorizon(s);
 
     ImGui::SeparatorText("What the head reacts to");
     constexpr std::array<const char*, kSourceCount> kLabels{
@@ -295,21 +492,12 @@ class HeadMotionDialog final : public rex::ui::ImGuiDialog {
     Slider("At 140 mph and above", &s.bump_high_speed, 0, 4,
            "Road bumpiness multiplier at high speed; blended in between");
 
-    ImGui::SeparatorText("Movement axes (negative turns a direction round)");
-    Slider("Side", &s.translation[0], -3, 3, "Sideways head movement, all sources");
-    Slider("Up / down", &s.translation[1], -3, 3, "Vertical head movement, all sources");
-    Slider("Fore / aft", &s.translation[2], -3, 3, "Forward and back head movement, all sources");
-    ImGui::SeparatorText("Rotation axes (negative turns a direction round)");
-    Slider("Yaw", &s.rotation[0], -3, 3, "Head turning left and right, all sources");
-    Slider("Pitch", &s.rotation[1], -3, 3, "Head nodding, all sources");
-    Slider("Roll", &s.rotation[2], -3, 3, "Head tilting, all sources");
-
     ImGui::Separator();
     if (ImGui::Button("Save")) {
       Save();
     }
     ImGui::SameLine();
-    if (ImGui::Button("All to 1")) {
+    if (ImGui::Button("Defaults")) {
       const bool enabled = s.enabled;
       s = Settings{};
       s.enabled = enabled;

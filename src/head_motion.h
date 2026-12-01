@@ -84,16 +84,38 @@ const char* SourceName(Source source);
 
 bool IsMotionOutput(uint32_t output);
 bool IsRotationOutput(uint32_t output);
+bool IsImpulseOutput(uint32_t output);
 Source Classify(const Layer& layer);
 int CurvePoints(const Layer& layer);  // 3, 5, or 0 for a mapping without points
+
+// The two ways a head reacts. Muscle: the head's mass shoved by the forces and held by the neck,
+// large and slow: every movement (position) output. Brain: gaze and balance corrections the
+// brain makes, small and quick: every rotation output, and the horizon correction.
+enum class Group { kMuscle, kBrain };
+inline constexpr int kGroupCount = 2;
+Group GroupOf(const Layer& layer);
+const char* GroupName(Group group);
+
+struct GroupSettings {
+  float strength = 1.0f;
+  // How slowly the group's springs follow: 1 = the camera file's, 2 = twice as slow (spring
+  // stiffness / 4), 0.5 = twice as quick. Layers without a spring (noise) are not affected.
+  float sluggishness = 1.0f;
+  bool operator==(const GroupSettings&) const = default;
+};
 
 struct Settings {
   bool enabled = true;  // false leaves every layer as the file has it
   float master = 1.0f;
   std::array<float, kSourceCount> source{1, 1, 1, 1, 1, 1, 1, 1, 1};
-  std::array<float, 3> translation{1, 1, 1};  // side, up, fore-aft
-  std::array<float, 3> rotation{1, 1, 1};     // yaw, pitch, roll
-  float response = 1.0f;  // spring stiffness of the G-force and body layers (higher: snappier)
+  // By default the brain corrects quicker than the camera file, the muscles follow slower.
+  std::array<GroupSettings, kGroupCount> group{GroupSettings{1.0f, 1.4f},
+                                               GroupSettings{1.0f, 0.75f}};
+  std::array<float, 3> translation{1, 1, 1};  // muscle axes: side, up, fore-aft
+  std::array<float, 3> rotation{1, 1, 1};     // brain axes: yaw, pitch, roll
+  // Brain: how much the view levels itself to the horizon (roll and pitch against the world),
+  // 0 to 1; at 1 it stays locked to the horizon.
+  float horizon = 0.0f;
   // Road bumpiness against speed: the multiplier at kBumpLowMph and below, at kBumpHighMph and
   // above, blended in between.
   float bump_low_speed = 1.0f;
@@ -104,12 +126,46 @@ struct Settings {
 inline constexpr float kBumpLowMph = 20.0f;
 inline constexpr float kBumpHighMph = 140.0f;
 inline constexpr float kMultiplierMax = 5.0f;
-inline constexpr float kResponseMin = 0.25f, kResponseMax = 4.0f;
+inline constexpr float kSluggishnessMin = 0.25f, kSluggishnessMax = 4.0f;
 
-// The layer as the settings make it from its file values: param scaled by master, source and
-// axis; the springs of G-force and body layers by response; road bumpiness's curve by speed.
-// Types and everything else stay. A disabled layer or a kOther one comes back unchanged.
+// The layer as the settings make it from its file values: param scaled by master, source, its
+// group's strength and its axis; its spring (sprung offsets and impulses) by its group's
+// sluggishness; road bumpiness's curve by speed. Types and everything else stay. A disabled
+// layer or a kOther one comes back unchanged.
 Layer Apply(const Layer& file, const Settings& settings);
+
+// Horizon correction. The car's (or camera's) attitude against the world from its rotation
+// matrix rows (right, up, forward; world up is +Y): pitch (nose up positive) and roll (right
+// side down positive), in radians.
+struct Attitude {
+  float pitch = 0;
+  float roll = 0;
+};
+Attitude AttitudeFromRows(const std::array<float, 3>& right, const std::array<float, 3>& up,
+                          const std::array<float, 3>& forward);
+// What to add to the head's pitch and roll so that `amount` (0..1) of the view's tilt against the
+// world goes away: the car's attitude plus the head's own pitch and roll from the layers.
+Attitude HorizonCorrection(const Attitude& car, const Attitude& head, float amount);
+
+// Where the car's rotation matrix is and how to read it (fm4_head_motion_attitude), as
+// "<car|cam>:<offset>:<rows>:<pitch sign>:<roll sign>", for example "car:0x1C0:ruf:1:-1".
+// The matrix is three rows of four floats from the car object (the camera's +0x14) or the camera
+// object; <rows> says which axis each stored row is (r, u, f; upper case: the row is that axis
+// negated). The signs turn the game's head pitch and roll into Attitude's (nose up, right side
+// down positive).
+struct AttitudeSource {
+  bool from_car = true;
+  uint32_t offset = 0;
+  std::array<int, 3> axis_row{0, 1, 2};      // the stored row holding right, up, forward
+  std::array<float, 3> axis_sign{1, 1, 1};   // -1 when that row is the axis negated
+  float pitch_sign = 1;
+  float roll_sign = 1;
+  bool operator==(const AttitudeSource&) const = default;
+};
+std::optional<AttitudeSource> ParseAttitudeSource(std::string_view text);
+// The car's attitude from the three stored rows (x, y, z each).
+Attitude AttitudeFromStoredRows(const AttitudeSource& source,
+                                const std::array<std::array<float, 3>, 3>& rows);
 
 // One "key = value" per line; Parse skips unknown keys, clamps values and keeps defaults for
 // what is missing. Nothing parseable gives std::nullopt.

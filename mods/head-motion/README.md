@@ -51,6 +51,27 @@ ImpulseDelay, +0xF8 Sprung, +0xFC SpringK, +0x100 SpringDPercent. Enum values ar
 `src/head_motion.h`. Inputs the stock file never uses: `RPM`, `WindBuffer`, `ShoulderYaw`,
 `ShoulderRoll`; outputs: `Saturation`, `Sepia`, `Blur`.
 
+The section objects are the cameras. Each camera's update calls `sub_82378C20`, which runs the
+evaluator `sub_82345D10` on the camera's layers (camera + 0x20) with the camera's car (camera +
+0x14). Each layer's output (layer + 0x10) is summed after the vector: +0x10 car-space
+yaw/pitch/roll (radians), +0x20 car-space xyz (metres), +0x30 camera-space yaw/pitch/roll, +0x40
+camera-space xyz, +0x50 FOV, then tone, vignette and the steering wheel; `sub_822AEA38` clamps
+them (rotations to +-pi, pitch +-pi/2, positions +-3 m). The horizon correction adds its pitch and
+roll to the car-space sums there.
+
+## The window
+
+- **Muscle** (every movement output: the head's mass, held by the neck) and **Brain** (every
+  rotation output: gaze and balance corrections) each have a strength and a sluggishness (the
+  springs' response time: stiffness / sluggishness squared). By default the brain is quicker
+  (0.75) and the muscles slower (1.4) than the camera file.
+- **Horizon correction** (brain): how much the view levels its pitch and roll to the world; 100 %
+  locks it to the horizon. It needs the car's rotation matrix: `--fm4_head_motion_attitude`
+  (`<car|cam>:<offset>:<rows>:<pitch sign>:<roll sign>`, see `src/head_motion.h`), found with
+  `--fm4_head_motion_probe=true`, which logs every rotation matrix in the cockpit camera and its
+  car twice a second.
+- What the head reacts to (per source), and road bumpiness at low and high speed.
+
 ## Presets
 
 - `immersive` (the installer's default): about 2.5x the game's G-force motion, 6 cm sideways in
