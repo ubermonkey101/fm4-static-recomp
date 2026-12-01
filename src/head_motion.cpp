@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <cctype>
 #include <cstring>
+#include <utility>
 #include <charconv>
 #include <cmath>
 
@@ -101,6 +102,61 @@ Attitude HorizonCorrection(const Attitude& car, const Attitude& head, float amou
   return {-amount * (car.pitch + head.pitch), -amount * (car.roll + head.roll)};
 }
 
+std::string SiteText(Site site) {
+  std::string text;
+  for (int i = 0; i < SiteHops(site); ++i) {
+    text += fmt::format("0x{:X}>", SiteSlot(site, i));
+  }
+  return text + fmt::format("0x{:X}", SiteOffset(site));
+}
+
+std::optional<Site> ParseSite(std::string_view text) {
+  auto number = [](std::string_view part) -> std::optional<uint32_t> {
+    int base = 10;
+    if (part.starts_with("0x") || part.starts_with("0X")) {
+      part.remove_prefix(2);
+      base = 16;
+    }
+    uint32_t value = 0;
+    const auto [end, error] = std::from_chars(part.data(), part.data() + part.size(), value, base);
+    if (part.empty() || error != std::errc{} || end != part.data() + part.size() || value % 4 ||
+        value >= 0x10000) {
+      return std::nullopt;
+    }
+    return value;
+  };
+  std::array<uint32_t, 3> values{};
+  int count = 0;
+  while (true) {
+    const size_t arrow = text.find('>');
+    if (count == 3) return std::nullopt;
+    const auto value = number(text.substr(0, arrow));
+    if (!value) return std::nullopt;
+    values[count++] = *value;
+    if (arrow == std::string_view::npos) break;
+    text = text.substr(arrow + 1);
+  }
+  switch (count) {
+    case 1: return MakeSite(values[0]);
+    case 2: return MakeSite(values[0], values[1]);
+    default: return MakeSite(values[0], values[1], values[2]);
+  }
+}
+
+std::string AttitudeSourceText(const AttitudeSource& s) {
+  std::string rows;
+  for (int row = 0; row < 3; ++row) {
+    for (int axis = 0; axis < 3; ++axis) {
+      if (s.axis_row[axis] == row) {
+        const char c = "ruf"[axis];
+        rows += s.axis_sign[axis] < 0 ? char(std::toupper(c)) : c;
+      }
+    }
+  }
+  return fmt::format("{}:{}:{}:{}:{}", s.from_car ? "car" : "cam", SiteText(s.site), rows,
+                     int(s.pitch_sign), int(s.roll_sign));
+}
+
 std::optional<AttitudeSource> ParseAttitudeSource(std::string_view text) {
   std::array<std::string_view, 5> parts;
   for (size_t i = 0; i < parts.size(); ++i) {
@@ -117,18 +173,11 @@ std::optional<AttitudeSource> ParseAttitudeSource(std::string_view text) {
   } else {
     return std::nullopt;
   }
-  std::string_view offset = parts[1];
-  int base = 10;
-  if (offset.starts_with("0x") || offset.starts_with("0X")) {
-    offset.remove_prefix(2);
-    base = 16;
-  }
-  const auto [end, error] =
-      std::from_chars(offset.data(), offset.data() + offset.size(), source.offset, base);
-  if (error != std::errc{} || end != offset.data() + offset.size() || source.offset % 4 ||
-      source.offset > 0x10000) {
+  const auto site = ParseSite(parts[1]);
+  if (!site) {
     return std::nullopt;
   }
+  source.site = *site;
   if (parts[2].size() != 3) {
     return std::nullopt;
   }
@@ -209,6 +258,18 @@ Source Classify(const Layer& layer) {
   return Source::kOther;
 }
 
+Spring SoftSuspension(float amount) {
+  constexpr float kFrom = 20.0f, kTo = 1.5f, kTwoPi = 6.2831853f;
+  const float hz = kFrom * std::pow(kTo / kFrom, std::clamp(amount, 0.0f, 1.0f));
+  const float omega = kTwoPi * hz;
+  return {omega * omega, 0.7f};
+}
+
+float HorizonFollow(float seconds, float sluggishness) {
+  const float tau = 0.15f * std::clamp(sluggishness, kSluggishnessMin, kSluggishnessMax);
+  return seconds <= 0 ? 0.0f : 1.0f - std::exp(-seconds / tau);
+}
+
 Layer Apply(const Layer& file, const Settings& settings) {
   const Source source = Classify(file);
   if (!settings.enabled || !file.enabled || source == Source::kOther) {
@@ -226,6 +287,11 @@ Layer Apply(const Layer& file, const Settings& settings) {
   if (file.sprung || IsImpulseOutput(file.output)) {
     const float s = std::clamp(group.sluggishness, kSluggishnessMin, kSluggishnessMax);
     layer.spring_k = file.spring_k / (s * s);
+  } else if (settings.source_group[size_t(source)] == Group::kBrain && settings.suspension > 0) {
+    const Spring spring = SoftSuspension(settings.suspension);
+    layer.sprung = true;
+    layer.spring_k = spring.k;
+    layer.spring_d = spring.d;
   }
   if (source == Source::kRoadBumpiness) {
     for (int i = 0; i < CurvePoints(file); ++i) {
@@ -256,8 +322,9 @@ std::string Serialize(const Settings& s) {
       text += fmt::format("{}_{} = {:.3f}\n", name, kRotationKeys[i], group.rotation[i]);
     }
   }
-  text += fmt::format("horizon = {:.3f}\nbump_low_speed = {:.3f}\nbump_high_speed = {:.3f}\n",
-                      s.horizon, s.bump_low_speed, s.bump_high_speed);
+  text += fmt::format(
+      "horizon = {:.3f}\nsuspension = {:.3f}\nbump_low_speed = {:.3f}\nbump_high_speed = {:.3f}\n",
+      s.horizon, s.suspension, s.bump_low_speed, s.bump_high_speed);
   return text;
 }
 
@@ -295,6 +362,8 @@ std::optional<Settings> Parse(std::string_view text) {
       set(s.master, 0, kMultiplierMax);
     } else if (key == "horizon") {
       set(s.horizon, 0, 1);
+    } else if (key == "suspension") {
+      set(s.suspension, 0, 1);
     } else if (key == "bump_low_speed") {
       set(s.bump_low_speed, 0, kMultiplierMax);
     } else if (key == "bump_high_speed") {
@@ -334,6 +403,228 @@ std::optional<Settings> Parse(std::string_view text) {
     }
   }
   return any ? std::optional<Settings>(s) : std::nullopt;
+}
+
+namespace {
+
+float Dot(const Vec3& a, const Vec3& b) { return a[0] * b[0] + a[1] * b[1] + a[2] * b[2]; }
+float Sign(float value) { return value < 0 ? -1.0f : 1.0f; }
+
+// How long the calibrator watches before it decides.
+constexpr int kMovingSamples = 60;          // about 2 s of driving at 30 samples a second
+constexpr float kDistance = 20.0f;          // metres
+constexpr float kUpright = 0.85f;           // the up row's |y|
+constexpr float kUprightShare = 0.95f;      // of the samples
+constexpr float kForwardAlignment = 0.85f;  // mean |dot| of the forward row with the travel
+constexpr float kMinStep = 0.1f;            // metres between samples that count as travel
+// The view's tilt against the wiggle: it must follow it, about one to one.
+constexpr double kMinCorrelation = 0.4;
+constexpr double kMinSlope = 0.4, kMaxSlope = 2.5;
+constexpr int kMinResponses = 20;           // samples per axis
+
+}  // namespace
+
+void HorizonCalibrator::Fit::Add(double tilt, double wiggle) {
+  ++n;
+  t += tilt;
+  d += wiggle;
+  td += tilt * wiggle;
+  tt += tilt * tilt;
+  dd += wiggle * wiggle;
+}
+
+double HorizonCalibrator::Fit::Slope() const {
+  const double cov = td - t * d / n, var = dd - d * d / n;
+  return n > 1 && var > 0 ? cov / var : 0.0;
+}
+
+double HorizonCalibrator::Fit::Correlation() const {
+  const double cov = td - t * d / n, vd = dd - d * d / n, vt = tt - t * t / n;
+  return n > 1 && vd > 0 && vt > 0 ? cov / std::sqrt(vd * vt) : 0.0;
+}
+
+void HorizonCalibrator::AddView(const std::vector<RotationBlock>& blocks) {
+  if (stage_ != Stage::kFindingView) {
+    return;
+  }
+  for (const RotationBlock& block : blocks) {
+    auto it = std::find_if(tracks_.begin(), tracks_.end(),
+                           [&](const auto& entry) { return entry.first == block.site; });
+    if (it == tracks_.end()) {
+      tracks_.emplace_back(block.site, Track{});
+      it = tracks_.end() - 1;
+    }
+    Track& track = it->second;
+    ++track.frames;
+    int up = 0;
+    for (int r = 1; r < 3; ++r) {
+      if (std::abs(block.rows[r][1]) > std::abs(block.rows[up][1])) up = r;
+    }
+    if (std::abs(block.rows[up][1]) > kUpright) {
+      ++track.up_votes[up];
+      track.up_sign[up] += Sign(block.rows[up][1]);
+    }
+    if (track.seen && block.has_position && track.last.has_position) {
+      Vec3 d{block.position[0] - track.last.position[0], block.position[1] - track.last.position[1],
+             block.position[2] - track.last.position[2]};
+      const float distance = std::sqrt(Dot(d, d));
+      // Moving (not the head's jitter at a standstill), and not a jump to a new place. The
+      // travel's direction counts by its length, so slow, shaky samples weigh little.
+      if (distance > kMinStep && distance < 10.0f) {
+        ++track.moving;
+        track.distance += distance;
+        for (int r = 0; r < 3; ++r) {
+          const float along = Dot(d, block.rows[r]);  // = cos * distance
+          track.along[r] += along;
+          track.along_abs[r] += std::abs(along);
+        }
+      }
+    }
+    track.last = block;
+    track.seen = true;
+  }
+  PickView();
+}
+
+void HorizonCalibrator::PickView() {
+  float best_distance = 0;
+  for (const auto& [site, track] : tracks_) {
+    if (track.moving < kMovingSamples || track.distance < kDistance ||
+        track.distance <= best_distance) {
+      continue;
+    }
+    int up = 0;
+    for (int r = 1; r < 3; ++r) {
+      if (track.up_votes[r] > track.up_votes[up]) up = r;
+    }
+    if (track.up_votes[up] < kUprightShare * track.frames) {
+      continue;
+    }
+    int forward = -1;
+    float forward_alignment = 0;
+    for (int r = 0; r < 3; ++r) {
+      const float alignment = track.along_abs[r] / track.distance;
+      if (r != up && alignment > forward_alignment) {
+        forward = r;
+        forward_alignment = alignment;
+      }
+    }
+    if (forward < 0 || forward_alignment < kForwardAlignment) {
+      continue;
+    }
+    AttitudeSource source;
+    source.from_car = false;
+    source.site = site;
+    source.axis_row = {3 - up - forward, up, forward};
+    source.axis_sign = {1.0f, Sign(track.up_sign[up]), Sign(track.along[forward])};
+    view_ = source;
+    best_distance = track.distance;
+  }
+  if (view_) {
+    stage_ = Stage::kLearningSigns;
+    tracks_.clear();
+  }
+}
+
+Attitude HorizonCalibrator::Wiggle(float seconds) const {
+  if (stage_ != Stage::kLearningSigns || seconds < 0 || seconds >= 2 * kWiggleEach) {
+    return {};
+  }
+  const float phase = std::fmod(seconds, kWigglePeriod) / kWigglePeriod;
+  const float value = phase < 0.5f ? kWiggle : -kWiggle;
+  return seconds < kWiggleEach ? Attitude{value, 0} : Attitude{0, value};
+}
+
+void HorizonCalibrator::AddResponse(const RotationBlock& view, const Attitude& head_sums,
+                                    float seconds) {
+  if (stage_ != Stage::kLearningSigns || !view_ || view.site != view_->site) {
+    return;
+  }
+  if (seconds >= kLearningEnd) {
+    Decide();
+    return;
+  }
+  const Attitude tilt = AttitudeFromStoredRows(*view_, view.rows);
+  if (last_) {
+    const auto& [last_tilt, last_sums] = *last_;
+    pitch_.Add(tilt.pitch - last_tilt.pitch, head_sums.pitch - last_sums.pitch);
+    roll_.Add(tilt.roll - last_tilt.roll, head_sums.roll - last_sums.roll);
+  }
+  last_ = std::pair{tilt, head_sums};
+}
+
+void HorizonCalibrator::Decide() {
+  ++attempts_;
+  auto check = [](const Fit& fit, const char* axis) -> std::string {
+    if (fit.n < kMinResponses) return fmt::format("{}: {} samples", axis, fit.n);
+    const double slope = std::abs(fit.Slope()), correlation = std::abs(fit.Correlation());
+    if (correlation < kMinCorrelation || slope < kMinSlope || slope > kMaxSlope) {
+      return fmt::format("{}: slope {:.2f} correlation {:.2f}", axis, fit.Slope(),
+                         fit.Correlation());
+    }
+    return {};
+  };
+  const std::string pitch = check(pitch_, "pitch"), roll = check(roll_, "roll");
+  if (pitch.empty() && roll.empty()) {
+    AttitudeSource source = *view_;
+    source.pitch_sign = Sign(float(pitch_.Slope()));
+    source.roll_sign = Sign(float(roll_.Slope()));
+    result_ = source;
+    stage_ = Stage::kReady;
+    last_failure_ = fmt::format("pitch slope {:.2f} correlation {:.2f}, roll slope {:.2f} "
+                                "correlation {:.2f}",
+                                pitch_.Slope(), pitch_.Correlation(), roll_.Slope(),
+                                roll_.Correlation());
+    return;
+  }
+  last_failure_ = pitch.empty() ? roll : roll.empty() ? pitch : pitch + ", " + roll;
+  pitch_ = {};
+  roll_ = {};
+  last_.reset();
+  restart_clock_ = true;
+}
+
+bool HorizonCalibrator::ShouldRestartClock() {
+  return std::exchange(restart_clock_, false);
+}
+
+std::string HorizonCalibrator::Describe() const {
+  switch (stage_) {
+    case Stage::kFindingView:
+    {
+      // The candidate that travelled furthest, and how it measures up.
+      const Track* best = nullptr;
+      Site best_site = 0;
+      for (const auto& [site, track] : tracks_) {
+        if (!best || track.distance > best->distance) {
+          best = &track;
+          best_site = site;
+        }
+      }
+      if (!best || best->moving == 0) {
+        return fmt::format("finding the view's matrix among {} rotations (drive)", tracks_.size());
+      }
+      int up = 0;
+      for (int r = 1; r < 3; ++r) {
+        if (best->up_votes[r] > best->up_votes[up]) up = r;
+      }
+      float forward = 0;
+      for (int r = 0; r < 3; ++r) {
+        if (r != up) forward = std::max(forward, best->along_abs[r] / best->distance);
+      }
+      return fmt::format("finding the view's matrix among {} rotations (drive); furthest: {} "
+                         "{:.0f} m in {} steps, upright {:.0f} %, forward {:.2f}",
+                         tracks_.size(), SiteText(best_site), best->distance, best->moving,
+                         100.0f * best->up_votes[up] / std::max(1, best->frames), forward);
+    }
+    case Stage::kLearningSigns:
+      return fmt::format("view matrix at cam {}; learning the head's signs (attempt {}{}{})",
+                         SiteText(view_->site), attempts_ + 1,
+                         last_failure_.empty() ? "" : "; last: ", last_failure_);
+    case Stage::kReady:
+      return fmt::format("{} ({})", AttitudeSourceText(*result_), last_failure_);
+  }
+  return {};
 }
 
 }  // namespace fm4_static_recomp::headmotion

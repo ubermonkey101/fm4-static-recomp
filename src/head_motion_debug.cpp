@@ -9,9 +9,11 @@
 #include <chrono>
 #include <cmath>
 #include <cstring>
+#include <deque>
 #include <mutex>
 #include <optional>
 #include <string>
+#include <unordered_set>
 #include <vector>
 
 #include <fmt/format.h>
@@ -20,6 +22,7 @@
 #include <rex/logging.h>
 #include <rex/memory.h>
 #include <rex/system/kernel_state.h>
+#include <rex/system/xmemory.h>
 #include <rex/ui/imgui_dialog.h>
 
 #include "config/host_config.h"
@@ -45,6 +48,7 @@ namespace offset {
 constexpr uint32_t kEnabled = 0x40, kInput = 0x44, kNoise = 0x48, kOutput = 0x4C;
 constexpr uint32_t kClampMin = 0x54, kClampMax = 0x58, kMapping = 0xA8, kCurveIn = 0xAC;
 constexpr uint32_t kCurveOut = 0xC0, kParam = 0xE0, kSprung = 0xF8, kSpringK = 0xFC;
+constexpr uint32_t kSpringD = 0x100;
 }  // namespace offset
 
 uint8_t* Guest(uint32_t address) {
@@ -79,10 +83,12 @@ Layer ReadLayer(uint32_t at) {
   }
   layer.sprung = *Guest(at + offset::kSprung) != 0;
   layer.spring_k = LoadF32(at + offset::kSpringK);
+  layer.spring_d = LoadF32(at + offset::kSpringD);
   return layer;
 }
 
-// Writes only what Apply may change: param, the curve's outputs and the spring.
+// Writes only what Apply may change: param, the curve's outputs and the spring (the soft
+// suspension springs layers the file has without one).
 void WriteLayer(uint32_t at, const Layer& layer) {
   for (uint32_t i = 0; i < 5; ++i) {
     StoreF32(at + offset::kCurveOut + 4 * i, layer.curve_out[i]);
@@ -91,6 +97,8 @@ void WriteLayer(uint32_t at, const Layer& layer) {
     StoreF32(at + offset::kParam + 4 * i, layer.param[i]);
   }
   StoreF32(at + offset::kSpringK, layer.spring_k);
+  StoreF32(at + offset::kSpringD, layer.spring_d);
+  *Guest(at + offset::kSprung) = layer.sprung ? 1 : 0;
 }
 
 std::mutex g_mutex;
@@ -109,6 +117,10 @@ thread_local uint32_t t_section = ~0u;
 // The horizon correction, read by the game thread every frame without the lock.
 std::atomic<float> g_horizon{0.0f};
 std::atomic<bool> g_horizon_on{false};
+std::atomic<float> g_muscle_sluggishness{1.0f};
+// The calibration's state for the window (under g_mutex).
+std::string g_calibration_status = "waiting for the cockpit camera";
+bool g_calibrated = false;
 // What the summed hook last did, for the window (radians).
 std::atomic<float> g_last_car_pitch{0}, g_last_car_roll{0}, g_last_fix_pitch{0}, g_last_fix_roll{0};
 std::atomic<bool> g_attitude_seen{false};
@@ -133,11 +145,13 @@ std::string Describe(const Settings& s) {
                         group.translation[0], group.translation[1], group.translation[2],
                         group.rotation[0], group.rotation[1], group.rotation[2]);
   }
-  return text + fmt::format(" horizon={:.2f} bumps low/high={:.2f}/{:.2f}", s.horizon,
-                            s.bump_low_speed, s.bump_high_speed);
+  return text + fmt::format(" horizon={:.2f} suspension={:.2f} bumps low/high={:.2f}/{:.2f}",
+                            s.horizon, s.suspension, s.bump_low_speed, s.bump_high_speed);
 }
 
-bool GuestPointer(uint32_t address) { return address >= 0x40000000 && address < 0xF0000000; }
+// The virtual heaps (objects live from 0x2xxxxxxx up) and the executable's image; the physical
+// mirrors above 0xA0000000 map differently and are left out. Readable() checks the pages.
+bool GuestPointer(uint32_t address) { return address >= 0x00010000 && address < 0xA0000000; }
 
 // Three rows of four floats at `at` that make a rotation (unit, orthogonal).
 std::optional<std::array<std::array<float, 3>, 3>> ReadRotation(uint32_t at) {
@@ -159,9 +173,161 @@ std::optional<std::array<std::array<float, 3>, 3>> ReadRotation(uint32_t at) {
   return rows;
 }
 
-// The probe: every rotation in the camera (0x800 bytes) and its car (0x2000 bytes), twice a
-// second, with the summed head rotation. Finds where the car's attitude is.
-void Probe(uint32_t sums) {
+// Whether the guest can read [address, address + size): a stray pointer must not be followed into
+// memory that is not there.
+// Only committed, readable pages count: a reserved page in a heap is not mapped, and reading it
+// faults (the range-access query reports reserved pages as readable).
+bool Readable(uint32_t address, uint32_t size) {
+  if (!GuestPointer(address) || address % 4 || size == 0) {
+    return false;
+  }
+  auto* const memory = rex::system::kernel_state()->memory();
+  auto* const heap = memory->LookupHeap(address);
+  if (!heap) {
+    return false;
+  }
+  const uint64_t end = uint64_t(address) + size;
+  if (end > uint64_t(heap->heap_base()) + heap->heap_size()) {
+    return false;
+  }
+  uint64_t at = address & ~uint64_t(heap->page_size() - 1);
+  while (at < end) {
+    rex::memory::HeapAllocationInfo info{};
+    if (!heap->QueryRegionInfo(uint32_t(at), &info) ||
+        !(info.state & rex::memory::kMemoryAllocationCommit) ||
+        !(info.protect & rex::memory::kMemoryProtectRead) || info.region_size == 0) {
+      return false;
+    }
+    const uint64_t region_end = uint64_t(info.base_address) + info.region_size;
+    if (region_end <= at) {
+      return false;
+    }
+    at = region_end;
+  }
+  return true;
+}
+
+// The rotation at `at` as a block at `site`, with its position when the matrix has one.
+std::optional<RotationBlock> ReadBlock(uint32_t at, Site site) {
+  const auto rows = ReadRotation(at);
+  if (!rows) return std::nullopt;
+  RotationBlock block;
+  block.site = site;
+  block.rows = *rows;
+  const bool affine = std::abs(LoadF32(at + 12)) < 1e-4f && std::abs(LoadF32(at + 28)) < 1e-4f &&
+                      std::abs(LoadF32(at + 44)) < 1e-4f &&
+                      std::abs(LoadF32(at + 60) - 1.0f) < 1e-4f;
+  if (affine) {
+    block.position = {LoadF32(at + 48), LoadF32(at + 52), LoadF32(at + 56)};
+    block.has_position = std::isfinite(block.position[0]) && std::isfinite(block.position[1]) &&
+                         std::isfinite(block.position[2]);
+  }
+  return block;
+}
+
+// Where a site is from an object, if every hop and the matrix can be read.
+std::optional<uint32_t> ResolveSite(uint32_t base, Site site) {
+  uint32_t object = base;
+  for (int i = 0; i < SiteHops(site); ++i) {
+    if (!Readable(object + SiteSlot(site, i), 4)) return std::nullopt;
+    object = LoadU32(object + SiteSlot(site, i));
+  }
+  const uint32_t at = object + SiteOffset(site);
+  return Readable(at, 64) ? std::optional<uint32_t>(at) : std::nullopt;
+}
+
+std::optional<RotationBlock> ReadSite(uint32_t base, Site site) {
+  const auto at = ResolveSite(base, site);
+  return at ? ReadBlock(*at, site) : std::nullopt;
+}
+
+std::vector<RotationBlock> ReadSites(uint32_t base, const std::vector<Site>& sites) {
+  std::vector<RotationBlock> blocks;
+  for (Site site : sites) {
+    if (auto block = ReadSite(base, site)) blocks.push_back(*block);
+  }
+  return blocks;
+}
+
+// The root object's own bytes searched, the bytes of each object whose pointers are followed, and
+// how much of each object a pointer leads to is searched.
+constexpr uint32_t kObjectScan = 0x3000, kPointerArea = 0x800, kChildScan = 0x1000;
+
+// Finds the rotations in and up to two pointers behind an object, a few objects a frame (a whole
+// pass at once would hitch): Step() returns true when a pass has ended. The sites found
+// accumulate; a new pass starts over from the root.
+class SiteDiscovery {
+ public:
+  void Reset(uint32_t root) {
+    root_ = root;
+    sites_.clear();
+    Restart();
+  }
+  void Restart() {
+    queue_.clear();
+    visited_.clear();
+    queue_.push_back({root_, 0, 0, 0});
+    objects_ = 0;
+  }
+  bool Step(int budget) {
+    while (budget-- > 0 && !queue_.empty()) {
+      const Item item = queue_.front();
+      queue_.pop_front();
+      Scan(item);
+    }
+    return queue_.empty();
+  }
+  const std::vector<Site>& sites() const { return sites_; }
+  int objects() const { return objects_; }
+
+ private:
+  struct Item {
+    uint32_t object;
+    int hops;
+    uint32_t slot1, slot2;
+  };
+  Site SiteOf(const Item& item, uint32_t offset) const {
+    switch (item.hops) {
+      case 0: return MakeSite(offset);
+      case 1: return MakeSite(item.slot1, offset);
+      default: return MakeSite(item.slot1, item.slot2, offset);
+    }
+  }
+  void Scan(const Item& item) {
+    uint32_t bytes = item.hops == 0 ? kObjectScan : kChildScan;
+    while (bytes > 0x100 && !Readable(item.object, bytes)) bytes /= 2;  // partly mapped
+    if (!Readable(item.object, bytes)) return;
+    ++objects_;
+    for (uint32_t offset = 0; offset + 64 <= bytes; offset += 4) {
+      if (ReadRotation(item.object + offset)) {
+        const Site site = SiteOf(item, offset);
+        if (std::find(sites_.begin(), sites_.end(), site) == sites_.end()) sites_.push_back(site);
+        offset += 44;  // the next candidate after this block's three rows
+      }
+    }
+    if (item.hops == 2) return;
+    for (uint32_t slot = 0; slot < std::min(kPointerArea, bytes); slot += 4) {
+      const uint32_t pointer = LoadU32(item.object + slot);
+      if (!GuestPointer(pointer) || pointer % 4 || visited_.contains(pointer) ||
+          (pointer >= item.object && pointer < item.object + bytes)) {
+        continue;  // not a pointer, already seen, or into the object itself
+      }
+      visited_.insert(pointer);
+      queue_.push_back(item.hops == 0 ? Item{pointer, 1, slot, 0}
+                                      : Item{pointer, 2, item.slot1, slot});
+    }
+  }
+
+  uint32_t root_ = 0;
+  std::deque<Item> queue_;
+  std::unordered_set<uint32_t> visited_;
+  std::vector<Site> sites_;
+  int objects_ = 0;
+};
+
+// The probe (fm4_head_motion_probe): twice a second, the head's sums and every rotation found so
+// far in and behind the cockpit camera.
+void Probe(uint32_t sums, const std::vector<Site>& sites) {
   static auto last = std::chrono::steady_clock::time_point{};
   const auto now = std::chrono::steady_clock::now();
   if (now - last < std::chrono::milliseconds(500)) {
@@ -169,28 +335,19 @@ void Probe(uint32_t sums) {
   }
   last = now;
   const uint32_t camera = sums - kCameraFromSums;
-  const uint32_t car = LoadU32(camera + kCameraCar);
   REXLOG_INFO("Head motion probe: camera {:08X} car {:08X} carYPR {:.4f} {:.4f} {:.4f} "
-              "camYPR {:.4f} {:.4f} {:.4f}",
-              camera, car, LoadF32(sums + kCarYpr), LoadF32(sums + kCarYpr + 4),
-              LoadF32(sums + kCarYpr + 8), LoadF32(sums + kCameraYpr),
-              LoadF32(sums + kCameraYpr + 4), LoadF32(sums + kCameraYpr + 8));
-  const std::array<std::pair<const char*, uint32_t>, 2> objects{
-      std::pair{"cam", camera}, std::pair{"car", GuestPointer(car) ? car : 0u}};
-  for (const auto& [name, base] : objects) {
-    if (!base) continue;
-    const uint32_t size = std::string_view(name) == "cam" ? 0x800 : 0x2000;
-    int found = 0;
-    for (uint32_t offset = 0; offset + 48 <= size && found < 24; offset += 4) {
-      const auto rows = ReadRotation(base + offset);
-      if (!rows) continue;
-      ++found;
-      REXLOG_INFO("Head motion probe: {}+0x{:X} ({:.3f} {:.3f} {:.3f}) ({:.3f} {:.3f} {:.3f}) "
-                  "({:.3f} {:.3f} {:.3f})",
-                  name, offset, (*rows)[0][0], (*rows)[0][1], (*rows)[0][2], (*rows)[1][0],
-                  (*rows)[1][1], (*rows)[1][2], (*rows)[2][0], (*rows)[2][1], (*rows)[2][2]);
-      offset += 44;  // the next candidate after this block
-    }
+              "camYPR {:.4f} {:.4f} {:.4f}; {} rotations",
+              camera, LoadU32(camera + kCameraCar), LoadF32(sums + kCarYpr),
+              LoadF32(sums + kCarYpr + 4), LoadF32(sums + kCarYpr + 8), LoadF32(sums + kCameraYpr),
+              LoadF32(sums + kCameraYpr + 4), LoadF32(sums + kCameraYpr + 8), sites.size());
+  int logged = 0;
+  for (const RotationBlock& b : ReadSites(camera, sites)) {
+    if (!b.has_position || ++logged > 24) continue;  // the ones that can travel
+    REXLOG_INFO("Head motion probe: cam {} ({:.3f} {:.3f} {:.3f}) ({:.3f} {:.3f} {:.3f}) "
+                "({:.3f} {:.3f} {:.3f}) at ({:.2f} {:.2f} {:.2f})",
+                SiteText(b.site), b.rows[0][0], b.rows[0][1], b.rows[0][2], b.rows[1][0],
+                b.rows[1][1], b.rows[1][2], b.rows[2][0], b.rows[2][1], b.rows[2][2],
+                b.position[0], b.position[1], b.position[2]);
   }
 }
 
@@ -198,7 +355,7 @@ const std::optional<AttitudeSource>& HorizonSource() {
   static const std::optional<AttitudeSource> source = [] {
     const std::string text = REXCVAR_GET(fm4_head_motion_attitude);
     if (text.empty()) {
-      REXLOG_INFO("Head motion: no fm4_head_motion_attitude, so no horizon correction");
+      REXLOG_INFO("Head motion: no fm4_head_motion_attitude; the horizon calibrates itself");
       return std::optional<AttitudeSource>{};
     }
     auto parsed = ParseAttitudeSource(text);
@@ -298,48 +455,185 @@ void Tick() {
   applied_version = g_settings_version;
   g_horizon.store(g_settings.horizon, std::memory_order_relaxed);
   g_horizon_on.store(g_settings.enabled && g_settings.horizon > 0, std::memory_order_relaxed);
+  g_muscle_sluggishness.store(g_settings.group[size_t(Group::kMuscle)].sluggishness,
+                              std::memory_order_relaxed);
   REXLOG_INFO("Head motion: applied {}", Describe(g_settings));
 }
+
+namespace {
+
+// The cockpit camera's horizon state, on the game thread only.
+struct HorizonState {
+  HorizonCalibrator calibrator;
+  SiteDiscovery discovery;
+  std::optional<AttitudeSource> source;  // the setting, or what the calibrator found
+  bool from_setting = false;
+  uint32_t camera = 0, car = 0;          // what it was found on
+  Attitude sums;                         // the head's pitch and roll as the last frame left them
+  Attitude smoothed;                     // the correction as it follows
+  std::chrono::steady_clock::time_point last_sample, last_frame, last_status, last_pass,
+      learning_since;
+  bool learning = false;
+  size_t sites_logged = 0;
+};
+HorizonState& Horizon() {
+  static HorizonState state;
+  return state;
+}
+
+void SetCalibrationStatus(std::string status, bool calibrated) {
+  const std::lock_guard lock(g_mutex);
+  if (status != g_calibration_status) {
+    REXLOG_INFO("Head motion: horizon calibration: {}", status);
+  }
+  g_calibration_status = std::move(status);
+  g_calibrated = calibrated;
+}
+
+void StartCalibration(HorizonState& h, uint32_t camera, uint32_t car) {
+  h.calibrator = HorizonCalibrator{};
+  h.discovery.Reset(camera);
+  h.learning = false;
+  h.sites_logged = 0;
+  h.last_pass = {};
+  REXLOG_INFO("Head motion: horizon calibration starts (camera {:08X}, car {:08X})", camera, car);
+}
+
+// Calibrates while the car drives until it knows the view's matrix and the head's signs; returns
+// the wiggle to add to the head's sums this frame (only while learning, and only with the horizon
+// correction on). A new car keeps what was found when its view still reads.
+Attitude Calibrate(HorizonState& h, uint32_t camera, uint32_t car) {
+  if (h.from_setting) {
+    return {};
+  }
+  if (camera != h.camera || car != h.car) {
+    h.camera = camera;
+    h.car = car;
+    if (h.source && !ReadSite(camera, h.source->site)) {
+      h.source.reset();
+      SetCalibrationStatus("the view moved: calibrating again", false);
+    }
+    if (!h.source) StartCalibration(h, camera, car);
+  }
+  if (h.source) {
+    return {};
+  }
+  const auto now = std::chrono::steady_clock::now();
+  // Finding the rotations: a few objects a frame, a fresh pass a few seconds after each.
+  if (h.discovery.Step(16) && now - h.last_pass > std::chrono::seconds(3)) {
+    h.last_pass = now;
+    if (h.discovery.sites().size() != h.sites_logged) {
+      h.sites_logged = h.discovery.sites().size();
+      REXLOG_INFO("Head motion: horizon calibration watches {} rotations in and behind the camera "
+                  "({} objects)", h.sites_logged, h.discovery.objects());
+    }
+    h.discovery.Restart();
+  }
+  Attitude wiggle;
+  if (h.calibrator.stage() == HorizonCalibrator::Stage::kFindingView) {
+    if (now - h.last_sample >= std::chrono::milliseconds(33)) {
+      h.last_sample = now;
+      h.calibrator.AddView(ReadSites(camera, h.discovery.sites()));
+    }
+  } else if (h.calibrator.stage() == HorizonCalibrator::Stage::kLearningSigns &&
+             g_horizon_on.load(std::memory_order_relaxed)) {
+    if (!h.learning) {
+      h.learning = true;
+      h.learning_since = now;
+      REXLOG_INFO("Head motion: horizon calibration: the view wiggles for {:.0f} s to learn "
+                  "which way the head turns it", HorizonCalibrator::kLearningEnd);
+    }
+    const float seconds = std::chrono::duration<float>(now - h.learning_since).count();
+    if (const auto view = ReadSite(camera, h.calibrator.view()->site)) {
+      h.calibrator.AddResponse(*view, h.sums, seconds);
+    }
+    if (h.calibrator.ShouldRestartClock()) {
+      h.learning_since = now;
+      REXLOG_INFO("Head motion: horizon calibration: {}", h.calibrator.Describe());
+    }
+    wiggle = h.calibrator.Wiggle(std::chrono::duration<float>(now - h.learning_since).count());
+  }
+  if (h.calibrator.result()) {
+    h.source = h.calibrator.result();
+    h.smoothed = {};
+    SetCalibrationStatus(h.calibrator.Describe(), true);
+  } else if (now - h.last_status > std::chrono::seconds(1)) {
+    h.last_status = now;
+    std::string status = h.calibrator.Describe();
+    if (h.calibrator.stage() == HorizonCalibrator::Stage::kLearningSigns &&
+        !g_horizon_on.load(std::memory_order_relaxed)) {
+      status += "; waits for the horizon correction to be on";
+    }
+    SetCalibrationStatus(std::move(status), false);
+  }
+  return wiggle;
+}
+
+}  // namespace
 
 void OnCameraPhysicsSummed(uint32_t sums) {
   if (sums != g_driver_vector.load(std::memory_order_relaxed)) {
     return;  // another camera
   }
-  if (REXCVAR_GET(fm4_head_motion_probe)) {
-    Probe(sums);
-  }
-  if (!g_horizon_on.load(std::memory_order_relaxed)) {
-    return;
-  }
-  const auto& source = HorizonSource();
-  if (!source) {
-    return;
-  }
+  HorizonState& h = Horizon();
   const uint32_t camera = sums - kCameraFromSums;
-  const uint32_t base = source->from_car ? LoadU32(camera + kCameraCar) : camera;
-  if (!GuestPointer(base)) {
-    return;
+  const uint32_t car = Readable(camera + kCameraCar, 4) ? LoadU32(camera + kCameraCar) : 0;
+  if (!h.from_setting && HorizonSource()) {
+    h.source = HorizonSource();  // the setting overrides the calibration
+    h.from_setting = true;
+    SetCalibrationStatus(fmt::format("from fm4_head_motion_attitude ({})",
+                                     REXCVAR_GET(fm4_head_motion_attitude)),
+                         true);
   }
-  const auto rows = ReadRotation(base + source->offset);
-  if (!rows) {
-    return;  // not a rotation (yet): leave the view alone
+  const Attitude wiggle = Calibrate(h, camera, car);
+  if (REXCVAR_GET(fm4_head_motion_probe)) {
+    Probe(sums, h.discovery.sites());
   }
-  const Attitude car = AttitudeFromStoredRows(*source, *rows);
-  // The head's own pitch and roll from the layers, in Attitude's signs.
-  const Attitude head{
-      source->pitch_sign * (LoadF32(sums + kCarYpr + 4) + LoadF32(sums + kCameraYpr + 4)),
-      source->roll_sign * (LoadF32(sums + kCarYpr + 8) + LoadF32(sums + kCameraYpr + 8))};
-  const Attitude fix = HorizonCorrection(car, head, g_horizon.load(std::memory_order_relaxed));
-  StoreF32(sums + kCarYpr + 4, LoadF32(sums + kCarYpr + 4) + source->pitch_sign * fix.pitch);
-  StoreF32(sums + kCarYpr + 8, LoadF32(sums + kCarYpr + 8) + source->roll_sign * fix.roll);
-  g_last_car_pitch.store(car.pitch, std::memory_order_relaxed);
-  g_last_car_roll.store(car.roll, std::memory_order_relaxed);
-  g_last_fix_pitch.store(fix.pitch, std::memory_order_relaxed);
-  g_last_fix_roll.store(fix.roll, std::memory_order_relaxed);
-  if (!g_attitude_seen.exchange(true, std::memory_order_relaxed)) {
-    REXLOG_INFO("Head motion: horizon on; car pitch {:.2f} roll {:.2f} deg", car.pitch * 57.2958f,
-                car.roll * 57.2958f);
+
+  const auto now = std::chrono::steady_clock::now();
+  const float seconds = std::min(0.1f, std::chrono::duration<float>(now - h.last_frame).count());
+  h.last_frame = now;
+  Attitude current{LoadF32(sums + kCarYpr + 4) + LoadF32(sums + kCameraYpr + 4),
+                   LoadF32(sums + kCarYpr + 8) + LoadF32(sums + kCameraYpr + 8)};
+  Attitude add = wiggle;
+  const uint32_t base = h.source && h.source->from_car ? car : camera;
+  const auto block = h.source && base ? ReadSite(base, h.source->site) : std::nullopt;
+  if (block) {
+    const AttitudeSource& s = *h.source;
+    const Attitude seen = AttitudeFromStoredRows(s, block->rows);
+    // A view's matrix shows last frame's head as well: what is left is the car's.
+    const Attitude car_attitude =
+        s.from_car ? seen
+                   : Attitude{seen.pitch - s.pitch_sign * h.sums.pitch,
+                              seen.roll - s.roll_sign * h.sums.roll};
+    const Attitude head{s.pitch_sign * current.pitch, s.roll_sign * current.roll};
+    const float amount =
+        g_horizon_on.load(std::memory_order_relaxed) ? g_horizon.load(std::memory_order_relaxed) : 0;
+    const Attitude target = HorizonCorrection(car_attitude, head, amount);
+    // The neck follows: the muscles' sluggishness.
+    const float follow =
+        HorizonFollow(seconds, g_muscle_sluggishness.load(std::memory_order_relaxed));
+    h.smoothed.pitch += (target.pitch - h.smoothed.pitch) * follow;
+    h.smoothed.roll += (target.roll - h.smoothed.roll) * follow;
+    add.pitch += s.pitch_sign * h.smoothed.pitch;
+    add.roll += s.roll_sign * h.smoothed.roll;
+    g_last_car_pitch.store(car_attitude.pitch, std::memory_order_relaxed);
+    g_last_car_roll.store(car_attitude.roll, std::memory_order_relaxed);
+    g_last_fix_pitch.store(h.smoothed.pitch, std::memory_order_relaxed);
+    g_last_fix_roll.store(h.smoothed.roll, std::memory_order_relaxed);
+    if (amount > 0 && !g_attitude_seen.exchange(true, std::memory_order_relaxed)) {
+      REXLOG_INFO("Head motion: horizon on; car pitch {:.2f} roll {:.2f} deg",
+                  car_attitude.pitch * 57.2958f, car_attitude.roll * 57.2958f);
+    }
   }
+  if (add.pitch != 0 || add.roll != 0) {
+    StoreF32(sums + kCarYpr + 4, LoadF32(sums + kCarYpr + 4) + add.pitch);
+    StoreF32(sums + kCarYpr + 8, LoadF32(sums + kCarYpr + 8) + add.roll);
+    current.pitch += add.pitch;
+    current.roll += add.roll;
+  }
+  // What the view's matrix will show next: the sums as they leave here.
+  h.sums = current;
 }
 
 namespace {
@@ -418,26 +712,56 @@ class HeadMotionDialog final : public rex::ui::ImGuiDialog {
     }
     if (ImGui::IsItemHovered()) {
       ImGui::SetTooltip("How much the view levels itself to the horizon (pitch and roll).\n"
-                        "100 %% keeps it locked to the horizon.");
+                        "100 %% keeps it locked to the horizon. It follows with the muscles'\n"
+                        "sluggishness.");
     }
     ImGui::SameLine();
     if (ImGui::SmallButton("0")) {
       s.horizon = 0;
     }
     ImGui::PopID();
-    if (!HorizonSource()) {
-      ImGui::TextColored(ImVec4(1, 0.8f, 0.2f, 1),
-                         "Horizon: not calibrated yet (needs fm4_head_motion_attitude).");
-    } else if (s.horizon > 0 && g_attitude_seen.load(std::memory_order_relaxed)) {
+    std::string status;
+    bool calibrated = false;
+    {
+      const std::lock_guard lock(g_mutex);
+      status = g_calibration_status;
+      calibrated = g_calibrated;
+    }
+    if (!calibrated) {
+      ImGui::TextColored(ImVec4(1, 0.8f, 0.2f, 1), "Calibrating while you drive: %s",
+                         status.c_str());
+    } else {
       constexpr float kDegrees = 57.2958f;
+      ImGui::TextDisabled("Calibrated: %s", status.c_str());
       ImGui::TextDisabled("Car pitch %.1f roll %.1f deg; correcting pitch %.1f roll %.1f deg",
                           g_last_car_pitch.load() * kDegrees, g_last_car_roll.load() * kDegrees,
                           g_last_fix_pitch.load() * kDegrees, g_last_fix_roll.load() * kDegrees);
     }
   }
 
+  static void DrawSuspension(Settings& s) {
+    ImGui::PushID("suspension");
+    ImGui::SetNextItemWidth(300);
+    float percent = s.suspension * 100.0f;
+    if (ImGui::SliderFloat("Soft suspension", &percent, 0, 100, "%.0f %%")) {
+      s.suspension = std::clamp(percent / 100.0f, 0.0f, 1.0f);
+    }
+    if (ImGui::IsItemHovered()) {
+      const Spring spring = SoftSuspension(s.suspension);
+      ImGui::SetTooltip("How much a soft suspension smooths this group's quick motion (bumps,\n"
+                        "road, shake: its layers without a spring of their own).\n"
+                        "0 %% raw; 100 %% through a soft spring. Now: %.1f Hz.",
+                        std::sqrt(spring.k) / 6.2831853f);
+    }
+    ImGui::SameLine();
+    if (ImGui::SmallButton("0")) {
+      s.suspension = 0;
+    }
+    ImGui::PopID();
+  }
+
   // One group: strength, sluggishness, its own movement and rotation axes, the sources it
-  // reacts to (each can move to the other group) and, for the brain, the horizon.
+  // reacts to (each can move to the other group); the muscles' horizon, the brain's suspension.
   static void DrawGroup(Settings& s, Group group_id, const char* title) {
     static constexpr std::array<const char*, kSourceCount> kLabels{
         "Acceleration", "Braking", "Cornering", "Body roll / pitch", "Surface bumps",
@@ -468,6 +792,8 @@ class HeadMotionDialog final : public rex::ui::ImGuiDialog {
     Slider("Pitch", &g.rotation[1], -3, 3, "Head nodding");
     Slider("Roll", &g.rotation[2], -3, 3, "Head tilting");
     if (brain) {
+      DrawSuspension(s);
+    } else {
       DrawHorizon(s);
     }
 

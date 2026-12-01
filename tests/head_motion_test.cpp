@@ -1,6 +1,7 @@
 #include <cmath>
 
 #include <catch2/catch_approx.hpp>
+#include <catch2/catch_message.hpp>
 #include <catch2/catch_test_macros.hpp>
 
 #include "head_motion.h"
@@ -166,7 +167,7 @@ TEST_CASE("The attitude source setting is read and checked", "[head_motion]") {
   const auto car = ParseAttitudeSource("car:0x1C0:ruf:1:-1");
   REQUIRE(car);
   CHECK(car->from_car);
-  CHECK(car->offset == 0x1C0);
+  CHECK(car->site == MakeSite(0x1C0));
   CHECK(car->axis_row == std::array<int, 3>{0, 1, 2});
   CHECK(car->pitch_sign == 1);
   CHECK(car->roll_sign == -1);
@@ -175,13 +176,28 @@ TEST_CASE("The attitude source setting is read and checked", "[head_motion]") {
   const auto cam = ParseAttitudeSource("cam:64:Fur:+1:+1");
   REQUIRE(cam);
   CHECK_FALSE(cam->from_car);
-  CHECK(cam->offset == 64);
+  CHECK(cam->site == MakeSite(64));
   CHECK(cam->axis_row == std::array<int, 3>{2, 1, 0});
   CHECK(cam->axis_sign == std::array<float, 3>{1, 1, -1});
   // A level car heading along -z: forward stored as (0, 0, -1) reads as level.
   const Attitude level = AttitudeFromStoredRows(*cam, {{{0, 0, -1}, {0, 1, 0}, {1, 0, 0}}});
   CHECK(level.pitch == Approx(0));
   CHECK(level.roll == Approx(0));
+
+  // Through pointers: *(*(cam + 0x27C) + 0x56C) + 0x9A8.
+  const auto via = ParseAttitudeSource("cam:0x27C>0x56C>0x9A8:Ruf:-1:1");
+  REQUIRE(via);
+  CHECK(SiteHops(via->site) == 2);
+  CHECK(SiteSlot(via->site, 0) == 0x27C);
+  CHECK(SiteSlot(via->site, 1) == 0x56C);
+  CHECK(SiteOffset(via->site) == 0x9A8);
+  CHECK(SiteText(via->site) == "0x27C>0x56C>0x9A8");
+  CHECK(AttitudeSourceText(*via) == "cam:0x27C>0x56C>0x9A8:Ruf:-1:1");
+  CHECK(SiteText(MakeSite(0x40, 0x1C0)) == "0x40>0x1C0");
+  CHECK(SiteText(MakeSite(0x1C0)) == "0x1C0");
+  CHECK_FALSE(ParseAttitudeSource("car:0x40>:ruf:1:1"));
+  CHECK_FALSE(ParseAttitudeSource("car:0x40>0x1C2:ruf:1:1"));
+  CHECK_FALSE(ParseAttitudeSource("car:0x4>0x8>0xC>0x10:ruf:1:1"));  // three hops
 
   CHECK_FALSE(ParseAttitudeSource(""));
   CHECK_FALSE(ParseAttitudeSource("car:0x1C0:ruf:1"));        // a part missing
@@ -272,4 +288,211 @@ TEST_CASE("Loading clamps values, skips junk and keeps defaults", "[head_motion]
   CHECK(loaded->enabled);
   CHECK_FALSE(Parse("nothing here\n"));
   CHECK_FALSE(Parse(""));
+}
+
+TEST_CASE("The soft suspension springs brain layers without a spring", "[head_motion]") {
+  const Spring off = SoftSuspension(0);
+  const Spring soft = SoftSuspension(1);
+  CHECK(std::sqrt(off.k) / 6.2831853f == Approx(20.0f));
+  CHECK(std::sqrt(soft.k) / 6.2831853f == Approx(1.5f));
+  CHECK(SoftSuspension(0.5f).k < off.k);
+  CHECK(SoftSuspension(0.5f).k > soft.k);
+
+  Settings s;
+  const Layer road = RoadTexture();  // road bumpiness: brain, no spring
+  CHECK_FALSE(Apply(road, s).sprung);  // 0 %: as the file has it
+  s.suspension = 1;
+  const Layer applied = Apply(road, s);
+  CHECK(applied.sprung);
+  CHECK(applied.spring_k == Approx(soft.k));
+  CHECK(applied.spring_d == Approx(0.7f));
+
+  Layer side = MakeLayer(kGsLateral, kCarXyzOffset, 0, 1);  // cornering: muscle
+  CHECK_FALSE(Apply(side, s).sprung);
+  Layer slip = MakeLayer(10, kCameraYprOffset, -2, 2);  // brain, with its own spring
+  slip.sprung = true;
+  slip.spring_k = 750;
+  slip.spring_d = 0.46f;
+  CHECK(Apply(slip, s).spring_d == Approx(0.46f));
+}
+
+TEST_CASE("The horizon follows with the muscles' sluggishness", "[head_motion]") {
+  CHECK(HorizonFollow(0, 1) == 0);
+  CHECK(HorizonFollow(0.15f, 1) == Approx(1 - std::exp(-1.0f)));
+  CHECK(HorizonFollow(0.1f, 2) < HorizonFollow(0.1f, 1));  // more sluggish: slower
+  CHECK(HorizonFollow(10, 1) == Approx(1));
+}
+
+namespace {
+
+// Rows (right, up, forward) of a body heading `yaw`, nose up `pitch`, right side down `roll`.
+std::array<Vec3, 3> Body(float yaw, float pitch, float roll) {
+  const Vec3 f{std::sin(yaw) * std::cos(pitch), std::sin(pitch), std::cos(yaw) * std::cos(pitch)};
+  const Vec3 r0{std::cos(yaw), 0, -std::sin(yaw)};
+  const Vec3 u0{-std::sin(yaw) * std::sin(pitch), std::cos(pitch), -std::cos(yaw) * std::sin(pitch)};
+  Vec3 r, u;
+  for (int i = 0; i < 3; ++i) {
+    r[i] = r0[i] * std::cos(roll) - u0[i] * std::sin(roll);
+    u[i] = u0[i] * std::cos(roll) + r0[i] * std::sin(roll);
+  }
+  return {r, u, f};
+}
+
+Vec3 Negate(const Vec3& v) { return {-v[0], -v[1], -v[2]}; }
+
+}  // namespace
+
+TEST_CASE("Body rows give back their attitude", "[head_motion]") {
+  const auto rows = Body(1.2f, 0.1f, -0.2f);
+  const Attitude a = AttitudeFromRows(rows[0], rows[1], rows[2]);
+  CHECK(a.pitch == Approx(0.1f));
+  CHECK(a.roll == Approx(-0.2f));
+}
+
+namespace {
+
+// A car driving round a hilly circle; the view (two pointers behind the camera) is the car's tilt
+// plus the head's, with `follows` false for a matrix that ignores the head (the car body).
+struct Drive {
+  static constexpr float kDt = 1.0f / 30, kRadius = 40, kSpeed = 20;
+  static constexpr float kPitchSign = -1, kRollSign = 1;  // how the game's sums tilt the view
+  static constexpr Site kView = MakeSite(0x27C, 0x56C, 0x9A8);
+  bool follows = true;
+  Vec3 last{};
+  float heading = 0, pitch = 0;
+  Attitude shown;  // the head's sums the view shows: last frame's
+
+  std::vector<RotationBlock> Step(int i, const Attitude& head) {
+    const float t = i * kDt;
+    const float theta = kSpeed * t / kRadius;
+    const Vec3 position{kRadius * std::sin(theta), 5 * std::sin(2 * theta),
+                        kRadius * std::cos(theta)};
+    if (i > 0) {
+      const Vec3 d{position[0] - last[0], position[1] - last[1], position[2] - last[2]};
+      heading = std::atan2(d[0], d[2]);
+      pitch = std::atan2(d[1], std::hypot(d[0], d[2]));
+    }
+    last = position;
+    const float roll = 0.05f * std::sin(1.3f * t);
+    const Attitude view_tilt = follows ? Attitude{pitch + kPitchSign * shown.pitch,
+                                                  roll + kRollSign * shown.roll}
+                                       : Attitude{pitch, roll};
+    shown = head;
+    const auto view = Body(heading, view_tilt.pitch, view_tilt.roll);
+    // The view's inverse (the view matrix): rows transposed, position turned round.
+    std::array<Vec3, 3> inverse;
+    for (int r = 0; r < 3; ++r)
+      for (int c = 0; c < 3; ++c) inverse[r][c] = view[c][r];
+    const auto wheel = Body(heading, pitch + 12 * t, roll);  // spins about the right axis
+    return {
+        {MakeSite(0x200), Body(0, 0, 0), {0, 0, 0}, true},            // static
+        {MakeSite(0x30, 0x100), wheel, position, true},
+        {MakeSite(0x27C, 0x56C, 0xAA8), inverse, {-position[2], position[1], position[0]}, true},
+        {kView, {view[2], view[1], Negate(view[0])}, position, true},  // stored f, u, -r
+    };
+  }
+};
+
+// The head's own sums: the layers' motion, larger than the wiggle.
+Attitude LayerMotion(int i) {
+  const float t = i * Drive::kDt;
+  return {0.03f * std::sin(2 * t) + 0.01f * std::sin(17 * t),
+          0.04f * std::sin(1.7f * t + 1) + 0.01f * std::sin(23 * t)};
+}
+
+}  // namespace
+
+TEST_CASE("The calibrator finds the view and learns the head's signs", "[head_motion]") {
+  HorizonCalibrator calibrator;
+  Drive drive;
+  int learning_from = -1;
+  for (int i = 0; i < 30 * 40 && calibrator.stage() != HorizonCalibrator::Stage::kReady; ++i) {
+    const bool learning = calibrator.stage() == HorizonCalibrator::Stage::kLearningSigns;
+    if (learning && learning_from < 0) learning_from = i;
+    const float seconds = learning ? (i - learning_from) * Drive::kDt : 0;
+    const Attitude wiggle = calibrator.Wiggle(seconds);
+    const Attitude layers = LayerMotion(i);
+    const Attitude shown = drive.shown;  // what this step's view shows
+    const auto blocks = drive.Step(i, {layers.pitch + wiggle.pitch, layers.roll + wiggle.roll});
+    if (!learning) {
+      calibrator.AddView(blocks);
+    } else {
+      calibrator.AddResponse(blocks.back(), shown, seconds);
+      if (calibrator.ShouldRestartClock()) learning_from = i + 1;
+    }
+  }
+  INFO(calibrator.Describe());
+  REQUIRE(calibrator.stage() == HorizonCalibrator::Stage::kReady);
+  const AttitudeSource& found = *calibrator.result();
+  CHECK_FALSE(found.from_car);
+  CHECK(found.site == Drive::kView);
+  CHECK(found.axis_row == std::array<int, 3>{2, 1, 0});
+  // The right row keeps its stored sign (stored negated here), so the roll sign turns round with
+  // it: the two together read the view's roll and the head's roll the same way.
+  CHECK(found.axis_sign == std::array<float, 3>{1, 1, 1});
+  CHECK(found.pitch_sign == Drive::kPitchSign);
+  CHECK(found.roll_sign == -Drive::kRollSign);
+  CHECK(calibrator.attempts() <= 2);  // the layers' motion can spoil a try
+
+  // What matters: with it, the correction levels the view. The view shows the car's tilt plus the
+  // head's; taking the head's sums away by their signs leaves the car's, and the full correction
+  // added to the head cancels both.
+  drive.Step(30 * 41, {0.02f, -0.03f});
+  const auto after = drive.Step(30 * 41 + 1, {}).back().rows;  // shows {0.02, -0.03}
+  const Attitude view = AttitudeFromStoredRows(found, after);
+  const Attitude head{found.pitch_sign * 0.02f, found.roll_sign * -0.03f};
+  const Attitude car{view.pitch - head.pitch, view.roll - head.roll};
+  const Attitude fix = HorizonCorrection(car, head, 1);
+  // Shown next: the head's sums plus the fix in game units (sign * fix).
+  const Attitude sums{0.02f + found.pitch_sign * fix.pitch, -0.03f + found.roll_sign * fix.roll};
+  drive.Step(30 * 41 + 2, sums);
+  const Attitude level = AttitudeFromStoredRows(found, drive.Step(30 * 41 + 3, {}).back().rows);
+  // Within what the car itself tilts in the two frames between the reading and the view.
+  CHECK(level.pitch == Approx(0).margin(0.01));
+  CHECK(level.roll == Approx(0).margin(0.01));
+  // What it found reads back through the setting's own format.
+  const auto parsed = ParseAttitudeSource(AttitudeSourceText(found));
+  REQUIRE(parsed);
+  CHECK(*parsed == found);
+}
+
+TEST_CASE("A matrix that ignores the wiggle is not taken; the calibrator tries again",
+          "[head_motion]") {
+  HorizonCalibrator calibrator;
+  Drive drive;
+  drive.follows = false;  // the car body: the head's sums do not turn it
+  int learning_from = -1;
+  bool restarted = false;
+  for (int i = 0; i < 30 * 20; ++i) {
+    const bool learning = calibrator.stage() == HorizonCalibrator::Stage::kLearningSigns;
+    if (learning && learning_from < 0) learning_from = i;
+    const float seconds = learning ? (i - learning_from) * Drive::kDt : 0;
+    const Attitude wiggle = calibrator.Wiggle(seconds);
+    const Attitude shown = drive.shown;
+    const auto blocks = drive.Step(i, wiggle);
+    if (!learning) {
+      calibrator.AddView(blocks);
+    } else {
+      calibrator.AddResponse(blocks.back(), shown, seconds);
+      if (calibrator.ShouldRestartClock()) {
+        restarted = true;
+        learning_from = i + 1;
+      }
+    }
+  }
+  CHECK(restarted);
+  CHECK(calibrator.stage() == HorizonCalibrator::Stage::kLearningSigns);
+  CHECK_FALSE(calibrator.result());
+  CHECK(calibrator.attempts() >= 2);
+}
+
+TEST_CASE("The calibrator waits while the car stands still", "[head_motion]") {
+  HorizonCalibrator calibrator;
+  const RotationBlock view{MakeSite(0x40), Body(0.3f, 0, 0), {10, 0, 10}, true};
+  for (int i = 0; i < 300; ++i) {
+    calibrator.AddView({view});
+  }
+  CHECK(calibrator.stage() == HorizonCalibrator::Stage::kFindingView);
+  CHECK_FALSE(calibrator.view());
+  CHECK(calibrator.Wiggle(0.5f).pitch == 0);  // no wiggle before learning
 }

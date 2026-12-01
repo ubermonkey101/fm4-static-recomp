@@ -59,6 +59,12 @@ camera-space xyz, +0x50 FOV, then tone, vignette and the steering wheel; `sub_82
 them (rotations to +-pi, pitch +-pi/2, positions +-3 m). The horizon correction adds its pitch and
 roll to the car-space sums there.
 
+The view's own world matrix is two pointers behind the cockpit camera (on a Rev 1 test drive:
+`cam 0x504>0x41C>0x3D0`, stored forward, up, right, with its inverse nearby). The camera's +0x14
+is not the car body: nothing behind it travels. Pointers in guest memory are followed only into
+committed, readable pages (`QueryRegionInfo`): the range-access query reports reserved pages as
+readable, and reading one crashed the game.
+
 ## The window
 
 - **Muscle** (large-scale corrections, the head's mass held by the neck: acceleration, braking,
@@ -68,11 +74,20 @@ roll to the car-space sums there.
   fore-aft) and rotation axes (yaw, pitch, roll), and their sources, each of which can move to
   the other group. By default the brain is quicker (0.75) and the muscles slower (1.4) than the
   camera file.
-- **Horizon correction** (brain): how much the view levels its pitch and roll to the world; 100 %
-  locks it to the horizon. It needs the car's rotation matrix: `--fm4_head_motion_attitude`
-  (`<car|cam>:<offset>:<rows>:<pitch sign>:<roll sign>`, see `src/head_motion.h`), found with
-  `--fm4_head_motion_probe=true`, which logs every rotation matrix in the cockpit camera and its
-  car twice a second.
+- **Horizon correction** (muscle): how much the view levels its pitch and roll to the world;
+  100 % locks it to the horizon. It follows with the muscles' sluggishness. It calibrates itself
+  while you drive (the window shows how far it is):
+  1. Up to two pointers behind the cockpit camera, a few objects a frame, it finds the view's
+     world matrix: the rotation that travels, stays upright and points the way it travels.
+  2. With the correction above 0 %, the view wiggles 1 degree in pitch for 2 s, then in roll, and
+     the view's tilt from frame to frame is matched against the head's sums, which gives which way
+     the game's pitch and roll turn it. A poor match tries again.
+  Then the car's tilt is the view's minus the head's last frame, and the correction cancels that
+  share of car plus head. `--fm4_head_motion_attitude` (`<car|cam>:<site>:<rows>:<pitch
+  sign>:<roll sign>`, as the calibration logs it) skips the calibration;
+  `--fm4_head_motion_probe=true` logs the rotations found twice a second.
+- **Soft suspension** (brain): how much a soft spring (20 Hz at 0 %, 1.5 Hz at 100 %) smooths the
+  brain group's quick motion, its layers without a spring of their own (bumps, road, shake).
 - What the head reacts to (per source), and road bumpiness at low and high speed.
 
 ## Presets
