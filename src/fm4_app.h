@@ -316,26 +316,54 @@ class Fm4App final : public rex::ReXApp {
       } else if (imgui_drawer()) {
         tonemap_dialog_ = fm4_static_recomp::tonemapdebug::CreateTonemapDialog(imgui_drawer());
       }
+      UpdateDebugWindowCursor();
     });
     // F10 flips between the tonemap as adjusted and the game's own, to compare.
     rex::ui::RegisterBind("bind_tonemap_compare", "F10", "Compare the tonemap with the game's",
                           [] { fm4_static_recomp::tonemapdebug::ToggleCompareWithGame(); });
-    // The head motion window (Rev 1 hooks): Home opens and closes it, also mid-race (the
-    // runtime's achievements take F7). --bind_head_motion=<key> picks another key.
-    rex::ui::RegisterBind("bind_head_motion", "Home", "Toggle the head motion window", [this] {
+    // The head motion window (Rev 1 hooks): backslash opens and closes it, also mid-race. Two
+    // binds, as '\' is a different key on US layouts (Backslash, VK_OEM_5, beside Enter) and on
+    // UK and European ones (VK_OEM_102, beside Left Shift); --bind_head_motion=<key> and
+    // --bind_head_motion_alt=<key> pick others.
+    const auto toggle_head_motion = [this] {
       if (head_motion_dialog_) {
         head_motion_dialog_.reset();
       } else if (imgui_drawer()) {
         head_motion_dialog_ = fm4_static_recomp::headmotion::CreateHeadMotionDialog(imgui_drawer());
       }
-    });
-    const std::string head_motion_key = rex::cvar::GetFlagByName("bind_head_motion");
-    if (rex::ui::ParseVirtualKey(head_motion_key) == rex::ui::VirtualKey::kNone) {
-      REXLOG_WARN("Head motion: bind_head_motion '{}' is not a key the runtime knows; the window "
-                  "has no key", head_motion_key);
-    } else {
-      REXLOG_INFO("Head motion: the window's key is {}", head_motion_key);
+      UpdateDebugWindowCursor();
+    };
+    rex::ui::RegisterBind("bind_head_motion", "Backslash", "Toggle the head motion window",
+                          toggle_head_motion);
+    // The runtime's own name for the key beside Left Shift (VK_OEM_102), if it has one: without
+    // one there is no second bind (two binds on one key would open and close the window at once).
+    const std::string second_key = rex::ui::VirtualKeyToString(rex::ui::VirtualKey::kOem102);
+    head_motion_second_bind_ = !second_key.empty() && second_key != "Backslash";
+    if (head_motion_second_bind_) {
+      rex::ui::RegisterBind("bind_head_motion_alt", second_key,
+                            "Toggle the head motion window (second key)", toggle_head_motion);
     }
+    for (const char* const bind : {"bind_head_motion", "bind_head_motion_alt"}) {
+      if (std::string_view(bind) == "bind_head_motion_alt" && !head_motion_second_bind_) {
+        REXLOG_INFO("Head motion: no second key (the runtime has no name for VK_OEM_102)");
+        continue;
+      }
+      const std::string key = rex::cvar::GetFlagByName(bind);
+      if (rex::ui::ParseVirtualKey(key) == rex::ui::VirtualKey::kNone) {
+        REXLOG_WARN("Head motion: {} '{}' is not a key the runtime knows", bind, key);
+      } else {
+        REXLOG_INFO("Head motion: {} is {}", bind, key);
+      }
+    }
+  }
+
+  // A debug window (tonemap, head motion) is clicked with the mouse: while one is open the
+  // cursor shows and mouse look is off, as for the runtime's own dialogs.
+  void UpdateDebugWindowCursor() {
+    const bool open = tonemap_dialog_ || head_motion_dialog_;
+    rex::input::mnk::SetHostDialogOpen(open);
+    REXLOG_INFO("Debug window {}: cursor {}", open ? "open" : "closed",
+                open ? "shown" : "back to the game's");
   }
 
   void OnShutdown() override {
@@ -345,6 +373,9 @@ class Fm4App final : public rex::ReXApp {
     rex::ui::UnregisterBind("bind_tonemap_compare");
     tonemap_dialog_.reset();
     rex::ui::UnregisterBind("bind_head_motion");
+    if (head_motion_second_bind_) {
+      rex::ui::UnregisterBind("bind_head_motion_alt");
+    }
     head_motion_dialog_.reset();
     rex::ui::UnregisterBind("bind_hud_timers_toggle");
     fm4_static_recomp::ShutdownCustomMusic();
@@ -654,4 +685,5 @@ class Fm4App final : public rex::ReXApp {
   std::unique_ptr<FullscreenToggle> fullscreen_toggle_;
   std::unique_ptr<rex::ui::ImGuiDialog> tonemap_dialog_;
   std::unique_ptr<rex::ui::ImGuiDialog> head_motion_dialog_;
+  bool head_motion_second_bind_ = false;
 };

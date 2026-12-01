@@ -1,14 +1,15 @@
 # Immersive head movement (cockpit camera)
 
 More G-force head motion, rotation, sideways movement and speed-driven road bumpiness in the
-cockpit view, with a live window (Home key; `--bind_head_motion=<key>` picks another) to set
-every intensity while driving.
+cockpit view, with a live window (the backslash key, `\`; `--bind_head_motion=<key>` picks
+another) to set every intensity while driving. The mouse pointer shows while it (or the tonemap
+window) is open.
 
 The mod has two halves:
 
 - **Data** (any build): `Install-HeadMotion.ps1` writes a tuned `Media\Camera\CameraPhysics.xml`
   from the game's original and a preset. It adds the layers the game lacks.
-- **Code** (this branch's build, Rev 1 discs): the Home window scales those layers live and saves
+- **Code** (this branch's build, Rev 1 discs): the backslash window scales those layers live and saves
   its intensities in `head_motion.ini` beside `graphics.toml`. Without the data half it still
   scales the game's own layers.
 
@@ -24,7 +25,7 @@ layers (`Perlin`, `Simplex`, `HeightGrid`, `Sin`) can also map their input to th
 so speed-driven noise gets both stronger and faster with speed.
 
 The game reads `CameraPhysics.xml` when the profile's `Options/CameraEffects` is on, otherwise
-`CameraPhysicsSansEffects.xml` (a 27-layer `<DriverCam>`). The Home window works on either.
+`CameraPhysicsSansEffects.xml` (a 27-layer `<DriverCam>`). The backslash window works on either.
 
 The game's own G-force layers, at 1 g:
 
@@ -65,7 +66,7 @@ ImpulseDelay, +0xF8 Sprung, +0xFC SpringK, +0x100 SpringDPercent. Enum values ar
   `CameraPhysics.xml.head-motion-original` (checked by hash) and installs the preset from it.
 - `Uninstall-HeadMotion.ps1 [-GameFolder <game>]`: puts the original back.
 - `src/head_motion.*` (logic, `tests/head_motion_test.cpp`) and `src/head_motion_debug.*` (the
-  hooks' side and the Home window).
+  hooks' side and the backslash window).
 
 Logs: the installer's `head-motion.log` (in `logs` beside the game folder, else here); the game's
 `runtime.log` has "Head motion" lines (the file loaded, every cockpit layer, each applied change).

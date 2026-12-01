@@ -10,7 +10,7 @@
 
 // The head motion mod's logic (no game or UI code): the cockpit camera's motion layers as the
 // game parsed them from <DriverCam> in Media\Camera\CameraPhysics.xml, what each one reacts to,
-// and the intensities the head motion window (Home) applies to them live.
+// and the intensities the head motion window (backslash) applies to them live.
 namespace fm4_static_recomp::headmotion {
 
 // The game's enum values (its name tables at 0x82056CF0, 0x82056E40, 0x82056DF0, 0x82056E18).

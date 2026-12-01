@@ -13,8 +13,8 @@ class ImGuiDrawer;
 
 // The head motion mod in the game (Rev 1): finds the cockpit camera's motion layers after the
 // game parses Media\Camera\CameraPhysics.xml (<DriverCam>), keeps them as the file made them, and
-// writes them back as the head motion window's (Home) intensities make them, live. Logs "Head
-// motion" lines.
+// writes them back as the head motion window's (backslash key) intensities make them, live. Logs
+// "Head motion" lines.
 namespace fm4_static_recomp::headmotion {
 
 // Where the window saves its intensities (head_motion.ini beside graphics.toml); loads them.

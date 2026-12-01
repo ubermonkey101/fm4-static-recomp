@@ -209,7 +209,7 @@ class HeadMotionDialog final : public rex::ui::ImGuiDialog {
     (void)io;
     ImGui::SetNextWindowSize(ImVec2(560, 820), ImGuiCond_FirstUseEver);
     ImGui::SetNextWindowPos(ImVec2(40, 40), ImGuiCond_FirstUseEver);
-    if (!ImGui::Begin("Head motion (Home)")) {
+    if (!ImGui::Begin("Head motion (\\ key)")) {
       ImGui::End();
       return;
     }
