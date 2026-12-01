@@ -39,6 +39,7 @@ set(FM4_HOST_SOURCES
     src/mixer_options.cpp
     src/quick_race_laps.cpp
     src/tonemap_adjust.cpp
+    src/tonemap_debug.cpp
     src/car_dirt.cpp
     src/code_image_check.cpp
     src/shadow_map.cpp

@@ -25,6 +25,7 @@
 #include <rex/system/gpu_plugin.h>
 #include <rex/system/xmemory.h>
 #include <rex/ui/flags.h>
+#include <rex/ui/imgui_dialog.h>
 #include <rex/ui/keybinds.h>
 #include <rex/ui/overlay/achievement_notification.h>
 #include <rex/ui/overlay/debug_overlay.h>
@@ -51,6 +52,7 @@
 #include "scripted_input.h"
 #include "shader_cache/cache_writer.h"
 #include "shader_cache/disc_shaders.h"
+#include "tonemap_debug.h"
 #include "tool_mode.h"
 #include "ui/controls_page.h"
 #include "ui/gameplay_page.h"
@@ -302,11 +304,21 @@ class Fm4App final : public rex::ReXApp {
         OpenGraphicsPage();
       }
     });
+    // The tonemap debug window (Rev 1 hooks): F9 opens and closes it, also mid-race.
+    rex::ui::RegisterBind("bind_tonemap_debug", "F9", "Toggle the tonemap debug window", [this] {
+      if (tonemap_dialog_) {
+        tonemap_dialog_.reset();
+      } else if (imgui_drawer()) {
+        tonemap_dialog_ = fm4_static_recomp::tonemapdebug::CreateTonemapDialog(imgui_drawer());
+      }
+    });
   }
 
   void OnShutdown() override {
     rex::ui::UnregisterBind("bind_toggle_fullscreen");
     rex::ui::UnregisterBind("bind_game_menu");
+    rex::ui::UnregisterBind("bind_tonemap_debug");
+    tonemap_dialog_.reset();
     fm4_static_recomp::ShutdownCustomMusic();
     fm4_static_recomp::SetInputTick(nullptr);
     fm4_static_recomp::SetPromptTextSource(nullptr);
@@ -612,4 +624,5 @@ class Fm4App final : public rex::ReXApp {
   std::atomic<bool> keyboard_prompts_{false};
   std::unique_ptr<fm4_static_recomp::hostui::HostUi> host_ui_;
   std::unique_ptr<FullscreenToggle> fullscreen_toggle_;
+  std::unique_ptr<rex::ui::ImGuiDialog> tonemap_dialog_;
 };

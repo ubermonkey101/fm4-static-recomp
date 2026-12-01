@@ -45,6 +45,7 @@
 #include "input/prompt_strings.h"
 #include "quick_race_laps.h"
 #include "tonemap_adjust.h"
+#include "tonemap_debug.h"
 #include "scripted_input.h"
 #include "shadow_map.h"
 #include "string_log.h"
@@ -1375,6 +1376,7 @@ void Fm4TonemapConstants(PPCContext& ctx, uint8_t* base, PPCRegister& r4) {
   const bool changed =
       fm4_static_recomp::AdjustTonemapBlock(adjusted, exposure_offset, TonemapOverrides());
   LogTonemapBlock(uint32_t(ctx.lr), game, adjusted, exposure_offset);
+  fm4_static_recomp::tonemapdebug::NoteTonemapBlock(uint32_t(ctx.lr), game, adjusted);
   if (!changed) {
     return;
   }
