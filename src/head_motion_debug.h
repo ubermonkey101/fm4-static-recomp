@@ -1,0 +1,35 @@
+// Copyright (c) 2026, i2kiselev
+// BSD 3-Clause License: see LICENSE in the repository root.
+#pragma once
+
+#include <cstdint>
+#include <filesystem>
+#include <memory>
+
+namespace rex::ui {
+class ImGuiDialog;
+class ImGuiDrawer;
+}  // namespace rex::ui
+
+// The head motion mod in the game (Rev 1): finds the cockpit camera's motion layers after the
+// game parses Media\Camera\CameraPhysics.xml (<DriverCam>), keeps them as the file made them, and
+// writes them back as the F7 window's intensities make them, live. Logs "Head motion" lines.
+namespace fm4_static_recomp::headmotion {
+
+// Where the window saves its intensities (head_motion.ini beside graphics.toml); loads them.
+void SetSettingsPath(const std::filesystem::path& path);
+
+// From the camera physics loader's hooks: the file it opens (guest string), and each section it
+// parses (the section's layer vector, its index in FollowCam, FollowCam2, DriverCam, ...), then
+// that the section is done.
+void NoteCameraPhysicsFile(uint32_t path_address);
+void NoteCameraPhysicsSection(uint32_t layer_vector, uint32_t section);
+void NoteCameraPhysicsSectionDone();
+
+// Once per main loop tick, on the game thread: takes the layers in after a parse and applies
+// changed intensities.
+void Tick();
+
+std::unique_ptr<rex::ui::ImGuiDialog> CreateHeadMotionDialog(rex::ui::ImGuiDrawer* drawer);
+
+}  // namespace fm4_static_recomp::headmotion

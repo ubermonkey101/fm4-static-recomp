@@ -40,6 +40,8 @@ set(FM4_HOST_SOURCES
     src/quick_race_laps.cpp
     src/tonemap_adjust.cpp
     src/tonemap_debug.cpp
+    src/head_motion.cpp
+    src/head_motion_debug.cpp
     src/hud_toggle.cpp
     src/hud_mod_events.cpp
     src/car_dirt.cpp
@@ -124,6 +126,8 @@ if(FM4_BUILD_TESTS)
         tests/tonemap_adjust_test.cpp
         tests/hud_mod_events_test.cpp
         tests/hud_toggle_test.cpp
+        tests/head_motion_test.cpp
+        src/head_motion.cpp
         src/hud_toggle.cpp
         src/hud_mod_events.cpp
         src/car_dirt.cpp

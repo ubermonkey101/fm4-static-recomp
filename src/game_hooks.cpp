@@ -51,6 +51,7 @@
 #include "quick_race_laps.h"
 #include "tonemap_adjust.h"
 #include "tonemap_debug.h"
+#include "head_motion_debug.h"
 #include "scripted_input.h"
 #include "shadow_map.h"
 #include "string_log.h"
@@ -1303,6 +1304,8 @@ void Fm4MainLoopSession(PPCRegister& r11) {
   UpdateThumbnailReadbacks();
   // Every tick, so the values are in place before a race loads its cars.
   ApplyRenderScenarioSettings();
+  // The head motion mod: the cockpit layers after a camera file load, and the F7 window's changes.
+  fm4_static_recomp::headmotion::Tick();
   // No cvar change tells when the presenter starts or stops a temporal upscaler.
   if (g_switches_own_override.load(std::memory_order_relaxed) &&
       ReplayBlur() != g_applied_replay_blur.load(std::memory_order_relaxed)) {
@@ -1640,6 +1643,23 @@ void Fm4TonemapConstantsDone(PPCRegister& r31) {
   StoreTonemapBlock(rex::system::kernel_state()->memory()->virtual_membase() + g_tonemap_block,
                     g_tonemap_saved);
   g_tonemap_block = 0;
+}
+
+// The head motion mod (Rev 1): the camera physics loader (sub_82690708) picks its file
+// (r31), then parses each section it finds (r3 = the section's layer vector, r7 = its index).
+void Fm4CameraPhysicsFile(PPCRegister& r31) {
+  FM4_HOOK_CENSUS();
+  fm4_static_recomp::headmotion::NoteCameraPhysicsFile(r31.u32);
+}
+
+void Fm4CameraPhysicsSection(PPCRegister& r3, PPCRegister& r7) {
+  FM4_HOOK_CENSUS();
+  fm4_static_recomp::headmotion::NoteCameraPhysicsSection(r3.u32, r7.u32);
+}
+
+void Fm4CameraPhysicsSectionDone() {
+  FM4_HOOK_CENSUS();
+  fm4_static_recomp::headmotion::NoteCameraPhysicsSectionDone();
 }
 
 bool Fm4SkipVblankCallback() {

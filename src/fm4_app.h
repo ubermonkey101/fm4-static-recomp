@@ -53,6 +53,7 @@
 #include "shader_cache/cache_writer.h"
 #include "shader_cache/disc_shaders.h"
 #include "tonemap_debug.h"
+#include "head_motion_debug.h"
 #include "tool_mode.h"
 #include "ui/controls_page.h"
 #include "ui/gameplay_page.h"
@@ -123,6 +124,7 @@ class Fm4App final : public rex::ReXApp {
         std::make_unique<fm4_static_recomp::config::HostConfig>(config_root / "controls.toml");
     gameplay_config_ =
         std::make_unique<fm4_static_recomp::config::HostConfig>(config_root / "gameplay.toml");
+    fm4_static_recomp::headmotion::SetSettingsPath(config_root / "head_motion.ini");
   }
 
   void OnPreSetup(rex::RuntimeConfig& config) override {
@@ -318,6 +320,14 @@ class Fm4App final : public rex::ReXApp {
     // F10 flips between the tonemap as adjusted and the game's own, to compare.
     rex::ui::RegisterBind("bind_tonemap_compare", "F10", "Compare the tonemap with the game's",
                           [] { fm4_static_recomp::tonemapdebug::ToggleCompareWithGame(); });
+    // The head motion window (Rev 1 hooks): F7 opens and closes it, also mid-race.
+    rex::ui::RegisterBind("bind_head_motion", "F7", "Toggle the head motion window", [this] {
+      if (head_motion_dialog_) {
+        head_motion_dialog_.reset();
+      } else if (imgui_drawer()) {
+        head_motion_dialog_ = fm4_static_recomp::headmotion::CreateHeadMotionDialog(imgui_drawer());
+      }
+    });
   }
 
   void OnShutdown() override {
@@ -326,6 +336,8 @@ class Fm4App final : public rex::ReXApp {
     rex::ui::UnregisterBind("bind_tonemap_debug");
     rex::ui::UnregisterBind("bind_tonemap_compare");
     tonemap_dialog_.reset();
+    rex::ui::UnregisterBind("bind_head_motion");
+    head_motion_dialog_.reset();
     rex::ui::UnregisterBind("bind_hud_timers_toggle");
     fm4_static_recomp::ShutdownCustomMusic();
     fm4_static_recomp::SetInputTick(nullptr);
@@ -633,4 +645,5 @@ class Fm4App final : public rex::ReXApp {
   std::unique_ptr<fm4_static_recomp::hostui::HostUi> host_ui_;
   std::unique_ptr<FullscreenToggle> fullscreen_toggle_;
   std::unique_ptr<rex::ui::ImGuiDialog> tonemap_dialog_;
+  std::unique_ptr<rex::ui::ImGuiDialog> head_motion_dialog_;
 };

@@ -1,15 +1,29 @@
 # Immersive head movement (cockpit camera)
 
-More G-force head motion, rotation and sideways movement in the cockpit view.
+More G-force head motion, rotation, sideways movement and speed-driven road bumpiness in the
+cockpit view, with a live window (F7) to set every intensity while driving.
+
+The mod has two halves:
+
+- **Data** (any build): `Install-HeadMotion.ps1` writes a tuned `Media\Camera\CameraPhysics.xml`
+  from the game's original and a preset. It adds the layers the game lacks.
+- **Code** (this branch's build, Rev 1 discs): the F7 window scales those layers live and saves
+  its intensities in `head_motion.ini` beside `graphics.toml`. Without the data half it still
+  scales the game's own layers.
 
 ## How the game does it
 
 The cockpit camera's motion is data: `<DriverCam>` in `Media\Camera\CameraPhysics.xml` (48
 layers). Each layer maps an input (`Gs_Longitudinal`, `Gs_Lateral`, slip, bumps, collisions,
-speed, head tracking) through a three-point curve and an optional spring (`SpringK`,
+speed, suspension, head tracking) through a curve and an optional spring (`SpringK`,
 `SpringDPercent`) to an output: `CarSpaceXYZOffset` / `CameraSpaceXYZOffset` (metres),
 `CarSpaceYPROffset` / `CameraSpaceYPROffset` (degrees: x yaw, y pitch, z roll), impulses, FOV,
-vignette, tone. Each sign of an input has its own layer (clamp `[-1, 0]` or `[0, 1]`).
+vignette, tone. Each sign of an input has its own layer (clamp `[-1, 0]` or `[0, 1]`). Noise
+layers (`Perlin`, `Simplex`, `HeightGrid`, `Sin`) can also map their input to the noise frequency,
+so speed-driven noise gets both stronger and faster with speed.
+
+The game reads `CameraPhysics.xml` when the profile's `Options/CameraEffects` is on, otherwise
+`CameraPhysicsSansEffects.xml` (a 27-layer `<DriverCam>`). The F7 window works on either.
 
 The game's own G-force layers, at 1 g:
 
@@ -19,22 +33,40 @@ The game's own G-force layers, at 1 g:
 | 2, 3 | braking | head forward and down, pitch | 3 cm and 0.5 cm, 1.0 deg |
 | 6, 7 | cornering | yaw, roll | 0.35 deg, 1.3 deg |
 | none | cornering | sideways | none |
+| 30 | speed | road texture | 1 mm side, 4 mm up |
+| 35 | body pitch | pitch | 3 deg on hard dives |
+| none | body roll | roll | none |
 
-The curves reach full output at about 1 g (1.05 for cornering); race cars pull more, which is
-clamped.
+## In memory (Rev 1)
 
-`CameraPhysicsSansEffects.xml` has a shorter `<DriverCam>` (27 layers); which file the game reads,
-and when, is still to be confirmed (`--fm4_log_file_opens=true`).
+The loader `sub_82690708` picks the file and parses each section with `sub_826902B0`; a section
+object's layer vector is at +0x20 (begin, end), 0x110 bytes a layer, parsed by `sub_8268F160`.
+Layer fields: +0x40 Enabled, +0x44 InputType, +0x48 NoiseType, +0x4C OutputType, +0x54/+0x58
+input clamp, +0x68 noise frequency mapping, +0x6C/+0x80 its curve, +0x98 NoiseFreq, +0x9C
+NoiseSeed, +0xA0/+0xA4 noise range, +0xA8 InputToParamMapping, +0xAC/+0xC0 its curve (inputs,
+outputs), +0xD4 mirrored, +0xE0 Param (x, y, z, w), +0xF0 ImpulseInputSizeCutoff, +0xF4
+ImpulseDelay, +0xF8 Sprung, +0xFC SpringK, +0x100 SpringDPercent. Enum values are in
+`src/head_motion.h`. Inputs the stock file never uses: `RPM`, `WindBuffer`, `ShoulderYaw`,
+`ShoulderRoll`; outputs: `Saturation`, `Sepia`, `Blur`.
+
+## Presets
+
+- `immersive` (the installer's default): about 2.5x the game's G-force motion, 6 cm sideways in
+  corners, head roll with the body's roll, and road texture and undulation (movement and
+  rotation) that grow with speed.
+- `test`: the first spike (G-force only).
 
 ## Files
 
 - `make_camera_physics.py`: writes a tuned file from the original and a preset. Presets name
   each layer they change by index and check its input and output types.
-- `presets\*.json`: `test` is the spike preset (about 2.5x, plus 6 cm sideways).
 - `Install-HeadMotion.ps1 [-GameFolder <game>] [-Preset <name>]`: keeps the original once as
   `CameraPhysics.xml.head-motion-original` (checked by hash) and installs the preset from it.
 - `Uninstall-HeadMotion.ps1 [-GameFolder <game>]`: puts the original back.
+- `src/head_motion.*` (logic, `tests/head_motion_test.cpp`) and `src/head_motion_debug.*` (the
+  hooks' side and the F7 window).
 
-Logs: `data\logs\head-motion.log` beside the game folder.
+Logs: the installer's `head-motion.log` (in `logs` beside the game folder, else here); the game's
+`runtime.log` has "Head motion" lines (the file loaded, every cockpit layer, each applied change).
 
 The game's file is not in this repository; the installer generates the tuned one on your PC.

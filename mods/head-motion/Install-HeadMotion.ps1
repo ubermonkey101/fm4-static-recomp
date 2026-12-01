@@ -8,7 +8,7 @@ param(
     # The game folder (the one holding default.xex and Media).
     [string]$GameFolder = 'D:\Games\RecomLibrary\fm4-static-recomp\data\game',
     # A preset name from the presets folder, or the path of a preset JSON.
-    [string]$Preset = 'test'
+    [string]$Preset = 'immersive'
 )
 
 Set-StrictMode -Version Latest

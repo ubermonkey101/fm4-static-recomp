@@ -713,3 +713,27 @@ registers = ["r1", "r3"]
 address = 0x828D1020
 name = "Fm4PadReadC"
 registers = ["r1", "r3"]
+
+# Head motion mod (Rev 1 only; no 1.0 addresses known): the F7 window scales the cockpit
+# camera's motion layers live (src/head_motion_debug.cpp). The camera physics loader
+# (sub_82690708) reads game:\Media\Camera\CameraPhysics.xml, or CameraPhysicsSansEffects.xml when
+# the profile's Options/CameraEffects is off, and parses each section through sub_826902B0
+# (r3 = the section object's layer vector at +0x20: 0x110-byte layers; r7 = the section's index in
+# the table at 0x82D70F38: FollowCam, FollowCam2, DriverCam, Hood, BumperHigh, ...).
+
+# r31 = the file's path, just picked.
+[[midasm_hook]]
+address = 0x826907DC
+name = "Fm4CameraPhysicsFile"
+registers = ["r31"]
+
+# The section parse's call (bl 0x826902B0).
+[[midasm_hook]]
+address = 0x826908F8
+name = "Fm4CameraPhysicsSection"
+registers = ["r3", "r7"]
+
+# Right after it: the section's layers are parsed.
+[[midasm_hook]]
+address = 0x826908FC
+name = "Fm4CameraPhysicsSectionDone"
