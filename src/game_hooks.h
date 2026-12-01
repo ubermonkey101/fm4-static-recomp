@@ -38,4 +38,8 @@ void InstallAudioCompatibility();
 // thumbnail ends the readback hold its render began.
 void NoteGuestFileOpen(std::string_view guest_path);
 
+// The HUD mod's Lap time and position toggle key (F8): counted once at the next main loop
+// iteration, like a click of the right stick. Any thread.
+void PressHudTimersToggleKey();
+
 }  // namespace fm4_static_recomp

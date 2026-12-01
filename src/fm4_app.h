@@ -292,6 +292,9 @@ class Fm4App final : public rex::ReXApp {
         window->SetFullscreen(!window->IsFullscreen());
       }
     });
+    // The HUD mod's Lap time and position toggle: F8 does what the right stick's click does.
+    rex::ui::RegisterBind("bind_hud_timers_toggle", "F8", "Show or hide Lap time and position",
+                          [] { fm4_static_recomp::PressHudTimersToggleKey(); });
     // The SDK's pad_chord_game_menu runs the bind of this name.
     rex::ui::RegisterBind("bind_game_menu", "F6", "Toggle the GRAPHICS page", [this] {
       // A START pressed before BACK has already closed the page by itself.
@@ -323,6 +326,7 @@ class Fm4App final : public rex::ReXApp {
     rex::ui::UnregisterBind("bind_tonemap_debug");
     rex::ui::UnregisterBind("bind_tonemap_compare");
     tonemap_dialog_.reset();
+    rex::ui::UnregisterBind("bind_hud_timers_toggle");
     fm4_static_recomp::ShutdownCustomMusic();
     fm4_static_recomp::SetInputTick(nullptr);
     fm4_static_recomp::SetPromptTextSource(nullptr);

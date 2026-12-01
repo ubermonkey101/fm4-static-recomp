@@ -644,3 +644,72 @@ registers = ["r4"]
 address = 0x822C0360
 name = "Fm4TonemapConstantsDone"
 registers = ["r31"]
+
+# HUD mod (Rev 1 only; no 1.0 addresses known): Lap time and position starts hidden while
+# driving and the right stick's click shows and hides it (src/game_hooks.cpp).
+
+# The HUD components' setup's entry (sub_82645130, r3 = the HUD).
+[[midasm_hook]]
+address = 0x82645130
+name = "Fm4HudComponentsSetup"
+registers = ["r3"]
+
+# In that setup, r3 = Options/Timers ("Lap time and position") just read; 0 sends
+# HIDE_TIMERS, which hides that panel. The toggle replaces it.
+[[midasm_hook]]
+address = 0x82645634
+name = "Fm4HudTimersComponent"
+registers = ["r3"]
+
+# The UI system's screen creation (sub_829920A8: r3 = the UI manager, r4 = the screen's
+# description, r5, r6).
+[[midasm_hook]]
+address = 0x829920A8
+name = "Fm4UiCreateScreen"
+registers = ["r3", "r4", "r5", "r6"]
+
+# The race HUD screen's (947_HUD) constructor's entry, r3 = the screen.
+[[midasm_hook]]
+address = 0x824BC678
+name = "Fm4HudScreenCreated"
+context = true
+registers = ["r1", "r3"]
+
+# The layer processor storing the screen it created in its layer node (after
+# stw r29,12(r30) in sub_8239AB30; r31 = the layer).
+[[midasm_hook]]
+address = 0x8239ADBC
+name = "Fm4UiLayerScreenStored"
+registers = ["r29", "r30", "r31"]
+
+# The UI update (sub_82997298, r31 = the UI manager): just before its removal pass (which
+# removes the screens with byte +77 set) and just after it, before the layers create their
+# screens. Showing the panel rebuilds the race HUD screen there, as pausing and resuming do.
+[[midasm_hook]]
+address = 0x8299731C
+name = "Fm4UiBeforeRemovalPass"
+registers = ["r31"]
+
+[[midasm_hook]]
+address = 0x82997324
+name = "Fm4UiAfterRemovalPass"
+context = true
+registers = ["r1", "r31"]
+
+# The game's three pad reads (after each call of its XInputGetState wrapper, sub_82C827E0:
+# r3 = the result, the state at r1+80 or r1+144): the right stick's click is the toggle's
+# while driving.
+[[midasm_hook]]
+address = 0x828D3838
+name = "Fm4PadReadA"
+registers = ["r1", "r3"]
+
+[[midasm_hook]]
+address = 0x822B594C
+name = "Fm4PadReadB"
+registers = ["r1", "r3"]
+
+[[midasm_hook]]
+address = 0x828D1020
+name = "Fm4PadReadC"
+registers = ["r1", "r3"]
