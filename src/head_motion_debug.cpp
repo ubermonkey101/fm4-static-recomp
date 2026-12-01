@@ -29,8 +29,7 @@
 namespace fm4_static_recomp::headmotion {
 namespace {
 
-// The loader's section table: FollowCam, FollowCam2, DriverCam, Hood, BumperHigh, ...
-constexpr uint32_t kDriverCamSection = 2;
+// The loader's section table: FollowCam, FollowCam2, DriverCam, Hood, BumperHigh (View's order).
 constexpr uint32_t kLayerSize = 0x110;
 constexpr uint32_t kMaxLayers = 256;
 
@@ -92,26 +91,34 @@ void WriteLayer(uint32_t at, const Layer& layer) {
 }
 
 std::mutex g_mutex;
-Settings g_settings;                  // what the window set
+ViewSettings g_settings = DefaultViewSettings();  // what the window set, per view
 uint64_t g_settings_version = 1;
 std::filesystem::path g_settings_path;
-std::vector<Layer> g_file;            // the layers as the game parsed them
-std::vector<Layer> g_applied;         // as last written
-uint32_t g_begin = 0;                 // where they were
 std::string g_file_name;
 
-std::atomic<uint32_t> g_driver_vector{0};
-std::atomic<bool> g_parsed{false};
+// Each view's layers: as the game parsed them, as last written, and where they are.
+struct ViewLayers {
+  std::vector<Layer> file;
+  std::vector<Layer> applied;
+  uint32_t begin = 0;
+};
+std::array<ViewLayers, kViewCount> g_layers;  // under g_mutex
+
+// Each view's camera layer vector (the camera + 0x20), and whether it was just parsed.
+std::array<std::atomic<uint32_t>, kViewCount> g_vectors{};
+std::array<std::atomic<bool>, kViewCount> g_parsed{};
 thread_local uint32_t t_section = ~0u;
 
-// The horizon correction, read by the game thread every frame without the lock.
-std::atomic<float> g_horizon{0.0f};
-std::atomic<bool> g_horizon_on{false};
-std::atomic<float> g_muscle_sluggishness{1.0f};
-// Whether the cockpit camera's car body read last frame, for the window.
-std::atomic<bool> g_car_found{false};
-// What the summed hook last did, for the window (radians).
-std::atomic<float> g_last_car_pitch{0}, g_last_car_roll{0}, g_last_fix_pitch{0}, g_last_fix_roll{0};
+// Per view, for the game thread every frame without the lock: the horizon correction and the
+// muscles' sluggishness it follows.
+std::array<std::atomic<float>, kViewCount> g_horizon{};
+std::array<std::atomic<float>, kViewCount> g_muscle_sluggishness{};
+// What the summed hook last did, per view, for the window (radians).
+struct HorizonShown {
+  std::atomic<bool> car_found{false};
+  std::atomic<float> car_pitch{0}, car_roll{0}, fix_pitch{0}, fix_roll{0};
+};
+std::array<HorizonShown, kViewCount> g_shown;
 
 // The summed outputs (sub_82345D10's struct, the camera's +0x20): yaw, pitch, roll (radians) of
 // the car-space rotation at +0x10 and the camera-space rotation at +0x30.
@@ -162,9 +169,8 @@ std::optional<std::array<std::array<float, 3>, 3>> ReadRotation(uint32_t at) {
 }
 
 // Whether the guest can read [address, address + size): a stray pointer must not be followed into
-// memory that is not there.
-// Only committed, readable pages count: a reserved page in a heap is not mapped, and reading it
-// faults (the range-access query reports reserved pages as readable).
+// memory that is not there. Only committed, readable pages count: a reserved page in a heap is not
+// mapped, and reading it faults (the range-access query reports reserved pages as readable).
 bool Readable(uint32_t address, uint32_t size) {
   if (!GuestPointer(address) || address % 4 || size == 0) {
     return false;
@@ -195,6 +201,43 @@ bool Readable(uint32_t address, uint32_t size) {
   return true;
 }
 
+// The view a section index or a camera's layer vector belongs to.
+std::optional<int> ViewOfVector(uint32_t vector) {
+  for (int v = 0; v < kViewCount; ++v) {
+    if (vector && g_vectors[v].load(std::memory_order_relaxed) == vector) return v;
+  }
+  return std::nullopt;
+}
+
+// Takes in a view's layers after a parse (under g_mutex).
+void CaptureLayers(int view, uint32_t vector) {
+  ViewLayers& layers = g_layers[view];
+  const uint32_t begin = LoadU32(vector);
+  const uint32_t end = LoadU32(vector + 4);
+  const uint32_t bytes = end - begin;
+  const char* const name = ViewLabel(View(view));
+  if (!begin || end < begin || bytes % kLayerSize || bytes / kLayerSize > kMaxLayers) {
+    REXLOG_WARN("Head motion: {} layers look wrong ({:08X}..{:08X}); left alone", name, begin, end);
+    layers = {};
+    return;
+  }
+  layers.begin = begin;
+  layers.file.clear();
+  for (uint32_t at = begin; at < end; at += kLayerSize) {
+    layers.file.push_back(ReadLayer(at));
+  }
+  layers.applied = layers.file;
+  REXLOG_INFO("Head motion: {} has {} layers at {:08X} ({})", name, layers.file.size(), begin,
+              g_file_name);
+  for (size_t i = 0; i < layers.file.size(); ++i) {
+    const Layer& l = layers.file[i];
+    REXLOG_INFO("Head motion:   {} {:2} {:14} {:28} {:22} {:10} param {:.4g} {:.4g} {:.4g}{}",
+                ViewKey(View(view)), i, SourceName(Classify(l)), InputName(l.input),
+                OutputName(l.output), NoiseName(l.noise), l.param[0], l.param[1], l.param[2],
+                l.enabled ? "" : " (disabled)");
+  }
+}
+
 }  // namespace
 
 void SetSettingsPath(const std::filesystem::path& path) {
@@ -202,15 +245,18 @@ void SetSettingsPath(const std::filesystem::path& path) {
   g_settings_path = path;
   const auto text = config::ReadFile(path);
   if (!text) {
-    REXLOG_INFO("Head motion: no saved intensities at {}, all 1", path.string());
+    REXLOG_INFO("Head motion: no saved settings at {}; the mod's defaults", path.string());
     return;
   }
-  if (const auto parsed = Parse(*text)) {
+  if (const auto parsed = ParseViews(*text)) {
     g_settings = *parsed;
     ++g_settings_version;
-    REXLOG_INFO("Head motion: loaded {}: {}", path.string(), Describe(g_settings));
+    for (int v = 0; v < kViewCount; ++v) {
+      REXLOG_INFO("Head motion: loaded {} {}: {}", path.string(), ViewKey(View(v)),
+                  Describe(g_settings[v]));
+    }
   } else {
-    REXLOG_WARN("Head motion: nothing readable in {}, all 1", path.string());
+    REXLOG_WARN("Head motion: nothing readable in {}; the mod's defaults", path.string());
   }
 }
 
@@ -223,76 +269,58 @@ void NoteCameraPhysicsFile(uint32_t path_address) {
 
 void NoteCameraPhysicsSection(uint32_t layer_vector, uint32_t section) {
   t_section = section;
-  if (section == kDriverCamSection) {
-    g_driver_vector.store(layer_vector, std::memory_order_relaxed);
+  if (section < uint32_t(kViewCount)) {
+    g_vectors[section].store(layer_vector, std::memory_order_relaxed);
   }
 }
 
 void NoteCameraPhysicsSectionDone() {
-  if (t_section == kDriverCamSection) {
-    g_parsed.store(true, std::memory_order_release);
+  if (t_section < uint32_t(kViewCount)) {
+    g_parsed[t_section].store(true, std::memory_order_release);
   }
   t_section = ~0u;
 }
 
 void Tick() {
-  const uint32_t vector = g_driver_vector.load(std::memory_order_relaxed);
-  if (!vector) {
-    return;
-  }
   static uint64_t applied_version = 0;
   const std::lock_guard lock(g_mutex);
-  if (g_parsed.exchange(false, std::memory_order_acquire)) {
-    const uint32_t begin = LoadU32(vector);
-    const uint32_t end = LoadU32(vector + 4);
-    const uint32_t bytes = end - begin;
-    if (!begin || end < begin || bytes % kLayerSize || bytes / kLayerSize > kMaxLayers) {
-      REXLOG_WARN("Head motion: DriverCam's layers look wrong ({:08X}..{:08X}); left alone",
-                  begin, end);
-      g_file.clear();
-      g_applied.clear();
-      g_begin = 0;
-      return;
-    }
-    g_begin = begin;
-    g_file.clear();
-    for (uint32_t at = begin; at < end; at += kLayerSize) {
-      g_file.push_back(ReadLayer(at));
-    }
-    g_applied = g_file;
-    applied_version = 0;
-    REXLOG_INFO("Head motion: DriverCam has {} layers at {:08X} ({})", g_file.size(), begin,
-                g_file_name);
-    for (size_t i = 0; i < g_file.size(); ++i) {
-      const Layer& l = g_file[i];
-      REXLOG_INFO("Head motion:   {:2} {:14} {:28} {:22} {:10} param {:.4g} {:.4g} {:.4g}{}", i,
-                  SourceName(Classify(l)), InputName(l.input), OutputName(l.output),
-                  NoiseName(l.noise), l.param[0], l.param[1], l.param[2],
-                  l.enabled ? "" : " (disabled)");
+  bool captured = false;
+  for (int v = 0; v < kViewCount; ++v) {
+    const uint32_t vector = g_vectors[v].load(std::memory_order_relaxed);
+    if (vector && g_parsed[v].exchange(false, std::memory_order_acquire)) {
+      CaptureLayers(v, vector);
+      captured = true;
     }
   }
-  if (!g_begin || applied_version == g_settings_version) {
+  if (!captured && applied_version == g_settings_version) {
     return;
   }
-  for (size_t i = 0; i < g_file.size(); ++i) {
-    g_applied[i] = Apply(g_file[i], g_settings);
-    WriteLayer(g_begin + uint32_t(i) * kLayerSize, g_applied[i]);
+  for (int v = 0; v < kViewCount; ++v) {
+    ViewLayers& layers = g_layers[v];
+    for (size_t i = 0; i < layers.file.size(); ++i) {
+      layers.applied[i] = Apply(layers.file[i], g_settings[v]);
+      WriteLayer(layers.begin + uint32_t(i) * kLayerSize, layers.applied[i]);
+    }
+    const Settings& s = g_settings[v];
+    g_horizon[v].store(s.enabled ? s.horizon : 0.0f, std::memory_order_relaxed);
+    g_muscle_sluggishness[v].store(s.group[size_t(Group::kMuscle)].sluggishness,
+                                   std::memory_order_relaxed);
+  }
+  if (applied_version != g_settings_version) {
+    for (int v = 0; v < kViewCount; ++v) {
+      REXLOG_INFO("Head motion: applied {}: {}", ViewKey(View(v)), Describe(g_settings[v]));
+    }
   }
   applied_version = g_settings_version;
-  g_horizon.store(g_settings.horizon, std::memory_order_relaxed);
-  g_horizon_on.store(g_settings.enabled && g_settings.horizon > 0, std::memory_order_relaxed);
-  g_muscle_sluggishness.store(g_settings.group[size_t(Group::kMuscle)].sluggishness,
-                              std::memory_order_relaxed);
-  REXLOG_INFO("Head motion: applied {}", Describe(g_settings));
 }
 
 namespace {
 
-// The car body behind the cockpit camera (Rev 1), read straight from the game's own code:
-// the camera's +0x14 is its target, whose +0x2D2C is the car; the car's local-to-world transform
-// (vtable +0x414, sub_82309970 through sub_823099C8) works on the body at car - 0x950: the
-// position at +0x00, then rows right (+0x10), up (+0x20) and forward (+0x30), four floats each
-// (forward: the camera's eye to its look-at point; right: the left-hand-drive seat sits at -x).
+// The car body behind a camera (Rev 1), read straight from the game's own code: the camera's +0x14
+// is its target, whose +0x2D2C is the car; the car's local-to-world transform (vtable +0x414,
+// sub_82309970 through sub_823099C8) works on the body at car - 0x950: the position at +0x00, then
+// rows right (+0x10), up (+0x20) and forward (+0x30), four floats each (forward: the cockpit
+// camera's eye to its look-at point; right: the left-hand-drive seat sits at -x).
 constexpr uint32_t kTargetCar = 0x2D2C;
 constexpr uint32_t kCarBody = 0x950;
 constexpr uint32_t kBodyRows = 0x10;
@@ -315,7 +343,7 @@ std::optional<Attitude> CarAttitude(uint32_t camera) {
   return AttitudeFromRows((*rows)[0], (*rows)[1], (*rows)[2]);
 }
 
-// The game thread's horizon state.
+// A view's horizon state, on the game thread.
 struct HorizonState {
   Attitude smoothed;  // the correction as it follows
   std::chrono::steady_clock::time_point last_frame;
@@ -326,48 +354,56 @@ struct HorizonState {
 }  // namespace
 
 void OnCameraPhysicsSummed(uint32_t sums) {
-  if (sums != g_driver_vector.load(std::memory_order_relaxed)) {
-    return;  // another camera
+  const auto found = ViewOfVector(sums);
+  if (!found) {
+    return;  // a camera without head motion layers
   }
-  static HorizonState h;
+  const int view = *found;
+  static std::array<HorizonState, kViewCount> states;
+  HorizonState& h = states[view];
+  HorizonShown& shown = g_shown[view];
   const auto now = std::chrono::steady_clock::now();
   const float seconds = std::min(0.1f, std::chrono::duration<float>(now - h.last_frame).count());
   h.last_frame = now;
 
+  const float amount = g_horizon[view].load(std::memory_order_relaxed);
+  if (amount <= 0 && std::abs(h.smoothed.pitch) < 1e-6f && std::abs(h.smoothed.roll) < 1e-6f) {
+    return;  // no horizon correction for this view
+  }
   const auto car = CarAttitude(sums - kCameraFromSums);
-  g_car_found.store(car.has_value(), std::memory_order_relaxed);
+  shown.car_found.store(car.has_value(), std::memory_order_relaxed);
   if (!car) {
     if (!h.missing_logged) {
       h.missing_logged = true;
-      REXLOG_WARN("Head motion: the cockpit camera's car body does not read; no horizon correction");
+      REXLOG_WARN("Head motion: the {} camera's car body does not read; no horizon correction",
+                  ViewKey(View(view)));
     }
     h.smoothed = {};
     return;
   }
   if (!h.car_logged) {
     h.car_logged = true;
-    REXLOG_INFO("Head motion: the car body reads; pitch {:.2f} roll {:.2f} deg",
-                car->pitch * 57.2958f, car->roll * 57.2958f);
+    REXLOG_INFO("Head motion: the {} camera's car body reads; pitch {:.2f} roll {:.2f} deg",
+                ViewKey(View(view)), car->pitch * 57.2958f, car->roll * 57.2958f);
   }
-  const float amount =
-      g_horizon_on.load(std::memory_order_relaxed) ? g_horizon.load(std::memory_order_relaxed) : 0;
   const float pitch = LoadF32(sums + kCarYpr + 4) + LoadF32(sums + kCameraYpr + 4);
   const float roll = LoadF32(sums + kCarYpr + 8) + LoadF32(sums + kCameraYpr + 8);
   // The head's own pitch and roll from the layers, in Attitude's signs.
   const Attitude head{kPitchSign * pitch, kRollSign * roll};
   const Attitude target = HorizonCorrection(*car, head, amount);
   // The neck follows: the muscles' sluggishness.
-  const float follow = HorizonFollow(seconds, g_muscle_sluggishness.load(std::memory_order_relaxed));
+  const float follow =
+      HorizonFollow(seconds, g_muscle_sluggishness[view].load(std::memory_order_relaxed));
   h.smoothed.pitch += (target.pitch - h.smoothed.pitch) * follow;
   h.smoothed.roll += (target.roll - h.smoothed.roll) * follow;
   if (std::abs(h.smoothed.pitch) > 1e-6f || std::abs(h.smoothed.roll) > 1e-6f) {
     StoreF32(sums + kCarYpr + 4, LoadF32(sums + kCarYpr + 4) + kPitchSign * h.smoothed.pitch);
     StoreF32(sums + kCarYpr + 8, LoadF32(sums + kCarYpr + 8) + kRollSign * h.smoothed.roll);
   }
-  g_last_car_pitch.store(car->pitch, std::memory_order_relaxed);
-  g_last_car_roll.store(car->roll, std::memory_order_relaxed);
-  g_last_fix_pitch.store(h.smoothed.pitch, std::memory_order_relaxed);
-  g_last_fix_roll.store(h.smoothed.roll, std::memory_order_relaxed);
+  shown.car_pitch.store(car->pitch, std::memory_order_relaxed);
+  shown.car_roll.store(car->roll, std::memory_order_relaxed);
+  shown.fix_pitch.store(h.smoothed.pitch, std::memory_order_relaxed);
+  shown.fix_roll.store(h.smoothed.roll, std::memory_order_relaxed);
 }
 
 namespace {
@@ -384,20 +420,42 @@ class HeadMotionDialog final : public rex::ui::ImGuiDialog {
  protected:
   void OnDraw(ImGuiIO& io) override {
     (void)io;
-    ImGui::SetNextWindowSize(ImVec2(560, 820), ImGuiCond_FirstUseEver);
+    ImGui::SetNextWindowSize(ImVec2(580, 860), ImGuiCond_FirstUseEver);
     ImGui::SetNextWindowPos(ImVec2(40, 40), ImGuiCond_FirstUseEver);
     if (!ImGui::Begin("Head motion (\\ key)")) {
       ImGui::End();
       return;
     }
-    const Settings before = settings_;
-    DrawControls();
+    const ViewSettings before = settings_;
+    // The cockpit first: the view the mod is mostly for.
+    static constexpr std::array<View, kViewCount> kTabs{View::kCockpit, View::kHood, View::kBumper,
+                                                        View::kChaseNear, View::kChase};
+    if (ImGui::BeginTabBar("views")) {
+      for (View view : kTabs) {
+        if (ImGui::BeginTabItem(ViewLabel(view))) {
+          DrawView(view);
+          ImGui::EndTabItem();
+        }
+      }
+      ImGui::EndTabBar();
+    }
     if (!(settings_ == before)) {
       const std::lock_guard lock(g_mutex);
       g_settings = settings_;
       ++g_settings_version;
     }
-    DrawLayers();
+    ImGui::Separator();
+    if (ImGui::Button("Save all views")) {
+      Save();
+    }
+    ImGui::SameLine();
+    if (ImGui::Button("Load saved")) {
+      Load();
+    }
+    if (!status_.empty()) {
+      ImGui::SameLine();
+      ImGui::TextUnformatted(status_.c_str());
+    }
     ImGui::End();
   }
 
@@ -420,7 +478,7 @@ class HeadMotionDialog final : public rex::ui::ImGuiDialog {
     return changed;
   }
 
-  // 1 = the camera file's springs; logarithmic, with a button back to the group's default.
+  // 1 = the camera file's springs; logarithmic, with a button back to the view's default.
   static void Sluggishness(const char* label, float* value, float reset) {
     ImGui::PushID(label);
     ImGui::SetNextItemWidth(300);
@@ -437,7 +495,7 @@ class HeadMotionDialog final : public rex::ui::ImGuiDialog {
     ImGui::PopID();
   }
 
-  static void DrawHorizon(Settings& s) {
+  static void DrawHorizon(Settings& s, View view) {
     ImGui::PushID("horizon");
     ImGui::SetNextItemWidth(300);
     float percent = s.horizon * 100.0f;
@@ -454,13 +512,17 @@ class HeadMotionDialog final : public rex::ui::ImGuiDialog {
       s.horizon = 0;
     }
     ImGui::PopID();
-    if (!g_car_found.load(std::memory_order_relaxed)) {
-      ImGui::TextColored(ImVec4(1, 0.8f, 0.2f, 1), "Horizon: no car in the cockpit view yet.");
+    const HorizonShown& shown = g_shown[size_t(view)];
+    if (s.horizon <= 0) {
+      return;
+    }
+    if (!shown.car_found.load(std::memory_order_relaxed)) {
+      ImGui::TextColored(ImVec4(1, 0.8f, 0.2f, 1), "Horizon: no car in this view yet.");
     } else {
       constexpr float kDegrees = 57.2958f;
       ImGui::TextDisabled("Car pitch %.1f roll %.1f deg; correcting pitch %.1f roll %.1f deg",
-                          g_last_car_pitch.load() * kDegrees, g_last_car_roll.load() * kDegrees,
-                          g_last_fix_pitch.load() * kDegrees, g_last_fix_roll.load() * kDegrees);
+                          shown.car_pitch.load() * kDegrees, shown.car_roll.load() * kDegrees,
+                          shown.fix_pitch.load() * kDegrees, shown.fix_roll.load() * kDegrees);
     }
   }
 
@@ -487,7 +549,8 @@ class HeadMotionDialog final : public rex::ui::ImGuiDialog {
 
   // One group: strength, sluggishness, its own movement and rotation axes, the sources it
   // reacts to (each can move to the other group); the muscles' horizon, the brain's suspension.
-  static void DrawGroup(Settings& s, Group group_id, const char* title) {
+  static void DrawGroup(Settings& s, const Settings& defaults, View view, Group group_id,
+                        const char* title) {
     static constexpr std::array<const char*, kSourceCount> kLabels{
         "Acceleration", "Braking", "Cornering", "Body roll / pitch", "Surface bumps",
         "Road bumpiness", "High-speed shake", "Wheel slip", "Collisions"};
@@ -506,7 +569,7 @@ class HeadMotionDialog final : public rex::ui::ImGuiDialog {
     ImGui::PushID(GroupName(group_id));
     ImGui::SeparatorText(title);
     Slider("Strength", &g.strength, 0, 4, "Everything this group does");
-    Sluggishness("Sluggishness", &g.sluggishness, Settings{}.group[size_t(group_id)].sluggishness);
+    Sluggishness("Sluggishness", &g.sluggishness, defaults.group[size_t(group_id)].sluggishness);
 
     ImGui::TextDisabled("Movement");
     Slider("Side", &g.translation[0], -3, 3, "Sideways head movement (negative turns it round)");
@@ -519,7 +582,7 @@ class HeadMotionDialog final : public rex::ui::ImGuiDialog {
     if (brain) {
       DrawSuspension(s);
     } else {
-      DrawHorizon(s);
+      DrawHorizon(s, view);
     }
 
     ImGui::TextDisabled("Reacts to");
@@ -541,25 +604,29 @@ class HeadMotionDialog final : public rex::ui::ImGuiDialog {
     ImGui::PopID();
   }
 
-  void DrawControls() {
-    Settings& s = settings_;
-    ImGui::Checkbox("Head motion on (off: the camera file's values)", &s.enabled);
+  void DrawView(View view) {
+    Settings& s = settings_[size_t(view)];
+    const Settings defaults = DefaultViewSettings()[size_t(view)];
+    ImGui::PushID(ViewKey(view));
+    ImGui::Checkbox("Head motion on in this view (off: the camera file's values)", &s.enabled);
     {
       const std::lock_guard lock(g_mutex);
-      if (g_file.empty()) {
+      const ViewLayers& layers = g_layers[size_t(view)];
+      if (layers.file.empty()) {
         ImGui::TextColored(ImVec4(1, 0.8f, 0.2f, 1),
-                           "No cockpit layers yet: they appear when the game loads its camera file.");
+                           "No layers yet: they appear when the game loads its camera file.");
       } else {
-        ImGui::TextDisabled("%zu cockpit layers from %s", g_file.size(), g_file_name.c_str());
+        ImGui::TextDisabled("%zu layers from %s", layers.file.size(), g_file_name.c_str());
       }
     }
-    ImGui::TextDisabled("1 = the camera file's value (the installed preset). Changes apply live.");
+    ImGui::TextDisabled("1 = the camera file's value. Changes apply live.");
 
     ImGui::SeparatorText("Overall");
-    Slider("Master", &s.master, 0, 3, "Every head motion layer below at once");
+    Slider("Master", &s.master, 0, 3, "Every head motion layer of this view at once");
 
-    DrawGroup(s, Group::kMuscle, "Muscle: large-scale corrections, the head's mass held by the neck");
-    DrawGroup(s, Group::kBrain, "Brain: processed corrections, quick and fine");
+    DrawGroup(s, defaults, view, Group::kMuscle,
+              "Muscle: large-scale corrections, the head's mass held by the neck");
+    DrawGroup(s, defaults, view, Group::kBrain, "Brain: processed corrections, quick and fine");
 
     ImGui::SeparatorText("Road bumpiness against speed");
     Slider("At 20 mph and below", &s.bump_low_speed, 0, 4,
@@ -568,23 +635,17 @@ class HeadMotionDialog final : public rex::ui::ImGuiDialog {
            "Road bumpiness multiplier at high speed; blended in between");
 
     ImGui::Separator();
-    if (ImGui::Button("Save")) {
-      Save();
+    if (ImGui::Button("This view's defaults")) {
+      s = defaults;
     }
-    ImGui::SameLine();
-    if (ImGui::Button("Defaults")) {
-      const bool enabled = s.enabled;
-      s = Settings{};
-      s.enabled = enabled;
-    }
-    ImGui::SameLine();
-    if (ImGui::Button("Load saved")) {
-      Load();
-    }
-    if (!status_.empty()) {
+    if (view != View::kCockpit) {
       ImGui::SameLine();
-      ImGui::TextUnformatted(status_.c_str());
+      if (ImGui::Button("Copy the cockpit's settings")) {
+        s = settings_[size_t(View::kCockpit)];
+      }
     }
+    DrawLayers(view);
+    ImGui::PopID();
   }
 
   void Save() {
@@ -597,10 +658,13 @@ class HeadMotionDialog final : public rex::ui::ImGuiDialog {
       status_ = "No settings folder";
       return;
     }
-    const bool saved = config::WriteAtomically(path, Serialize(settings_));
+    const bool saved = config::WriteAtomically(path, SerializeViews(settings_));
     status_ = saved ? "Saved" : "Save failed";
     if (saved) {
-      REXLOG_INFO("Head motion: saved {}: {}", path.string(), Describe(settings_));
+      for (int v = 0; v < kViewCount; ++v) {
+        REXLOG_INFO("Head motion: saved {} {}: {}", path.string(), ViewKey(View(v)),
+                    Describe(settings_[v]));
+      }
     } else {
       REXLOG_ERROR("Head motion: could not save {}", path.string());
     }
@@ -613,7 +677,7 @@ class HeadMotionDialog final : public rex::ui::ImGuiDialog {
       path = g_settings_path;
     }
     const auto text = config::ReadFile(path);
-    const auto parsed = text ? Parse(*text) : std::nullopt;
+    const auto parsed = text ? ParseViews(*text) : std::nullopt;
     if (parsed) {
       settings_ = *parsed;
       status_ = "Loaded";
@@ -623,11 +687,12 @@ class HeadMotionDialog final : public rex::ui::ImGuiDialog {
     }
   }
 
-  static void DrawLayers() {
-    if (!ImGui::CollapsingHeader("Cockpit layers (file -> now)")) {
+  static void DrawLayers(View view) {
+    if (!ImGui::CollapsingHeader("This view's layers (file -> now)")) {
       return;
     }
     const std::lock_guard lock(g_mutex);
+    const ViewLayers& layers = g_layers[size_t(view)];
     if (ImGui::BeginTable("layers", 5, ImGuiTableFlags_RowBg | ImGuiTableFlags_SizingFixedFit)) {
       ImGui::TableSetupColumn("#");
       ImGui::TableSetupColumn("Group");
@@ -635,9 +700,9 @@ class HeadMotionDialog final : public rex::ui::ImGuiDialog {
       ImGui::TableSetupColumn("Output");
       ImGui::TableSetupColumn("Param x y z (file -> now)");
       ImGui::TableHeadersRow();
-      for (size_t i = 0; i < g_file.size(); ++i) {
-        const Layer& f = g_file[i];
-        const Layer& a = g_applied[i];
+      for (size_t i = 0; i < layers.file.size(); ++i) {
+        const Layer& f = layers.file[i];
+        const Layer& a = layers.applied[i];
         ImGui::TableNextRow();
         ImGui::TableNextColumn();
         ImGui::Text("%zu", i);
@@ -655,7 +720,7 @@ class HeadMotionDialog final : public rex::ui::ImGuiDialog {
     }
   }
 
-  Settings settings_;
+  ViewSettings settings_;
   std::string status_;
 };
 

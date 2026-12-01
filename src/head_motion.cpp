@@ -210,8 +210,8 @@ std::string Serialize(const Settings& s) {
   return text;
 }
 
-std::optional<Settings> Parse(std::string_view text) {
-  Settings s;
+std::optional<Settings> Parse(std::string_view text, const Settings& base) {
+  Settings s = base;
   bool any = false;
   while (!text.empty()) {
     const size_t end = text.find('\n');
@@ -285,6 +285,97 @@ std::optional<Settings> Parse(std::string_view text) {
     }
   }
   return any ? std::optional<Settings>(s) : std::nullopt;
+}
+
+namespace {
+constexpr std::array<const char*, kViewCount> kViewKeys{"chase", "chase2", "cockpit", "hood",
+                                                       "bumper"};
+constexpr std::array<const char*, kViewCount> kViewLabels{"Chase", "Chase (near)", "Cockpit",
+                                                         "Hood", "Bumper"};
+}  // namespace
+
+const char* ViewKey(View view) { return kViewKeys[size_t(view)]; }
+const char* ViewLabel(View view) { return kViewLabels[size_t(view)]; }
+
+Settings CockpitDefaults() {
+  Settings s;  // as tuned on the test PC (head_motion.ini, 2026-12-01)
+  s.source[size_t(Source::kAcceleration)] = 0.52f;
+  s.source[size_t(Source::kBraking)] = 0.54f;
+  s.source[size_t(Source::kBody)] = 4.0f;
+  s.source[size_t(Source::kSlip)] = 4.0f;
+  s.source[size_t(Source::kCollisions)] = 3.01f;
+  GroupSettings& muscle = s.group[size_t(Group::kMuscle)];
+  muscle = {1.0f, 4.0f, {0.70f, 1.77f, 2.41f}, {3.0f, 2.01f, 1.04f}};
+  GroupSettings& brain = s.group[size_t(Group::kBrain)];
+  brain = {0.99f, 0.75f, {1.0f, 1.0f, 1.01f}, {3.0f, 0.68f, 3.0f}};
+  s.horizon = 0.55f;
+  s.bump_low_speed = 0.49f;
+  s.bump_high_speed = 0.79f;
+  return s;
+}
+
+Settings NeutralSettings() {
+  Settings s;
+  for (GroupSettings& group : s.group) group.sluggishness = 1.0f;
+  return s;
+}
+
+ViewSettings DefaultViewSettings() {
+  ViewSettings views;
+  views.fill(NeutralSettings());
+  views[size_t(View::kCockpit)] = CockpitDefaults();
+  return views;
+}
+
+std::string SerializeViews(const ViewSettings& views) {
+  std::string text;
+  for (int v = 0; v < kViewCount; ++v) {
+    const std::string body = Serialize(views[v]);
+    size_t start = 0;
+    while (start < body.size()) {
+      const size_t end = body.find('\n', start);
+      text += fmt::format("{}.{}\n", kViewKeys[v], body.substr(start, end - start));
+      start = end == std::string_view::npos ? body.size() : end + 1;
+    }
+  }
+  return text;
+}
+
+std::optional<ViewSettings> ParseViews(std::string_view text) {
+  // Each view's lines, without their prefix; lines without a known prefix are the cockpit's.
+  std::array<std::string, kViewCount> lines;
+  while (!text.empty()) {
+    const size_t end = text.find('\n');
+    std::string_view line = text.substr(0, end);
+    text = end == std::string_view::npos ? std::string_view{} : text.substr(end + 1);
+    int view = int(View::kCockpit);
+    const size_t dot = line.find('.');
+    const size_t equals = line.find('=');
+    if (dot != std::string_view::npos && (equals == std::string_view::npos || dot < equals)) {
+      std::string_view prefix = line.substr(0, dot);
+      while (!prefix.empty() && (prefix.front() == ' ' || prefix.front() == '\t')) {
+        prefix.remove_prefix(1);
+      }
+      for (int v = 0; v < kViewCount; ++v) {
+        if (prefix == kViewKeys[v]) {
+          view = v;
+          line = line.substr(dot + 1);
+          break;
+        }
+      }
+    }
+    lines[view] += line;
+    lines[view] += '\n';
+  }
+  ViewSettings views = DefaultViewSettings();
+  bool any = false;
+  for (int v = 0; v < kViewCount; ++v) {
+    if (const auto parsed = Parse(lines[v], views[v])) {
+      views[v] = *parsed;
+      any = true;
+    }
+  }
+  return any ? std::optional<ViewSettings>(views) : std::nullopt;
 }
 
 }  // namespace fm4_static_recomp::headmotion

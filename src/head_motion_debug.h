@@ -11,13 +11,14 @@ class ImGuiDialog;
 class ImGuiDrawer;
 }  // namespace rex::ui
 
-// The head motion mod in the game (Rev 1): finds the cockpit camera's motion layers after the
-// game parses Media\Camera\CameraPhysics.xml (<DriverCam>), keeps them as the file made them, and
+// The head motion mod in the game (Rev 1): finds every camera view's motion layers after the
+// game parses Media\Camera\CameraPhysics.xml (FollowCam, FollowCam2, DriverCam, Hood, BumperHigh),
+// keeps them as the file made them, and
 // writes them back as the head motion window's (backslash key) intensities make them, live. Logs
 // "Head motion" lines.
 namespace fm4_static_recomp::headmotion {
 
-// Where the window saves its intensities (head_motion.ini beside graphics.toml); loads them.
+// Where the window saves every view's settings (head_motion.ini beside graphics.toml); loads them.
 void SetSettingsPath(const std::filesystem::path& path);
 
 // From the camera physics loader's hooks: the file it opens (guest string), and each section it
@@ -32,7 +33,7 @@ void NoteCameraPhysicsSectionDone();
 void Tick();
 
 // From the layer evaluator (sub_82345D10) after it summed a camera's outputs, before it clamps
-// them: `sums` is the camera's layer vector (camera + 0x20). For the cockpit camera: the horizon
+// them: `sums` is the camera's layer vector (camera + 0x20). For each view's camera: its horizon
 // correction, from the car body's attitude.
 void OnCameraPhysicsSummed(uint32_t sums);
 

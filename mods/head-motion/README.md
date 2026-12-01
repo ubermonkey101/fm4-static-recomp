@@ -73,6 +73,11 @@ range-access query reports reserved pages as readable, and reading one crashed t
 
 ## The window
 
+One tab per camera view (cockpit, hood, bumper, near and far chase), each with every setting below;
+"Save all views" writes them to `head_motion.ini` (`<view>.<setting>` lines; a file from before
+views is the cockpit's). The cockpit starts as tuned on the test PC (`CockpitDefaults()`), the other
+views neutral (the game's own feel); "Copy the cockpit's settings" copies it into another view.
+
 - **Muscle** (large-scale corrections, the head's mass held by the neck: acceleration, braking,
   cornering, body lean) and **Brain** (processed corrections to quick disturbances: surface bumps,
   road bumpiness, high-speed shake, slip, collisions) each have a strength, a sluggishness (the

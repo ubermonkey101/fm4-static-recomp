@@ -303,3 +303,54 @@ TEST_CASE("Body rows give back their attitude", "[head_motion]") {
   CHECK(a.roll == Approx(-0.2f));
 }
 
+
+TEST_CASE("Each view has its own settings; the cockpit starts tuned, the rest neutral",
+          "[head_motion]") {
+  const ViewSettings defaults = DefaultViewSettings();
+  CHECK(defaults[size_t(View::kCockpit)] == CockpitDefaults());
+  CHECK(defaults[size_t(View::kCockpit)].enabled);
+  CHECK(defaults[size_t(View::kCockpit)].horizon == Approx(0.55f));
+  for (View view : {View::kChase, View::kChaseNear, View::kHood, View::kBumper}) {
+    const Settings& s = defaults[size_t(view)];
+    CHECK(s == NeutralSettings());
+    CHECK(s.horizon == 0);
+    CHECK(s.group[0].sluggishness == 1);
+    CHECK(s.group[1].sluggishness == 1);
+  }
+  // Neutral leaves a layer as the file has it, springs too.
+  Layer roll = MakeLayer(kGsLateral, kCarYprOffset, 0, 1);
+  roll.param = {0.8f, 0, -3, 0};
+  roll.sprung = true;
+  roll.spring_k = 485;
+  const Layer applied = Apply(roll, NeutralSettings());
+  CHECK(applied.param == roll.param);
+  CHECK(applied.spring_k == Approx(485));
+  CHECK(std::string(ViewKey(View::kHood)) == "hood");
+  CHECK(std::string(ViewLabel(View::kCockpit)) == "Cockpit");
+}
+
+TEST_CASE("View settings survive a save and load", "[head_motion]") {
+  ViewSettings views = DefaultViewSettings();
+  views[size_t(View::kHood)].master = 2.5f;
+  views[size_t(View::kHood)].horizon = 1;
+  views[size_t(View::kChase)].enabled = false;
+  views[size_t(View::kBumper)].group[1].rotation = {-1, 0.5f, 2};
+  const std::string text = SerializeViews(views);
+  CHECK(text.find("hood.master = 2.500") != std::string::npos);
+  CHECK(text.find("cockpit.horizon = 0.550") != std::string::npos);
+  const auto loaded = ParseViews(text);
+  REQUIRE(loaded);
+  CHECK(*loaded == views);
+}
+
+TEST_CASE("A settings file from before views is the cockpit's", "[head_motion]") {
+  const auto loaded = ParseViews("master = 1.5\nhorizon = 0.3\nhood.master = 2\n");
+  REQUIRE(loaded);
+  CHECK((*loaded)[size_t(View::kCockpit)].master == Approx(1.5f));
+  CHECK((*loaded)[size_t(View::kCockpit)].horizon == Approx(0.3f));
+  // What the old file does not say keeps the cockpit's defaults.
+  CHECK((*loaded)[size_t(View::kCockpit)].bump_low_speed == Approx(0.49f));
+  CHECK((*loaded)[size_t(View::kHood)].master == Approx(2));
+  CHECK((*loaded)[size_t(View::kChase)] == NeutralSettings());
+  CHECK_FALSE(ParseViews("nothing\n"));
+}

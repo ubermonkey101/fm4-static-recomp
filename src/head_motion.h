@@ -8,9 +8,9 @@
 #include <string>
 #include <string_view>
 
-// The head motion mod's logic (no game or UI code): the cockpit camera's motion layers as the
-// game parsed them from <DriverCam> in Media\Camera\CameraPhysics.xml, what each one reacts to,
-// and the intensities the head motion window (backslash) applies to them live.
+// The head motion mod's logic (no game or UI code): each camera view's motion layers as the game
+// parsed them from Media\Camera\CameraPhysics.xml, what each one reacts to, and the settings the
+// head motion window (backslash) applies to them live, per view.
 namespace fm4_static_recomp::headmotion {
 
 // The game's enum values (its name tables at 0x82056CF0, 0x82056E40, 0x82056DF0, 0x82056E18).
@@ -171,9 +171,29 @@ Attitude AttitudeFromRows(const std::array<float, 3>& right, const std::array<fl
 // world goes away: the car's attitude plus the head's own pitch and roll from the layers.
 Attitude HorizonCorrection(const Attitude& car, const Attitude& head, float amount);
 
-// One "key = value" per line; Parse skips unknown keys, clamps values and keeps defaults for
-// what is missing. Nothing parseable gives std::nullopt.
+// One "key = value" per line; Parse skips unknown keys, clamps values and keeps `base` for what is
+// missing. Nothing parseable gives std::nullopt.
 std::string Serialize(const Settings& settings);
-std::optional<Settings> Parse(std::string_view text);
+std::optional<Settings> Parse(std::string_view text, const Settings& base = Settings{});
+
+// The camera views, in the order of the game's camera physics sections (its table at 0x82D70F38:
+// FollowCam, FollowCam2, DriverCam, Hood, BumperHigh). Each has its own settings.
+enum class View { kChase, kChaseNear, kCockpit, kHood, kBumper };
+inline constexpr int kViewCount = 5;
+const char* ViewKey(View view);    // the settings file's prefix: "cockpit", "hood", ...
+const char* ViewLabel(View view);  // the window's tab
+using ViewSettings = std::array<Settings, kViewCount>;
+
+// The mod's defaults: the cockpit as tuned on the test PC; the other views neutral (every
+// multiplier 1, the camera file's springs, no horizon correction: the game's own feel).
+Settings CockpitDefaults();
+Settings NeutralSettings();
+ViewSettings DefaultViewSettings();
+
+// Every view's settings, each line prefixed "<view>." ("cockpit.master = 1.000"). Parsing keeps
+// each view's default for what is missing; lines without a view prefix (the settings file before
+// views) belong to the cockpit. Nothing parseable gives std::nullopt.
+std::string SerializeViews(const ViewSettings& views);
+std::optional<ViewSettings> ParseViews(std::string_view text);
 
 }  // namespace fm4_static_recomp::headmotion
