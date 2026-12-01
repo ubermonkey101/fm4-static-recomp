@@ -8,13 +8,13 @@
 param(
     [string]$BaseCommit = '160ef51f716ebc6f90692d368d68f3a820fcecfe',
     [string]$BaseVersion = '0.3.3',
-    [string]$ModVersion = '1.0.0',
+    [string]$ModVersion = '1.1.0',
     [string]$Name = 'FM4-Mods',
     [string]$Title = 'FM4 mods (tonemap controls, HUD toggle)',
     # What the installer prints when it is done, one line each.
     [string[]]$Summary = @(
-        'F6: the GRAPHICS page, last row EXPOSURE (saved).',
-        'F9: the tonemap debug window (live exposure, the tonemap numbers, overrides).',
+        'F6: the GRAPHICS page, last rows EXPOSURE and CONTRAST (saved).',
+        'F9: the tonemap debug window (live exposure and contrast, the tonemap numbers, overrides).',
         "F10: compare with the game's own tonemap (on/off).",
         'Right stick click (or F8) while driving: show or hide Lap time and position (hidden at the start).'
     )

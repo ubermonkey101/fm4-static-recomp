@@ -5,12 +5,16 @@ For a launcher install of FM4 Static Recomp 0.3.3 built from a Rev 1 disc.
 
 What it adds
 - Tonemap controls
-  - F6 -> GRAPHICS -> EXPOSURE (last row): -2.0 to +2.0 stops, saved. It shifts the game's
-    own auto-exposure inside its HDR tonemap, so the game still adapts to tunnels, shade and
+  - F6 -> GRAPHICS -> EXPOSURE: -2.0 to +2.0 stops, saved. It shifts the game's own
+    auto-exposure inside its HDR tonemap, so the game still adapts to tunnels, shade and
     the cockpit and lands that much brighter or darker.
     Launch option: --fm4_exposure_offset=N (tenths of a stop, -30 to 30).
-  - F9: the tonemap debug window, mid-race too: a live exposure slider (not saved), the
-    game's tonemap numbers, and overrides of single numbers.
+  - F6 -> GRAPHICS -> CONTRAST: -50 % to +50 %, saved. It reshapes the track's own filmic
+    tonemap curve (its linear section) in the HDR pipeline: plus deepens shadows and lifts
+    highlights, minus flattens them, and middle grey stays where the game puts it.
+    Launch option: --fm4_contrast_offset=N (percent, -50 to 50).
+  - F9: the tonemap debug window, mid-race too: live exposure and contrast sliders (not
+    saved), the game's tonemap numbers, and overrides of single numbers.
   - F10: compare. Shows the game's own tonemap until pressed again (settings are kept).
 - HUD toggle
   - Lap time and position starts hidden while driving. Clicking the right stick (or F8)
