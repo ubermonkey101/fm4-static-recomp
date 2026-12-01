@@ -62,6 +62,7 @@ foreach ($file in $Manifest.files) {
     $target = Join-Path $paths.Source $file.path
     [void](New-Item -ItemType Directory -Force -Path (Split-Path $target -Parent))
     Copy-Item -LiteralPath (Join-Path $ModRoot "files\$($file.path)") -Destination $target -Force
+    Set-FreshTimestamp $target
     Write-ModLog "  $($file.path)"
 }
 [IO.File]::WriteAllText($paths.Installed, ([ordered]@{

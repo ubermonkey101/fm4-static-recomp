@@ -27,8 +27,9 @@ foreach ($file in $Manifest.files) {
         throw "$($file.path) was put back but is not the $($Manifest.base_version) original. Run the launcher's setup again."
     }
 }
-Remove-Item -LiteralPath $paths.State -Recurse -Force
+# The record and backups stay until the vanilla game has built, so a failed run can be repeated.
 if (-not (Invoke-InstallBuild $paths)) {
-    throw "The vanilla game did not build. Run the launcher's setup again, and send $($paths.Log)."
+    throw "The vanilla game did not build. Run this again; if it fails again, run the launcher's setup again, and send $($paths.Log)."
 }
+Remove-Item -LiteralPath $paths.State -Recurse -Force
 Write-ModLog 'Removed; the vanilla game is built. An EXPOSURE value saved in graphics.toml is ignored by it.'

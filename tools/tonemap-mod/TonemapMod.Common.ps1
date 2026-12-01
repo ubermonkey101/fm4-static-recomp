@@ -112,6 +112,13 @@ function Invoke-InstallBuild($Paths) {
     return $true
 }
 
+# A copied file keeps its old modified time; the build's codegen and compile steps go by those
+# times, so every file put in place is stamped now (a restored hook TOML older than the last
+# codegen would otherwise leave the mod's hooks in the generated code).
+function Set-FreshTimestamp([string]$Path) {
+    (Get-Item -LiteralPath $Path).LastWriteTime = Get-Date
+}
+
 # Puts back the files the mod replaced and removes the ones it added.
 function Restore-Vanilla($Paths) {
     foreach ($file in $script:Manifest.files) {
@@ -120,6 +127,7 @@ function Restore-Vanilla($Paths) {
             $saved = Join-Path $Paths.Backup $file.path
             if (-not (Test-Path -LiteralPath $saved)) { throw "The backup of $($file.path) is missing from $($Paths.Backup)." }
             Copy-Item -LiteralPath $saved -Destination $target -Force
+            Set-FreshTimestamp $target
         }
         elseif (Test-Path -LiteralPath $target) {
             Remove-Item -LiteralPath $target -Force
