@@ -320,14 +320,22 @@ class Fm4App final : public rex::ReXApp {
     // F10 flips between the tonemap as adjusted and the game's own, to compare.
     rex::ui::RegisterBind("bind_tonemap_compare", "F10", "Compare the tonemap with the game's",
                           [] { fm4_static_recomp::tonemapdebug::ToggleCompareWithGame(); });
-    // The head motion window (Rev 1 hooks): F7 opens and closes it, also mid-race.
-    rex::ui::RegisterBind("bind_head_motion", "F7", "Toggle the head motion window", [this] {
+    // The head motion window (Rev 1 hooks): Home opens and closes it, also mid-race (the
+    // runtime's achievements take F7). --bind_head_motion=<key> picks another key.
+    rex::ui::RegisterBind("bind_head_motion", "Home", "Toggle the head motion window", [this] {
       if (head_motion_dialog_) {
         head_motion_dialog_.reset();
       } else if (imgui_drawer()) {
         head_motion_dialog_ = fm4_static_recomp::headmotion::CreateHeadMotionDialog(imgui_drawer());
       }
     });
+    const std::string head_motion_key = rex::cvar::GetFlagByName("bind_head_motion");
+    if (rex::ui::ParseVirtualKey(head_motion_key) == rex::ui::VirtualKey::kNone) {
+      REXLOG_WARN("Head motion: bind_head_motion '{}' is not a key the runtime knows; the window "
+                  "has no key", head_motion_key);
+    } else {
+      REXLOG_INFO("Head motion: the window's key is {}", head_motion_key);
+    }
   }
 
   void OnShutdown() override {
