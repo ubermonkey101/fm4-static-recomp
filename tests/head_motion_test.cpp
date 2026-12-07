@@ -246,30 +246,84 @@ TEST_CASE("Loading clamps values, skips junk and keeps defaults", "[head_motion]
   CHECK_FALSE(Parse(""));
 }
 
-TEST_CASE("The soft suspension springs brain layers without a spring", "[head_motion]") {
-  const Spring off = SoftSuspension(0);
-  const Spring soft = SoftSuspension(1);
-  CHECK(std::sqrt(off.k) / 6.2831853f == Approx(20.0f));
-  CHECK(std::sqrt(soft.k) / 6.2831853f == Approx(1.5f));
-  CHECK(SoftSuspension(0.5f).k < off.k);
-  CHECK(SoftSuspension(0.5f).k > soft.k);
+namespace {
+
+// A car as the game holds it: the database's stock values times the mass.
+CarSuspension Car(float mass, float front_share, float spring_front, float spring_rear,
+                  float bump_front, float bump_rear) {
+  return {mass, front_share, {spring_front * mass, spring_rear * mass},
+          {bump_front * mass, bump_rear * mass}};
+}
+
+}  // namespace
+
+TEST_CASE("The car's softness comes from its springs, mass and damping", "[head_motion]") {
+  // The Abarth 500 as read from the game in a race (stock: 50.375 / 27.125 springs, 9.3 mass).
+  const auto abarth = CarSoftness({9.3f, 0.65f, {468.488f, 252.263f}, {36.3751f, 19.5867f}});
+  REQUIRE(abarth);
+  CHECK(abarth->ride_hz == Approx(0.16f * 12.45f).epsilon(0.01));
+  CHECK(abarth->value == Approx(0.645f).epsilon(0.01));
+  // A soft classic and a Le Mans prototype from the database's stock values.
+  const auto dino = CarSoftness(Car(10.79568f, 0.41f, 17.138f, 24.662f, 1.6f, 2.3f));
+  const auto prototype = CarSoftness(Car(7.5f, 0.47f, 120.4375f, 135.8125f, 12.2f, 13.8f));
+  REQUIRE(dino);
+  REQUIRE(prototype);
+  CHECK(dino->value > abarth->value);
+  CHECK(dino->value > 0.85f);
+  CHECK(prototype->value < 0.1f);
+  CHECK(dino->ride_hz < abarth->ride_hz);
+  CHECK(prototype->ride_hz > abarth->ride_hz);
+  // Less damping for the same springs: a little softer.
+  const auto floaty = CarSoftness({9.3f, 0.65f, {468.488f, 252.263f}, {20.0f, 10.0f}});
+  REQUIRE(floaty);
+  CHECK(floaty->value > abarth->value);
+  // Numbers that are not a car's.
+  CHECK_FALSE(CarSoftness({0, 0.65f, {468, 252}, {36, 19}}));
+  CHECK_FALSE(CarSoftness({9.3f, 1.5f, {468, 252}, {36, 19}}));
+  CHECK_FALSE(CarSoftness({9.3f, 0.65f, {0, 252}, {36, 19}}));
+}
+
+TEST_CASE("The brain's suspension filter: a factor, not a multiplier", "[head_motion]") {
+  CHECK(BrainFilterFactor(0.6f, 1) == Approx(0.6f));
+  CHECK(BrainFilterFactor(0.6f, 0.5f) == Approx(0.3f));
+  CHECK(BrainFilterFactor(0.8f, 2) == Approx(1));  // capped
+  CHECK(BrainFilterFactor(0.8f, 0) == 0);
+  CHECK_FALSE(BrainFilter(0));
+  CHECK_FALSE(BrainFilter(0.01f));
+  CHECK(SpringHz(BrainFilter(0.02f)->k) < 20.0f);
+  CHECK(SpringHz(BrainFilter(1)->k) == Approx(1.2f));
+  CHECK(BrainFilter(0.6f)->k < BrainFilter(0.3f)->k);  // softer car, lower cutoff
 
   Settings s;
-  const Layer road = RoadTexture();  // road bumpiness: brain, no spring
-  CHECK_FALSE(Apply(road, s).sprung);  // 0 %: as the file has it
-  s.suspension = 1;
-  const Layer applied = Apply(road, s);
-  CHECK(applied.sprung);
-  CHECK(applied.spring_k == Approx(soft.k));
-  CHECK(applied.spring_d == Approx(0.7f));
+  const float factor = 0.6f;
+  const Layer road = RoadTexture();  // road bumpiness: brain, no spring of its own
+  CHECK_FALSE(Apply(road, s, 0).sprung);  // no filter: as the file has it
+  const Layer filtered = Apply(road, s, factor);
+  CHECK(filtered.sprung);
+  CHECK(filtered.spring_k == Approx(BrainFilter(factor)->k));
+  CHECK(filtered.spring_d == Approx(0.7f));
+  CHECK(filtered.param == road.param);  // smoothed, not scaled
 
-  Layer side = MakeLayer(kGsLateral, kCarXyzOffset, 0, 1);  // cornering: muscle
-  CHECK_FALSE(Apply(side, s).sprung);
-  Layer slip = MakeLayer(10, kCameraYprOffset, -2, 2);  // brain, with its own spring
+  // A brain layer with a stiffer spring of its own gets the filter's softer one.
+  Layer slip = MakeLayer(10, kCameraYprOffset, -2, 2);
   slip.sprung = true;
-  slip.spring_k = 750;
+  slip.spring_k = 20000;
   slip.spring_d = 0.46f;
-  CHECK(Apply(slip, s).spring_d == Approx(0.46f));
+  const Layer slip_filtered = Apply(slip, s, factor);
+  CHECK(slip_filtered.spring_k == Approx(BrainFilter(factor)->k));
+  CHECK(slip_filtered.spring_d == Approx(0.46f));
+  // ... and keeps its own when that is already softer.
+  slip.spring_k = 10;
+  CHECK(Apply(slip, s, factor).spring_k < BrainFilter(factor)->k);
+
+  // The muscles are never filtered.
+  Layer side = MakeLayer(kGsLateral, kCarXyzOffset, 0, 1);
+  CHECK_FALSE(Apply(side, s, 1).sprung);
+  Layer braking = MakeLayer(kGsLongitudinal, kCarXyzOffset, -1.5f, 0);
+  braking.sprung = true;
+  braking.spring_k = 50000;
+  s.group[size_t(Group::kMuscle)].sluggishness = 1;
+  CHECK(Apply(braking, s, 1).spring_k == Approx(50000));
 }
 
 TEST_CASE("The horizon follows with the muscles' sluggishness", "[head_motion]") {

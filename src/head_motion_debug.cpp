@@ -130,6 +130,15 @@ struct HorizonShown {
 };
 std::array<HorizonShown, kViewCount> g_shown;
 
+// The car being driven: its suspension softness (read about twice a second on the game thread),
+// what the window shows of it, and a version the tick re-applies the layers on.
+struct CarShown {
+  std::atomic<bool> valid{false};
+  std::atomic<float> softness{0}, ride_hz{0}, mass{0}, spring_front{0}, spring_rear{0};
+};
+CarShown g_car;
+std::atomic<uint64_t> g_softness_version{0};
+
 // The summed outputs (sub_82345D10's struct, the camera's +0x20): yaw, pitch, roll (radians) of
 // the car-space rotation at +0x10 and the camera-space rotation at +0x30.
 constexpr uint32_t kCarYpr = 0x10, kCameraYpr = 0x30;
@@ -311,6 +320,8 @@ void NoteCameraPhysicsSectionDone() {
 
 void Tick() {
   static uint64_t applied_version = 0;
+  static uint64_t applied_softness = 0;
+  const uint64_t softness_version = g_softness_version.load(std::memory_order_acquire);
   const std::lock_guard lock(g_mutex);
   bool captured = false;
   for (int v = 0; v < kViewCount; ++v) {
@@ -336,9 +347,12 @@ void Tick() {
       REXLOG_ERROR("Head motion: could not save {}", g_settings_path.string());
     }
   }
-  if (!captured && applied_version == g_settings_version) {
+  if (!captured && applied_version == g_settings_version && applied_softness == softness_version) {
     return;
   }
+  applied_softness = softness_version;
+  const float softness =
+      g_car.valid.load(std::memory_order_relaxed) ? g_car.softness.load(std::memory_order_relaxed) : 0;
   const bool sans = g_file_name.find("SansEffects") != std::string::npos;
   const VanillaLayers& vanilla = sans ? g_vanilla_sans : g_vanilla_main;
   for (int v = 0; v < kViewCount; ++v) {
@@ -352,7 +366,7 @@ void Tick() {
     }
     for (size_t i = 0; i < layers.file.size(); ++i) {
       if (on) {
-        layers.applied[i] = Apply(layers.file[i], s);
+        layers.applied[i] = Apply(layers.file[i], s, BrainFilterFactor(softness, s.suspension));
       } else if (vanilla[v].empty()) {
         layers.applied[i] = layers.file[i];
       } else {
@@ -388,18 +402,85 @@ constexpr uint32_t kBodyRows = 0x10;
 // right side down.
 constexpr float kPitchSign = -1, kRollSign = -1;
 
-// The car's attitude, if the chain from the camera reads.
-std::optional<Attitude> CarAttitude(uint32_t camera) {
+// The car body behind a camera, if the chain reads.
+std::optional<uint32_t> CarBody(uint32_t camera) {
   if (!Readable(camera + kCameraCar, 4)) return std::nullopt;
   const uint32_t target = LoadU32(camera + kCameraCar);
   if (!Readable(target + kTargetCar, 4)) return std::nullopt;
   const uint32_t car = LoadU32(target + kTargetCar);
   if (car < kCarBody) return std::nullopt;
-  const uint32_t rows_at = car - kCarBody + kBodyRows;
+  return car - kCarBody;
+}
+
+// The car's attitude, if the chain from the camera reads.
+std::optional<Attitude> CarAttitude(uint32_t camera) {
+  const auto body = CarBody(camera);
+  if (!body) return std::nullopt;
+  const uint32_t rows_at = *body + kBodyRows;
   if (!Readable(rows_at, 48)) return std::nullopt;
   const auto rows = ReadRotation(rows_at);
   if (!rows) return std::nullopt;
   return AttitudeFromRows((*rows)[0], (*rows)[1], (*rows)[2]);
+}
+
+// The car's suspension in its body (Rev 1; found against the game database's stock values for
+// the Abarth 500): the mass (the database's CurbWeight) at +0xD0, the front weight share at
+// +0x15B8, and four wheel blocks 0x420 apart (front left, front right, rear left, rear right)
+// holding the spring rate at +0x1B5C and the bump damping at +0x1B60, both times the mass, so
+// tuning and upgrades count.
+constexpr uint32_t kBodyMass = 0xD0, kBodyFrontShare = 0x15B8;
+constexpr uint32_t kWheelSpring = 0x1B5C, kWheelBump = 0x1B60, kWheelStride = 0x420;
+
+std::optional<CarSuspension> ReadSuspension(uint32_t camera) {
+  const auto body = CarBody(camera);
+  if (!body || !Readable(*body, kWheelSpring + 4 * kWheelStride)) return std::nullopt;
+  CarSuspension car;
+  car.mass = LoadF32(*body + kBodyMass);
+  car.front_share = LoadF32(*body + kBodyFrontShare);
+  for (int axle = 0; axle < 2; ++axle) {
+    for (int side = 0; side < 2; ++side) {
+      const uint32_t wheel = *body + uint32_t(axle * 2 + side) * kWheelStride;
+      car.spring[axle] += LoadF32(wheel + kWheelSpring) / 2;
+      car.bump[axle] += LoadF32(wheel + kWheelBump) / 2;
+    }
+  }
+  return car;
+}
+
+// About twice a second: the car's softness, for the window and the brain's filter; a change the
+// tick should apply bumps g_softness_version.
+void ReadCarSoftness(uint32_t camera) {
+  static auto last = std::chrono::steady_clock::time_point{};
+  static float applied = -1;
+  const auto now = std::chrono::steady_clock::now();
+  if (now - last < std::chrono::milliseconds(500)) return;
+  last = now;
+  const auto car = ReadSuspension(camera);
+  const auto softness = car ? CarSoftness(*car) : std::nullopt;
+  const bool valid = softness.has_value();
+  if (valid != g_car.valid.load(std::memory_order_relaxed) ||
+      (valid && std::abs(softness->value - applied) > 0.01f)) {
+    if (valid) {
+      REXLOG_INFO("Head motion: car softness {:.0f} % (ride ~{:.2f} Hz; springs {:.1f} / {:.1f}, "
+                  "bump {:.2f} / {:.2f}, mass {:.0f} kg, front {:.0f} %)",
+                  softness->value * 100, softness->ride_hz, car->spring[0] / car->mass,
+                  car->spring[1] / car->mass, car->bump[0] / car->mass, car->bump[1] / car->mass,
+                  car->mass * 100, car->front_share * 100);
+      applied = softness->value;
+    } else {
+      REXLOG_INFO("Head motion: no car suspension to read; the brain is not filtered");
+      applied = -1;
+    }
+    g_car.valid.store(valid, std::memory_order_relaxed);
+    if (valid) {
+      g_car.softness.store(softness->value, std::memory_order_relaxed);
+      g_car.ride_hz.store(softness->ride_hz, std::memory_order_relaxed);
+      g_car.mass.store(car->mass * 100, std::memory_order_relaxed);
+      g_car.spring_front.store(car->spring[0] / car->mass, std::memory_order_relaxed);
+      g_car.spring_rear.store(car->spring[1] / car->mass, std::memory_order_relaxed);
+    }
+    g_softness_version.fetch_add(1, std::memory_order_release);
+  }
 }
 
 // A view's horizon state, on the game thread.
@@ -424,6 +505,7 @@ void OnCameraPhysicsSummed(uint32_t sums) {
   const auto now = std::chrono::steady_clock::now();
   const float seconds = std::min(0.1f, std::chrono::duration<float>(now - h.last_frame).count());
   h.last_frame = now;
+  ReadCarSoftness(sums - kCameraFromSums);
 
   const float amount = g_horizon[view].load(std::memory_order_relaxed);
   if (amount <= 0 && std::abs(h.smoothed.pitch) < 1e-6f && std::abs(h.smoothed.roll) < 1e-6f) {
@@ -592,21 +674,35 @@ class HeadMotionDialog final : public rex::ui::ImGuiDialog {
     ImGui::PushID("suspension");
     ImGui::SetNextItemWidth(300);
     float percent = s.suspension * 100.0f;
-    if (ImGui::SliderFloat("Soft suspension", &percent, 0, 100, "%.0f %%")) {
-      s.suspension = std::clamp(percent / 100.0f, 0.0f, 1.0f);
+    if (ImGui::SliderFloat("Suspension smoothing", &percent, 0, kSuspensionMax * 100, "%.0f %%")) {
+      s.suspension = std::clamp(percent / 100.0f, 0.0f, kSuspensionMax);
     }
     if (ImGui::IsItemHovered()) {
-      const Spring spring = SoftSuspension(s.suspension);
-      ImGui::SetTooltip("How much a soft suspension smooths this group's quick motion (bumps,\n"
-                        "road, shake: its layers without a spring of their own).\n"
-                        "0 %% raw; 100 %% through a soft spring. Now: %.1f Hz.",
-                        std::sqrt(spring.k) / 6.2831853f);
+      ImGui::SetTooltip("How much the car's own suspension smooths the brain's movements:\n"
+                        "a soft road car filters the bumps far more than a stiff race car.\n"
+                        "The filter factor is the car's softness times this; 100 %% takes the\n"
+                        "car as it is, 0 %% filters nothing. The muscles are never filtered.");
     }
     ImGui::SameLine();
-    if (ImGui::SmallButton("0")) {
-      s.suspension = 0;
+    if (ImGui::SmallButton("100")) {
+      s.suspension = 1;
     }
     ImGui::PopID();
+    if (!g_car.valid.load(std::memory_order_relaxed)) {
+      ImGui::TextColored(ImVec4(1, 0.8f, 0.2f, 1), "Car softness: no car yet (start driving).");
+      return;
+    }
+    const float softness = g_car.softness.load(std::memory_order_relaxed);
+    ImGui::TextDisabled("Car softness %.0f %% (ride ~%.1f Hz; springs %.1f / %.1f; %.0f kg)",
+                        softness * 100, g_car.ride_hz.load(), g_car.spring_front.load(),
+                        g_car.spring_rear.load(), g_car.mass.load());
+    const float factor = BrainFilterFactor(softness, s.suspension);
+    if (const auto filter = BrainFilter(factor)) {
+      ImGui::TextDisabled("Brain filter: factor %.2f, smoothing above ~%.1f Hz", factor,
+                          SpringHz(filter->k));
+    } else {
+      ImGui::TextDisabled("Brain filter: off (factor %.2f)", factor);
+    }
   }
 
   // One group: strength, sluggishness, its own movement and rotation axes, the sources it

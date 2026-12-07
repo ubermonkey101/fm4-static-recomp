@@ -93,8 +93,17 @@ other views neutral (the game's own feel); "Copy the cockpit's settings" copies 
   the car body's attitude (above) and cancels that share of the car's pitch and roll plus the
   head's. Nothing to calibrate. Tested: at 100 %, the head forced to +20 degrees of pitch, then
   of roll, left the view level.
-- **Soft suspension** (brain): how much a soft spring (20 Hz at 0 %, 1.5 Hz at 100 %) smooths the
-  brain group's quick motion, its layers without a spring of their own (bumps, road, shake).
+- **Suspension smoothing** (brain, 0-200 %, 100 % on the cockpit): a smoothing filter on the brain
+  group's movements only, never the muscles'. Its factor is the car's softness times the setting:
+  a spring from 20 Hz (factor 0, nothing filtered) down to 1.2 Hz (factor 1); a brain layer with a
+  spring of its own keeps the softer one. The window shows the car's softness, its ride frequency,
+  springs and mass, and the filter.
+  The softness is read live from the car being driven, tuning and upgrades included: its body's
+  mass (+0xD0, the database's CurbWeight), front weight share (+0x15B8) and per wheel (four blocks
+  0x420 apart) the spring rate (+0x1B5C) and bump damping (+0x1B60), both stored times the mass. 85 %
+  of it is the ride frequency (sqrt of spring over each axle's weight share, on a log scale from
+  the softest stock cars in the game's database, index 9.1, to the stiffest, 22.6), 15 % the
+  damping against it. A stock Abarth 500: 65 %, ride ~2 Hz, filter ~3.3 Hz.
 - What the head reacts to (per source), and road bumpiness at low and high speed.
 
 ## Presets

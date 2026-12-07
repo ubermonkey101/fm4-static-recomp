@@ -125,8 +125,8 @@ struct Settings {
   // Muscle: how much the view levels itself to the horizon (roll and pitch against the world),
   // 0 to 1; at 1 it stays locked to the horizon. It follows the muscles' sluggishness.
   float horizon = 0.0f;
-  // Brain: how much a soft suspension smooths the brain group's quick motion (bumps, road, shake:
-  // its layers without a spring of their own), 0 to 1: 0 raw, 1 through a soft spring.
+  // Brain: how much the car's own suspension softness smooths the brain group's movements, 0 to
+  // 2 (1 = as the car's softness says; see BrainFilterFactor). Never the muscles'.
   float suspension = 0.0f;
   // Road bumpiness against speed: the multiplier at kBumpLowMph and below, at kBumpHighMph and
   // above, blended in between.
@@ -140,20 +140,44 @@ inline constexpr float kBumpHighMph = 140.0f;
 inline constexpr float kMultiplierMax = 5.0f;
 inline constexpr float kSluggishnessMin = 0.25f, kSluggishnessMax = 4.0f;
 
-// The soft suspension's spring at `amount` (0..1): from 20 Hz (barely any smoothing) down to
-// 1.5 Hz, logarithmically; damping 0.7 of critical.
+inline constexpr float kSuspensionMax = 2.0f;
+
+// The car's suspension as the game holds it for the car being driven (its body: mass, front
+// weight share, and per axle the spring rate and bump damping, both stored times the mass).
+struct CarSuspension {
+  float mass = 0;         // the database's CurbWeight units (hundreds of kg)
+  float front_share = 0;  // of the weight, 0..1
+  std::array<float, 2> spring{};  // front, rear
+  std::array<float, 2> bump{};
+};
+// How soft the car rides, 0 (a stiff race car) to 1 (the softest road cars), from its ride
+// frequency (spring over the mass on each axle; 85 %, on a log scale between the stiffest and
+// softest stock cars in the game's database) and its damping against that (15 %: less damping,
+// more float). Also an estimate of the ride frequency in Hz. std::nullopt when the numbers are
+// not a car's.
+struct Softness {
+  float value = 0;
+  float ride_hz = 0;
+};
+std::optional<Softness> CarSoftness(const CarSuspension& car);
+
+// The brain's suspension filter: softness times the setting (0..2), 0..1. At 0 nothing is
+// filtered; up to 1 the brain's layers go through a spring from 20 Hz down to 1.2 Hz
+// (logarithmically), damping 0.7 of critical; a layer with a spring of its own keeps the softer.
+float BrainFilterFactor(float softness, float amount);
 struct Spring {
-  float k = 0;
+  float k = 0;  // stiffness: the angular frequency squared
   float d = 0;
 };
-Spring SoftSuspension(float amount);
+std::optional<Spring> BrainFilter(float factor);  // std::nullopt below a factor of 0.02
+float SpringHz(float k);
 
 // The layer as the settings make it from its file values: param scaled by master, its source,
 // and its source's group's strength and axis (movement or rotation, by the output); its spring
-// (sprung offsets and impulses) by that group's sluggishness; a brain layer without a spring gets
-// the soft suspension's; road bumpiness's curve by speed. Types and everything else stay. A
-// disabled layer or a kOther one comes back unchanged.
-Layer Apply(const Layer& file, const Settings& settings);
+// (sprung offsets and impulses) by that group's sluggishness; a brain layer through the brain's
+// suspension filter (`filter_factor`, BrainFilterFactor); road bumpiness's curve by speed. Types
+// and everything else stay. A disabled layer or a kOther one comes back unchanged.
+Layer Apply(const Layer& file, const Settings& settings, float filter_factor = 0);
 
 // How far (0..1) the smoothed horizon correction moves toward its target in `seconds`, following
 // the muscles' sluggishness (a time constant of 0.15 s at 1).

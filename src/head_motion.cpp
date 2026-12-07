@@ -140,19 +140,62 @@ Source Classify(const Layer& layer) {
   return Source::kOther;
 }
 
-Spring SoftSuspension(float amount) {
-  constexpr float kFrom = 20.0f, kTo = 1.5f, kTwoPi = 6.2831853f;
-  const float hz = kFrom * std::pow(kTo / kFrom, std::clamp(amount, 0.0f, 1.0f));
-  const float omega = kTwoPi * hz;
-  return {omega * omega, 0.7f};
+namespace {
+constexpr float kTwoPi = 6.2831853f;
+// The ride index (the mean over both axles of sqrt(spring / the axle's share of the weight), in
+// the database's units) of the softest and stiffest stock cars in the game's database: about the
+// 5th percentile (classic road cars, 9.1) and the maximum (Le Mans prototypes, 22.6).
+constexpr float kSoftestRide = 9.1f, kStiffestRide = 22.6f;
+// Damping per sqrt(spring x weight share): the stock cars' 5th and 95th percentiles.
+constexpr float kLeastDamped = 0.83f, kMostDamped = 1.16f;
+// Hz per ride index, so that a stock hot hatch (index 12.45) rides at about 2 Hz.
+constexpr float kRideHz = 0.16f;
+}  // namespace
+
+std::optional<Softness> CarSoftness(const CarSuspension& car) {
+  const float share[2] = {car.front_share / 2, (1 - car.front_share) / 2};  // one wheel's
+  if (!(car.mass > 2 && car.mass < 60) || !(car.front_share > 0.2f && car.front_share < 0.8f)) {
+    return std::nullopt;
+  }
+  float ride = 0, damping = 0;
+  for (int axle = 0; axle < 2; ++axle) {
+    const float spring = car.spring[axle] / car.mass;  // the database's units
+    const float bump = car.bump[axle] / car.mass;
+    if (!(spring > 1 && spring < 1000) || !(bump >= 0 && bump < 1000)) {
+      return std::nullopt;
+    }
+    ride += std::sqrt(spring / share[axle]) / 2;
+    damping += bump / std::sqrt(spring * share[axle]) / 2;
+  }
+  const float by_ride = std::clamp(std::log(kStiffestRide / ride) / std::log(kStiffestRide / kSoftestRide),
+                                   0.0f, 1.0f);
+  const float by_damping =
+      std::clamp((kMostDamped - damping) / (kMostDamped - kLeastDamped), 0.0f, 1.0f);
+  return Softness{0.85f * by_ride + 0.15f * by_damping, kRideHz * ride};
 }
+
+float BrainFilterFactor(float softness, float amount) {
+  return std::clamp(softness * std::clamp(amount, 0.0f, kSuspensionMax), 0.0f, 1.0f);
+}
+
+std::optional<Spring> BrainFilter(float factor) {
+  if (!(factor >= 0.02f)) {
+    return std::nullopt;
+  }
+  constexpr float kFrom = 20.0f, kTo = 1.2f;
+  const float hz = kFrom * std::pow(kTo / kFrom, std::clamp(factor, 0.0f, 1.0f));
+  const float omega = kTwoPi * hz;
+  return Spring{omega * omega, 0.7f};
+}
+
+float SpringHz(float k) { return k > 0 ? std::sqrt(k) / kTwoPi : 0.0f; }
 
 float HorizonFollow(float seconds, float sluggishness) {
   const float tau = 0.15f * std::clamp(sluggishness, kSluggishnessMin, kSluggishnessMax);
   return seconds <= 0 ? 0.0f : 1.0f - std::exp(-seconds / tau);
 }
 
-Layer Apply(const Layer& file, const Settings& settings) {
+Layer Apply(const Layer& file, const Settings& settings, float filter_factor) {
   const Source source = Classify(file);
   if (!settings.enabled || !file.enabled || source == Source::kOther) {
     return file;
@@ -166,14 +209,23 @@ Layer Apply(const Layer& file, const Settings& settings) {
     layer.param[i] = file.param[i] * scale * axes[i];
   }
   // A spring's response time goes with 1 / sqrt(stiffness): sluggishness s takes stiffness / s^2.
-  if (file.sprung || IsImpulseOutput(file.output)) {
+  const bool has_spring = file.sprung || IsImpulseOutput(file.output);
+  if (has_spring) {
     const float s = std::clamp(group.sluggishness, kSluggishnessMin, kSluggishnessMax);
     layer.spring_k = file.spring_k / (s * s);
-  } else if (settings.source_group[size_t(source)] == Group::kBrain && settings.suspension > 0) {
-    const Spring spring = SoftSuspension(settings.suspension);
-    layer.sprung = true;
-    layer.spring_k = spring.k;
-    layer.spring_d = spring.d;
+  }
+  // The brain's suspension filter: a layer without a spring gets the filter's; one with its own
+  // keeps the softer of the two. The muscles' layers are never filtered.
+  if (settings.source_group[size_t(source)] == Group::kBrain) {
+    if (const auto filter = BrainFilter(filter_factor)) {
+      if (!has_spring) {
+        layer.sprung = true;
+        layer.spring_k = filter->k;
+        layer.spring_d = filter->d;
+      } else if (filter->k < layer.spring_k) {
+        layer.spring_k = filter->k;
+      }
+    }
   }
   if (source == Source::kRoadBumpiness) {
     for (int i = 0; i < CurvePoints(file); ++i) {
@@ -245,7 +297,7 @@ std::optional<Settings> Parse(std::string_view text, const Settings& base) {
     } else if (key == "horizon") {
       set(s.horizon, 0, 1);
     } else if (key == "suspension") {
-      set(s.suspension, 0, 1);
+      set(s.suspension, 0, kSuspensionMax);
     } else if (key == "bump_low_speed") {
       set(s.bump_low_speed, 0, kMultiplierMax);
     } else if (key == "bump_high_speed") {
@@ -309,6 +361,7 @@ Settings CockpitDefaults() {
   GroupSettings& brain = s.group[size_t(Group::kBrain)];
   brain = {0.99f, 0.75f, {1.0f, 1.0f, 1.01f}, {3.0f, 0.68f, 3.0f}};
   s.horizon = 0.55f;
+  s.suspension = 1.0f;  // the brain smoothed as the car's suspension says
   s.bump_low_speed = 0.49f;
   s.bump_high_speed = 0.79f;
   return s;
