@@ -257,7 +257,8 @@ std::string Serialize(const Settings& s) {
     }
   }
   text += fmt::format(
-      "horizon = {:.3f}\nsuspension = {:.3f}\nbump_low_speed = {:.3f}\nbump_high_speed = {:.3f}\n",
+      "horizon = {:.3f}\nsuspension_smoothing = {:.3f}\nbump_low_speed = {:.3f}\n"
+      "bump_high_speed = {:.3f}\n",
       s.horizon, s.suspension, s.bump_low_speed, s.bump_high_speed);
   return text;
 }
@@ -296,7 +297,7 @@ std::optional<Settings> Parse(std::string_view text, const Settings& base) {
       set(s.master, 0, kMultiplierMax);
     } else if (key == "horizon") {
       set(s.horizon, 0, 1);
-    } else if (key == "suspension") {
+    } else if (key == "suspension_smoothing") {  // "suspension" meant a fixed spring before
       set(s.suspension, 0, kSuspensionMax);
     } else if (key == "bump_low_speed") {
       set(s.bump_low_speed, 0, kMultiplierMax);

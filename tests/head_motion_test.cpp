@@ -493,3 +493,16 @@ TEST_CASE("The global switch is saved and read", "[head_motion]") {
   REQUIRE(views);
   CHECK(*views == DefaultViewSettings());
 }
+
+TEST_CASE("The old fixed suspension setting is not read as the new smoothing", "[head_motion]") {
+  const auto views = ParseViews("cockpit.suspension = 0.000\nhood.suspension = 0.500\n");
+  // Nothing parseable for the new setting: the defaults stand.
+  CHECK_FALSE(views);
+  const auto mixed = ParseViews("cockpit.master = 1\ncockpit.suspension = 0\n");
+  REQUIRE(mixed);
+  CHECK((*mixed)[size_t(View::kCockpit)].suspension == Approx(1));
+  CHECK((*mixed)[size_t(View::kHood)].suspension == 0);
+  const auto saved = ParseViews("cockpit.suspension_smoothing = 0.4\n");
+  REQUIRE(saved);
+  CHECK((*saved)[size_t(View::kCockpit)].suspension == Approx(0.4f));
+}
