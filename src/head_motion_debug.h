@@ -20,6 +20,10 @@ namespace fm4_static_recomp::headmotion {
 
 // Where the window saves every view's settings (head_motion.ini beside graphics.toml); loads them.
 void SetSettingsPath(const std::filesystem::path& path);
+// Reads the game's own camera layers (Media\Camera: the CameraPhysics.xml the installer kept as
+// .head-motion-original, else CameraPhysics.xml; and CameraPhysicsSansEffects.xml): what a view
+// that is off gets back.
+void SetGameFolder(const std::filesystem::path& game);
 
 // From the camera physics loader's hooks: the file it opens (guest string), and each section it
 // parses (the section's layer vector, its index in FollowCam, FollowCam2, DriverCam, ...), then

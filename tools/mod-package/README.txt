@@ -27,9 +27,10 @@ What it adds
   - Backslash (\): the head motion window, also mid-race, with the mouse pointer shown. A tab
     per camera view (cockpit, hood, bumper, chase), each with Muscle and Brain groups
     (strength, sluggishness, movement and rotation axes, what they react to), horizon
-    correction, soft suspension and road bumpiness against speed. "Save all views" keeps them
-    in data\config\head_motion.ini. The cockpit starts tuned; the other views start as the
-    game has them.
+    correction, soft suspension and road bumpiness against speed, under a switch for the
+    whole mod. Changes save themselves to data\config\head_motion.ini. Off (a view's switch
+    or the mod's) gives the game's own camera. The cockpit starts tuned; the other views
+    start as the game has them.
     Launch option --bind_head_motion=<key> picks another key.
   - Needs Python 3 on PATH for the install (it generates the camera file).
 

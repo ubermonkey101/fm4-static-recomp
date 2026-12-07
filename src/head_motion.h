@@ -7,6 +7,7 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <vector>
 
 // The head motion mod's logic (no game or UI code): each camera view's motion layers as the game
 // parsed them from Media\Camera\CameraPhysics.xml, what each one reacts to, and the settings the
@@ -195,5 +196,22 @@ ViewSettings DefaultViewSettings();
 // views) belong to the cockpit. Nothing parseable gives std::nullopt.
 std::string SerializeViews(const ViewSettings& views);
 std::optional<ViewSettings> ParseViews(std::string_view text);
+
+// The global switch ("global.enabled = 0|1" in the same file; on when missing). Off puts every
+// view back to the game's own camera.
+std::string SerializeGlobalEnabled(bool enabled);
+bool ParseGlobalEnabled(std::string_view text);
+
+// The game's own camera layers, per view, from a CameraPhysics.xml (the installer keeps the game's
+// as CameraPhysics.xml.head-motion-original beside the tuned one): what the mod writes back when a
+// view is off. Only the fields Apply and the off state write are read, with the input and output
+// types to check them against. Missing sections are empty.
+using VanillaLayers = std::array<std::vector<Layer>, kViewCount>;
+VanillaLayers ParseCameraPhysics(std::string_view xml);
+
+// A layer as the game's own file has it: `original`'s values where its types match the layer's
+// (the installed file kept the game's layers in place and appended its own), else the installed
+// file's; a layer the game's file does not have (one the tuned file added) is disabled.
+Layer Vanilla(const Layer& file, const Layer* original);
 
 }  // namespace fm4_static_recomp::headmotion

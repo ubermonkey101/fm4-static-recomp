@@ -88,13 +88,23 @@ void WriteLayer(uint32_t at, const Layer& layer) {
   StoreF32(at + offset::kSpringK, layer.spring_k);
   StoreF32(at + offset::kSpringD, layer.spring_d);
   *Guest(at + offset::kSprung) = layer.sprung ? 1 : 0;
+  // The evaluator skips a disabled layer (sub_82345D10: lbz +0x40); off disables the tuned file's
+  // own layers.
+  *Guest(at + offset::kEnabled) = layer.enabled ? 1 : 0;
 }
 
 std::mutex g_mutex;
 ViewSettings g_settings = DefaultViewSettings();  // what the window set, per view
+bool g_global_enabled = true;                     // the window's switch for every view
 uint64_t g_settings_version = 1;
+uint64_t g_saved_version = 1;                     // what the settings file holds
+std::chrono::steady_clock::time_point g_changed;  // the window's last change
 std::filesystem::path g_settings_path;
 std::string g_file_name;
+// The game's own camera layers (the camera file the installer kept, and the one without effects),
+// written back when a view is off.
+VanillaLayers g_vanilla_main, g_vanilla_sans;
+bool g_vanilla_logged = false;
 
 // Each view's layers: as the game parsed them, as last written, and where they are.
 struct ViewLayers {
@@ -248,9 +258,11 @@ void SetSettingsPath(const std::filesystem::path& path) {
     REXLOG_INFO("Head motion: no saved settings at {}; the mod's defaults", path.string());
     return;
   }
+  g_global_enabled = ParseGlobalEnabled(*text);
   if (const auto parsed = ParseViews(*text)) {
     g_settings = *parsed;
     ++g_settings_version;
+    g_saved_version = g_settings_version;
     for (int v = 0; v < kViewCount; ++v) {
       REXLOG_INFO("Head motion: loaded {} {}: {}", path.string(), ViewKey(View(v)),
                   Describe(g_settings[v]));
@@ -258,6 +270,22 @@ void SetSettingsPath(const std::filesystem::path& path) {
   } else {
     REXLOG_WARN("Head motion: nothing readable in {}; the mod's defaults", path.string());
   }
+}
+
+void SetGameFolder(const std::filesystem::path& game) {
+  const auto camera = game / "Media" / "Camera";
+  // The installer keeps the game's own beside the tuned file; without it, the file is the game's.
+  auto main = config::ReadFile(camera / "CameraPhysics.xml.head-motion-original");
+  const bool kept = main.has_value();
+  if (!main) main = config::ReadFile(camera / "CameraPhysics.xml");
+  const auto sans = config::ReadFile(camera / "CameraPhysicsSansEffects.xml");
+  const std::lock_guard lock(g_mutex);
+  if (main) g_vanilla_main = ParseCameraPhysics(*main);
+  if (sans) g_vanilla_sans = ParseCameraPhysics(*sans);
+  REXLOG_INFO("Head motion: the game's own camera layers from {} ({}): {} {} {} {} {} layers",
+              kept ? "CameraPhysics.xml.head-motion-original" : "CameraPhysics.xml",
+              main ? "read" : "missing", g_vanilla_main[0].size(), g_vanilla_main[1].size(),
+              g_vanilla_main[2].size(), g_vanilla_main[3].size(), g_vanilla_main[4].size());
 }
 
 void NoteCameraPhysicsFile(uint32_t path_address) {
@@ -292,21 +320,52 @@ void Tick() {
       captured = true;
     }
   }
+  // Saved a second after the window's last change.
+  if (g_saved_version != g_settings_version && !g_settings_path.empty() &&
+      std::chrono::steady_clock::now() - g_changed > std::chrono::seconds(1)) {
+    if (config::WriteAtomically(g_settings_path,
+                                SerializeGlobalEnabled(g_global_enabled) + SerializeViews(g_settings))) {
+      g_saved_version = g_settings_version;
+      REXLOG_INFO("Head motion: saved {} (all {})", g_settings_path.string(),
+                  g_global_enabled ? "on" : "off");
+      for (int v = 0; v < kViewCount; ++v) {
+        REXLOG_INFO("Head motion: saved {}: {}", ViewKey(View(v)), Describe(g_settings[v]));
+      }
+    } else {
+      g_saved_version = g_settings_version;  // not again every tick
+      REXLOG_ERROR("Head motion: could not save {}", g_settings_path.string());
+    }
+  }
   if (!captured && applied_version == g_settings_version) {
     return;
   }
+  const bool sans = g_file_name.find("SansEffects") != std::string::npos;
+  const VanillaLayers& vanilla = sans ? g_vanilla_sans : g_vanilla_main;
   for (int v = 0; v < kViewCount; ++v) {
     ViewLayers& layers = g_layers[v];
+    const Settings& s = g_settings[v];
+    const bool on = g_global_enabled && s.enabled;
+    if (!on && vanilla[v].empty() && !layers.file.empty() && !g_vanilla_logged) {
+      g_vanilla_logged = true;
+      REXLOG_WARN("Head motion: the game's own {} layers were not read; off keeps the camera "
+                  "file's", ViewKey(View(v)));
+    }
     for (size_t i = 0; i < layers.file.size(); ++i) {
-      layers.applied[i] = Apply(layers.file[i], g_settings[v]);
+      if (on) {
+        layers.applied[i] = Apply(layers.file[i], s);
+      } else if (vanilla[v].empty()) {
+        layers.applied[i] = layers.file[i];
+      } else {
+        layers.applied[i] = Vanilla(layers.file[i], i < vanilla[v].size() ? &vanilla[v][i] : nullptr);
+      }
       WriteLayer(layers.begin + uint32_t(i) * kLayerSize, layers.applied[i]);
     }
-    const Settings& s = g_settings[v];
-    g_horizon[v].store(s.enabled ? s.horizon : 0.0f, std::memory_order_relaxed);
+    g_horizon[v].store(on ? s.horizon : 0.0f, std::memory_order_relaxed);
     g_muscle_sluggishness[v].store(s.group[size_t(Group::kMuscle)].sluggishness,
                                    std::memory_order_relaxed);
   }
   if (applied_version != g_settings_version) {
+    REXLOG_INFO("Head motion: applied (all {})", g_global_enabled ? "on" : "off");
     for (int v = 0; v < kViewCount; ++v) {
       REXLOG_INFO("Head motion: applied {}: {}", ViewKey(View(v)), Describe(g_settings[v]));
     }
@@ -413,6 +472,7 @@ class HeadMotionDialog final : public rex::ui::ImGuiDialog {
   explicit HeadMotionDialog(rex::ui::ImGuiDrawer* drawer) : ImGuiDialog(drawer) {
     const std::lock_guard lock(g_mutex);
     settings_ = g_settings;
+    global_ = g_global_enabled;
     REXLOG_INFO("Head motion window opened");
   }
   ~HeadMotionDialog() override { REXLOG_INFO("Head motion window closed"); }
@@ -427,6 +487,12 @@ class HeadMotionDialog final : public rex::ui::ImGuiDialog {
       return;
     }
     const ViewSettings before = settings_;
+    const bool global_before = global_;
+    ImGui::Checkbox("Head motion mod on (all views; off: the game's own cameras)", &global_);
+    if (!global_) {
+      ImGui::TextColored(ImVec4(1, 0.8f, 0.2f, 1),
+                         "Off: every view has the game's own camera motion.");
+    }
     // The cockpit first: the view the mod is mostly for.
     static constexpr std::array<View, kViewCount> kTabs{View::kCockpit, View::kHood, View::kBumper,
                                                         View::kChaseNear, View::kChase};
@@ -439,23 +505,19 @@ class HeadMotionDialog final : public rex::ui::ImGuiDialog {
       }
       ImGui::EndTabBar();
     }
-    if (!(settings_ == before)) {
+    bool saved = false;
+    {
       const std::lock_guard lock(g_mutex);
-      g_settings = settings_;
-      ++g_settings_version;
+      if (!(settings_ == before) || global_ != global_before) {
+        g_settings = settings_;
+        g_global_enabled = global_;
+        ++g_settings_version;
+        g_changed = std::chrono::steady_clock::now();
+      }
+      saved = g_saved_version == g_settings_version;
     }
     ImGui::Separator();
-    if (ImGui::Button("Save all views")) {
-      Save();
-    }
-    ImGui::SameLine();
-    if (ImGui::Button("Load saved")) {
-      Load();
-    }
-    if (!status_.empty()) {
-      ImGui::SameLine();
-      ImGui::TextUnformatted(status_.c_str());
-    }
+    ImGui::TextDisabled(saved ? "Saved." : "Saving...");
     ImGui::End();
   }
 
@@ -648,45 +710,6 @@ class HeadMotionDialog final : public rex::ui::ImGuiDialog {
     ImGui::PopID();
   }
 
-  void Save() {
-    std::filesystem::path path;
-    {
-      const std::lock_guard lock(g_mutex);
-      path = g_settings_path;
-    }
-    if (path.empty()) {
-      status_ = "No settings folder";
-      return;
-    }
-    const bool saved = config::WriteAtomically(path, SerializeViews(settings_));
-    status_ = saved ? "Saved" : "Save failed";
-    if (saved) {
-      for (int v = 0; v < kViewCount; ++v) {
-        REXLOG_INFO("Head motion: saved {} {}: {}", path.string(), ViewKey(View(v)),
-                    Describe(settings_[v]));
-      }
-    } else {
-      REXLOG_ERROR("Head motion: could not save {}", path.string());
-    }
-  }
-
-  void Load() {
-    std::filesystem::path path;
-    {
-      const std::lock_guard lock(g_mutex);
-      path = g_settings_path;
-    }
-    const auto text = config::ReadFile(path);
-    const auto parsed = text ? ParseViews(*text) : std::nullopt;
-    if (parsed) {
-      settings_ = *parsed;
-      status_ = "Loaded";
-      REXLOG_INFO("Head motion: reloaded {}", path.string());
-    } else {
-      status_ = "Nothing saved";
-    }
-  }
-
   static void DrawLayers(View view) {
     if (!ImGui::CollapsingHeader("This view's layers (file -> now)")) {
       return;
@@ -721,7 +744,7 @@ class HeadMotionDialog final : public rex::ui::ImGuiDialog {
   }
 
   ViewSettings settings_;
-  std::string status_;
+  bool global_ = true;
 };
 
 }  // namespace

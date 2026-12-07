@@ -1,4 +1,6 @@
 #include <cmath>
+#include <string>
+#include <string_view>
 
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
@@ -353,4 +355,87 @@ TEST_CASE("A settings file from before views is the cockpit's", "[head_motion]")
   CHECK((*loaded)[size_t(View::kHood)].master == Approx(2));
   CHECK((*loaded)[size_t(View::kChase)] == NeutralSettings());
   CHECK_FALSE(ParseViews("nothing\n"));
+}
+
+namespace {
+
+constexpr std::string_view kCameraXml = R"(<CameraPhysics>
+  <FollowCam NumLayers="1">
+    <Layer Enabled="1" InputType="SpeedMPH" NoiseType="Simplex" OutputType="CameraSpaceXYZOffset" InputToParamMapping="Linear" Param.x="0.002" Param.y="0.032" Param.z="0.031" Param.w="0.000000" Sprung="0"/>
+  </FollowCam>
+  <DriverCam NumLayers="2">
+    <Layer Enabled="1" InputType="Gs_Longitudinal" NoiseType="None" OutputType="CarSpaceXYZOffset" InputToParamMapping="ThreePoint" InputToParamCurveInput0="0.0" InputToParamCurveOutput0="0.0" InputToParamCurveInput1="0.25" InputToParamCurveOutput1="0.55" InputToParamCurveInput2="1.0" InputToParamCurveOutput2="1.0" Param.x="-0.000000" Param.y="-0.000001" Param.z="-0.030000" Param.w="0.000000" Sprung="1" SpringK="287.100159" SpringDPercent="1.965292"/>
+    <Layer Enabled="0" InputType="Gs_Lateral" NoiseType="None" OutputType="CarSpaceYPROffset" InputToParamMapping="Linear" Param.x="0.35" Param.y="0" Param.z="-1.3" Param.w="0" Sprung="0"/>
+  </DriverCam>
+</CameraPhysics>
+)";
+
+}  // namespace
+
+TEST_CASE("The game's camera file is read per view", "[head_motion]") {
+  const VanillaLayers views = ParseCameraPhysics(kCameraXml);
+  REQUIRE(views[size_t(View::kChase)].size() == 1);
+  REQUIRE(views[size_t(View::kCockpit)].size() == 2);
+  CHECK(views[size_t(View::kHood)].empty());
+  const Layer& accel = views[size_t(View::kCockpit)][0];
+  CHECK(accel.enabled);
+  CHECK(accel.input == kGsLongitudinal);
+  CHECK(accel.output == kCarXyzOffset);
+  CHECK(accel.mapping == kThreePoint);
+  CHECK(accel.param[2] == Approx(-0.03f));
+  CHECK(accel.curve_out[1] == Approx(0.55f));
+  CHECK(accel.sprung);
+  CHECK(accel.spring_k == Approx(287.100159f));
+  CHECK(accel.spring_d == Approx(1.965292f));
+  CHECK_FALSE(views[size_t(View::kCockpit)][1].enabled);
+  CHECK(views[size_t(View::kChase)][0].noise == 2);  // Simplex
+}
+
+TEST_CASE("Off puts the game's own layer back and disables the tuned file's own", "[head_motion]") {
+  const VanillaLayers views = ParseCameraPhysics(kCameraXml);
+  const Layer& original = views[size_t(View::kCockpit)][0];
+  // The installed (tuned) layer: same types, 8 cm instead of 3, a softer spring.
+  Layer tuned = original;
+  tuned.param[2] = -0.08f;
+  tuned.spring_k = 100;
+  tuned.curve_out[1] = 0.9f;
+  const Layer back = Vanilla(tuned, &original);
+  CHECK(back.param[2] == Approx(-0.03f));
+  CHECK(back.spring_k == Approx(287.100159f));
+  CHECK(back.curve_out[1] == Approx(0.55f));
+  CHECK(back.enabled);
+
+  // A layer only the tuned file has.
+  Layer added = tuned;
+  added.output = kCarYprOffset;
+  CHECK_FALSE(Vanilla(added, nullptr).enabled);
+
+  // Types that differ: not the same layer, so the installed file's values stay.
+  Layer other = tuned;
+  other.input = kSpeedMph;
+  const Layer kept = Vanilla(other, &original);
+  CHECK(kept.param[2] == Approx(-0.08f));
+
+  // A layer without a spring keeps what memory holds there.
+  const Layer& lateral = views[size_t(View::kCockpit)][1];
+  Layer in_memory = lateral;
+  in_memory.enabled = true;
+  in_memory.spring_k = 42;
+  in_memory.sprung = true;  // the soft suspension's
+  const Layer off = Vanilla(in_memory, &lateral);
+  CHECK_FALSE(off.sprung);
+  CHECK(off.spring_k == Approx(42));
+  CHECK_FALSE(off.enabled);  // disabled in the game's file
+}
+
+TEST_CASE("The global switch is saved and read", "[head_motion]") {
+  CHECK(ParseGlobalEnabled(""));
+  CHECK(ParseGlobalEnabled("cockpit.master = 1\n"));
+  CHECK_FALSE(ParseGlobalEnabled(SerializeGlobalEnabled(false)));
+  CHECK(ParseGlobalEnabled(SerializeGlobalEnabled(true)));
+  const std::string file = SerializeGlobalEnabled(false) + SerializeViews(DefaultViewSettings());
+  CHECK_FALSE(ParseGlobalEnabled(file));
+  const auto views = ParseViews(file);  // the views ignore the global line
+  REQUIRE(views);
+  CHECK(*views == DefaultViewSettings());
 }

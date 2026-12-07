@@ -378,4 +378,131 @@ std::optional<ViewSettings> ParseViews(std::string_view text) {
   return any ? std::optional<ViewSettings>(views) : std::nullopt;
 }
 
+std::string SerializeGlobalEnabled(bool enabled) {
+  return fmt::format("global.enabled = {}\n", enabled ? 1 : 0);
+}
+
+bool ParseGlobalEnabled(std::string_view text) {
+  constexpr std::string_view kKey = "global.enabled";
+  bool enabled = true;
+  while (!text.empty()) {
+    const size_t end = text.find('\n');
+    std::string_view line = text.substr(0, end);
+    text = end == std::string_view::npos ? std::string_view{} : text.substr(end + 1);
+    while (!line.empty() && (line.front() == ' ' || line.front() == '\t')) line.remove_prefix(1);
+    if (!line.starts_with(kKey)) continue;
+    const size_t equals = line.find('=');
+    if (equals == std::string_view::npos) continue;
+    std::string_view value = line.substr(equals + 1);
+    while (!value.empty() && (value.front() == ' ' || value.front() == '\t')) value.remove_prefix(1);
+    enabled = !value.starts_with('0');
+  }
+  return enabled;
+}
+
+namespace {
+
+// The value of `name="..."` in a tag, if there.
+std::optional<std::string_view> Attribute(std::string_view tag, std::string_view name) {
+  size_t at = 0;
+  while ((at = tag.find(name, at)) != std::string_view::npos) {
+    const bool starts = at > 0 && (tag[at - 1] == ' ' || tag[at - 1] == '\t' ||
+                                   tag[at - 1] == '\n' || tag[at - 1] == '\r');
+    const size_t quote = at + name.size();
+    if (starts && tag.substr(quote, 2) == "=\"") {
+      const size_t end = tag.find('"', quote + 2);
+      if (end == std::string_view::npos) return std::nullopt;
+      return tag.substr(quote + 2, end - quote - 2);
+    }
+    at = quote;
+  }
+  return std::nullopt;
+}
+
+float FloatAttribute(std::string_view tag, std::string_view name, float fallback = 0) {
+  const auto text = Attribute(tag, name);
+  if (!text) return fallback;
+  float value = fallback;
+  const auto [ptr, error] = std::from_chars(text->data(), text->data() + text->size(), value);
+  return error == std::errc{} ? value : fallback;
+}
+
+template <size_t N>
+uint32_t EnumAttribute(std::string_view tag, std::string_view name,
+                       const std::array<const char*, N>& names) {
+  const auto text = Attribute(tag, name);
+  for (size_t i = 0; text && i < N; ++i) {
+    if (*text == names[i]) return uint32_t(i);
+  }
+  return 0;
+}
+
+constexpr std::array<const char*, kMappingCount> kMappingNames{"ConstantOne", "Linear", "Abs",
+                                                               "ThreePoint", "FivePoint"};
+// The file's section of each view (View's order).
+constexpr std::array<const char*, kViewCount> kSectionNames{"FollowCam", "FollowCam2", "DriverCam",
+                                                           "Hood", "BumperHigh"};
+
+}  // namespace
+
+VanillaLayers ParseCameraPhysics(std::string_view xml) {
+  VanillaLayers views;
+  for (int v = 0; v < kViewCount; ++v) {
+    const std::string open = fmt::format("<{} ", kSectionNames[v]);
+    const std::string close = fmt::format("</{}>", kSectionNames[v]);
+    const size_t start = xml.find(open);
+    if (start == std::string_view::npos) continue;
+    const size_t end = xml.find(close, start);
+    if (end == std::string_view::npos) continue;
+    std::string_view body = xml.substr(start, end - start);
+    size_t at = 0;
+    while ((at = body.find("<Layer ", at)) != std::string_view::npos) {
+      const size_t tag_end = body.find("/>", at);
+      if (tag_end == std::string_view::npos) break;
+      const std::string_view tag = body.substr(at, tag_end - at);
+      Layer layer;
+      layer.enabled = FloatAttribute(tag, "Enabled", 1) != 0;
+      layer.input = EnumAttribute(tag, "InputType", kInputNames);
+      layer.noise = EnumAttribute(tag, "NoiseType", kNoiseNames);
+      layer.output = EnumAttribute(tag, "OutputType", kOutputNames);
+      layer.mapping = EnumAttribute(tag, "InputToParamMapping", kMappingNames);
+      for (int i = 0; i < 5; ++i) {
+        layer.curve_out[i] = FloatAttribute(tag, fmt::format("InputToParamCurveOutput{}", i));
+      }
+      layer.param = {FloatAttribute(tag, "Param.x"), FloatAttribute(tag, "Param.y"),
+                     FloatAttribute(tag, "Param.z"), FloatAttribute(tag, "Param.w")};
+      layer.sprung = FloatAttribute(tag, "Sprung") != 0;
+      layer.spring_k = FloatAttribute(tag, "SpringK");
+      layer.spring_d = FloatAttribute(tag, "SpringDPercent");
+      views[v].push_back(layer);
+      at = tag_end + 2;
+    }
+  }
+  return views;
+}
+
+Layer Vanilla(const Layer& file, const Layer* original) {
+  Layer layer = file;
+  if (!original) {
+    layer.enabled = false;  // the tuned file's own
+    return layer;
+  }
+  if (original->input != file.input || original->output != file.output ||
+      original->noise != file.noise || original->mapping != file.mapping) {
+    return layer;  // not the same layer: leave the installed file's
+  }
+  layer.enabled = original->enabled;
+  layer.param = original->param;
+  for (int i = 0; i < CurvePoints(*original); ++i) {
+    layer.curve_out[i] = original->curve_out[i];
+  }
+  layer.sprung = original->sprung;
+  // The game reads a spring only for sprung layers and impulses; others keep what memory holds.
+  if (original->sprung || IsImpulseOutput(original->output)) {
+    layer.spring_k = original->spring_k;
+    layer.spring_d = original->spring_d;
+  }
+  return layer;
+}
+
 }  // namespace fm4_static_recomp::headmotion

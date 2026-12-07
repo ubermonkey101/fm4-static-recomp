@@ -73,10 +73,13 @@ range-access query reports reserved pages as readable, and reading one crashed t
 
 ## The window
 
-One tab per camera view (cockpit, hood, bumper, near and far chase), each with every setting below;
-"Save all views" writes them to `head_motion.ini` (`<view>.<setting>` lines; a file from before
-views is the cockpit's). The cockpit starts as tuned on the test PC (`CockpitDefaults()`), the other
-views neutral (the game's own feel); "Copy the cockpit's settings" copies it into another view.
+One tab per camera view (cockpit, hood, bumper, near and far chase), each with every setting below,
+under a switch for the whole mod. Changes save themselves a second later to `head_motion.ini`
+(`global.enabled`, then `<view>.<setting>` lines; a file from before views is the cockpit's).
+Off (a view's own switch or the mod's) is the game's own camera: the mod reads the game's file the
+installer kept (`CameraPhysics.xml.head-motion-original`), writes its values back and disables the
+layers the tuned file added. The cockpit starts as tuned on the test PC (`CockpitDefaults()`), the
+other views neutral (the game's own feel); "Copy the cockpit's settings" copies it into another view.
 
 - **Muscle** (large-scale corrections, the head's mass held by the neck: acceleration, braking,
   cornering, body lean) and **Brain** (processed corrections to quick disturbances: surface bumps,

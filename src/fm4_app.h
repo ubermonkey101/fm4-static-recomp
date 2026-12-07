@@ -221,6 +221,7 @@ class Fm4App final : public rex::ReXApp {
     }
     if (fm4_static_recomp::CurrentToolMode() == fm4_static_recomp::ToolMode::kNone) {
       fm4_static_recomp::InstallMixerOptions(paths.game_data_root);
+      fm4_static_recomp::headmotion::SetGameFolder(paths.game_data_root);
     }
     if (fm4_static_recomp::CurrentToolMode() == fm4_static_recomp::ToolMode::kShaderCache) {
       return RunShaderCacheTool();
