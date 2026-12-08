@@ -360,19 +360,19 @@ TEST_CASE("Body rows give back their attitude", "[head_motion]") {
 }
 
 
-TEST_CASE("Each view has its own settings; the cockpit starts tuned, the rest neutral",
+TEST_CASE("Each view has its own settings; every view starts as the cockpit is tuned",
           "[head_motion]") {
   const ViewSettings defaults = DefaultViewSettings();
-  CHECK(defaults[size_t(View::kCockpit)] == CockpitDefaults());
-  CHECK(defaults[size_t(View::kCockpit)].enabled);
-  CHECK(defaults[size_t(View::kCockpit)].horizon == Approx(0.55f));
-  for (View view : {View::kChase, View::kChaseNear, View::kHood, View::kBumper}) {
-    const Settings& s = defaults[size_t(view)];
-    CHECK(s == NeutralSettings());
-    CHECK(s.horizon == 0);
-    CHECK(s.group[0].sluggishness == 1);
-    CHECK(s.group[1].sluggishness == 1);
+  for (const Settings& s : defaults) {
+    CHECK(s == CockpitDefaults());
+    CHECK(s.enabled);
+    CHECK(s.horizon == Approx(0.65f));
+    CHECK(s.suspension == Approx(2));
   }
+  const Settings neutral = NeutralSettings();
+  CHECK(neutral.horizon == 0);
+  CHECK(neutral.group[0].sluggishness == 1);
+  CHECK(neutral.group[1].sluggishness == 1);
   // Neutral leaves a layer as the file has it, springs too.
   Layer roll = MakeLayer(kGsLateral, kCarYprOffset, 0, 1);
   roll.param = {0.8f, 0, -3, 0};
@@ -393,7 +393,7 @@ TEST_CASE("View settings survive a save and load", "[head_motion]") {
   views[size_t(View::kBumper)].group[1].rotation = {-1, 0.5f, 2};
   const std::string text = SerializeViews(views);
   CHECK(text.find("hood.master = 2.500") != std::string::npos);
-  CHECK(text.find("cockpit.horizon = 0.550") != std::string::npos);
+  CHECK(text.find("cockpit.horizon = 0.650") != std::string::npos);
   const auto loaded = ParseViews(text);
   REQUIRE(loaded);
   CHECK(*loaded == views);
@@ -405,9 +405,9 @@ TEST_CASE("A settings file from before views is the cockpit's", "[head_motion]")
   CHECK((*loaded)[size_t(View::kCockpit)].master == Approx(1.5f));
   CHECK((*loaded)[size_t(View::kCockpit)].horizon == Approx(0.3f));
   // What the old file does not say keeps the cockpit's defaults.
-  CHECK((*loaded)[size_t(View::kCockpit)].bump_low_speed == Approx(0.49f));
+  CHECK((*loaded)[size_t(View::kCockpit)].bump_low_speed == Approx(0.65f));
   CHECK((*loaded)[size_t(View::kHood)].master == Approx(2));
-  CHECK((*loaded)[size_t(View::kChase)] == NeutralSettings());
+  CHECK((*loaded)[size_t(View::kChase)] == CockpitDefaults());
   CHECK_FALSE(ParseViews("nothing\n"));
 }
 
@@ -500,8 +500,8 @@ TEST_CASE("The old fixed suspension setting is not read as the new smoothing", "
   CHECK_FALSE(views);
   const auto mixed = ParseViews("cockpit.master = 1\ncockpit.suspension = 0\n");
   REQUIRE(mixed);
-  CHECK((*mixed)[size_t(View::kCockpit)].suspension == Approx(1));
-  CHECK((*mixed)[size_t(View::kHood)].suspension == 0);
+  CHECK((*mixed)[size_t(View::kCockpit)].suspension == Approx(2));
+  CHECK((*mixed)[size_t(View::kHood)].suspension == Approx(2));
   const auto saved = ParseViews("cockpit.suspension_smoothing = 0.4\n");
   REQUIRE(saved);
   CHECK((*saved)[size_t(View::kCockpit)].suspension == Approx(0.4f));

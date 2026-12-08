@@ -30,8 +30,8 @@ What it adds
     correction, suspension smoothing (the car's own suspension softness, read live, smooths
     the brain's movements) and road bumpiness against speed, under a switch for the
     whole mod. Changes save themselves to data\config\head_motion.ini. Off (a view's switch
-    or the mod's) gives the game's own camera. The cockpit starts tuned; the other views
-    start as the game has them.
+    or the mod's) gives the game's own camera. Every view starts with the cockpit's tuned
+    settings.
     Launch option --bind_head_motion=<key> picks another key.
   - Needs Python 3 on PATH for the install (it generates the camera file).
 

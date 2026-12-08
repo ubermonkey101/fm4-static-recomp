@@ -209,8 +209,8 @@ const char* ViewKey(View view);    // the settings file's prefix: "cockpit", "ho
 const char* ViewLabel(View view);  // the window's tab
 using ViewSettings = std::array<Settings, kViewCount>;
 
-// The mod's defaults: the cockpit as tuned on the test PC; the other views neutral (every
-// multiplier 1, the camera file's springs, no horizon correction: the game's own feel).
+// The mod's defaults: every view starts as the cockpit is tuned (CockpitDefaults). Neutral is
+// every multiplier 1, the camera file's springs and no horizon correction: the game's own feel.
 Settings CockpitDefaults();
 Settings NeutralSettings();
 ViewSettings DefaultViewSettings();

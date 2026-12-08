@@ -85,8 +85,8 @@ under a switch for the whole mod. Changes save themselves a second later to `hea
 (`global.enabled`, then `<view>.<setting>` lines; a file from before views is the cockpit's).
 Off (a view's own switch or the mod's) is the game's own camera: the mod reads the game's file the
 installer kept (`CameraPhysics.xml.head-motion-original`), writes its values back and disables the
-layers the tuned file added. The cockpit starts as tuned on the test PC (`CockpitDefaults()`), the
-other views neutral (the game's own feel); "Copy the cockpit's settings" copies it into another view.
+layers the tuned file added. Every view starts as the cockpit was tuned on the test PC (`CockpitDefaults()`); "Copy the
+cockpit's settings" copies the cockpit's current settings into another view.
 
 - **Muscle** (large-scale corrections, the head's mass held by the neck: acceleration, braking,
   cornering, body lean) and **Brain** (processed corrections to quick disturbances: surface bumps,
@@ -100,7 +100,7 @@ other views neutral (the game's own feel); "Copy the cockpit's settings" copies 
   the car body's attitude (above) and cancels that share of the car's pitch and roll plus the
   head's. Nothing to calibrate. Tested: at 100 %, the head forced to +20 degrees of pitch, then
   of roll, left the view level.
-- **Suspension smoothing** (brain, 0-200 %, 100 % on the cockpit): a smoothing filter on the brain
+- **Suspension smoothing** (brain, 0-200 %, 200 % by default): a smoothing filter on the brain
   group's movements only, never the muscles'. Its factor is the car's softness times the setting:
   a spring from 20 Hz (factor 0, nothing filtered) down to 1.2 Hz (factor 1); a brain layer with a
   spring of its own keeps the softer one. The window shows the car's softness, its ride frequency,

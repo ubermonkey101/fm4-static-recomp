@@ -351,20 +351,24 @@ const char* ViewKey(View view) { return kViewKeys[size_t(view)]; }
 const char* ViewLabel(View view) { return kViewLabels[size_t(view)]; }
 
 Settings CockpitDefaults() {
-  Settings s;  // as tuned on the test PC (head_motion.ini, 2026-12-01)
+  Settings s;  // the launcher install's cockpit as tuned (head_motion.ini, 2026-12-07)
   s.source[size_t(Source::kAcceleration)] = 0.52f;
   s.source[size_t(Source::kBraking)] = 0.54f;
+  s.source[size_t(Source::kCornering)] = 1.0f;
   s.source[size_t(Source::kBody)] = 4.0f;
-  s.source[size_t(Source::kSlip)] = 4.0f;
+  s.source[size_t(Source::kSurfaceBumps)] = 2.55f;
+  s.source[size_t(Source::kRoadBumpiness)] = 0.90f;
+  s.source[size_t(Source::kSpeedShake)] = 1.13f;
+  s.source[size_t(Source::kSlip)] = 2.56f;
   s.source[size_t(Source::kCollisions)] = 3.01f;
   GroupSettings& muscle = s.group[size_t(Group::kMuscle)];
-  muscle = {1.0f, 4.0f, {0.70f, 1.77f, 2.41f}, {3.0f, 2.01f, 1.04f}};
+  muscle = {1.04f, 1.48f, {-1.75f, 1.65f, 5.0f}, {3.0f, 2.01f, 1.04f}};
   GroupSettings& brain = s.group[size_t(Group::kBrain)];
-  brain = {0.99f, 0.75f, {1.0f, 1.0f, 1.01f}, {3.0f, 0.68f, 3.0f}};
-  s.horizon = 0.55f;
-  s.suspension = 1.0f;  // the brain smoothed as the car's suspension says
-  s.bump_low_speed = 0.49f;
-  s.bump_high_speed = 0.79f;
+  brain = {1.82f, 0.51f, {3.0f, 0.58f, 1.99f}, {0.13f, 0.24f, 0.57f}};
+  s.horizon = 0.65f;
+  s.suspension = 2.0f;  // the brain smoothed at twice the car's softness
+  s.bump_low_speed = 0.65f;
+  s.bump_high_speed = 0.68f;
   return s;
 }
 
@@ -376,8 +380,7 @@ Settings NeutralSettings() {
 
 ViewSettings DefaultViewSettings() {
   ViewSettings views;
-  views.fill(NeutralSettings());
-  views[size_t(View::kCockpit)] = CockpitDefaults();
+  views.fill(CockpitDefaults());  // every view starts as the cockpit is tuned
   return views;
 }
 
