@@ -254,4 +254,80 @@ class Feed {
   std::vector<Line> lines_;
 };
 
+// --- Emotes over the cars (phase 2) ---------------------------------------------------------
+
+// The game's camera (Rev 1: a view matrix followed by the vertical field of view in degrees,
+// the aspect ratio and the near and far planes; SPIKE-ai-emotes.md, phase 2).
+struct Camera {
+  // Row vectors, as Direct3D: view space = [world 1] * view, +z ahead of the camera.
+  std::array<float, 16> view{};
+  float fov_y_degrees = 0;
+  float aspect = 0;
+  float near_plane = 0;
+  float far_plane = 0;
+};
+
+// The 20 floats as the game keeps them, or nothing if they are not a camera.
+std::optional<Camera> ParseCamera(const std::array<float, 20>& values);
+// Where the camera is in the world.
+Vec3 CameraEye(const Camera& camera);
+
+// A point on screen: x and y from 0 to 1 from the top left, depth in metres ahead.
+struct ScreenPoint {
+  float x = 0;
+  float y = 0;
+  float depth = 0;
+};
+// Nothing for a point behind the camera or too close to it.
+std::optional<ScreenPoint> Project(const Camera& camera, const Vec3& world);
+
+// Where an emote goes over a car, and how big it is.
+struct Placement {
+  float x = 0;     // its centre, 0 to 1 across the screen
+  float y = 0;     // its centre, 0 to 1 down the screen
+  float size = 0;  // as a fraction of the screen's height
+  float depth = 0;
+};
+struct PlaceOptions {
+  float lift = 1.7f;        // metres above the car's position
+  float world_size = 1.2f;  // metres across, before the clamps
+  float min_size = 0.05f;
+  float max_size = 0.12f;
+  float min_depth = 2.5f;  // closer than this it would cover the screen
+  float max_depth = 160.0f;
+  float margin = 0.05f;  // how far off screen its centre may be
+};
+std::optional<Placement> PlaceOverCar(const Camera& camera, const Vec3& car,
+                                      const PlaceOptions& options = {});
+
+// The emote over each AI car that replied: one per car, the newest kept.
+struct Bubble {
+  int car = -1;
+  Emoji emoji = Emoji::kAngry;
+  float alpha = 1.0f;
+  float scale = 1.0f;  // pops in a little bigger, then settles
+};
+
+class Bubbles {
+ public:
+  struct Options {
+    double lifetime = 3.5;
+    double fade_in = 0.12;
+    double pop = 0.35;
+    double fade_out = 0.6;
+  };
+
+  Bubbles() : Bubbles(Options{}) {}
+  explicit Bubbles(Options options) : options_(options) {}
+
+  void Add(double now, const Reaction& reaction);
+  std::vector<Bubble> Visible(double now) const;
+  bool Active(double now) const;
+  void Clear() { bubbles_.clear(); }
+
+ private:
+  Options options_;
+  std::map<int, std::pair<double, Emoji>> bubbles_;  // car -> (added, emoji)
+};
+
 }  // namespace fm4_static_recomp::aireactions

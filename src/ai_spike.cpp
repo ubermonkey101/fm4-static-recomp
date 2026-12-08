@@ -60,6 +60,10 @@ REXCVAR_DEFINE_DOUBLE(fm4_ai_spike_aggression, -1.0, "Forza Motorsport 4",
                       "Diagnostics (AI reactions spike): from fm4_ai_spike_poke_after seconds into "
                       "a race, every AI driver's passing aggression (0 to 1) is set to this and "
                       "the game's own blend (sub_82A91C08) runs again; -1 leaves it");
+REXCVAR_DEFINE_DOUBLE(fm4_ai_spike_camera_at, 0.0, "Forza Motorsport 4",
+                      "Diagnostics (AI reactions spike): this many seconds into a race, search "
+                      "guest memory for camera matrices near the player's car (view, world or "
+                      "view-projection), then recheck the hits three times 1.5 s apart; 0 is off");
 
 namespace fm4_static_recomp::aispike {
 namespace {
@@ -622,6 +626,296 @@ std::string Blended(const uint8_t* base, uint32_t passing) {
   return text;
 }
 
+// --- Camera matrix search (fm4_ai_spike_camera_at) ---
+
+struct CameraCandidate {
+  uint32_t address = 0;
+  int kind = 0;  // see kCameraKinds
+};
+constexpr const char* kCameraKinds[] = {"world (row)", "view (row)", "world (column)",
+                                        "view (column)", "view-projection (row)",
+                                        "view-projection (column)"};
+std::vector<CameraCandidate> g_camera_candidates;
+int g_camera_stage = 0;  // 0 not yet, 1-3 rechecks done, 4 finished
+double g_camera_next = 0;
+
+bool Near(float a, float b, float tolerance) { return std::fabs(a - b) <= tolerance; }
+
+// What the 16 floats at `address` say about the camera, as kinds that fit the player at `p`.
+// `detail` gets a description of the first fit.
+uint32_t CameraFits(const uint8_t* base, uint32_t address, const Vec3& p, std::string* detail) {
+  float m[16];
+  for (int i = 0; i < 16; ++i) {
+    m[i] = Float(base, address + 4 * i);
+    if (!std::isfinite(m[i]) || std::fabs(m[i]) > 1e5f) {
+      return 0;
+    }
+  }
+  uint32_t fits = 0;
+  const auto close = [&](const Vec3& c) {
+    const float d = Length(Vec3{c.x - p.x, c.y - p.y, c.z - p.z});
+    return d >= 0.5f && d <= 30.0f;
+  };
+  const auto orthonormal = [&](const float (&r)[3][3]) {
+    for (int i = 0; i < 3; ++i) {
+      if (!Near(r[i][0] * r[i][0] + r[i][1] * r[i][1] + r[i][2] * r[i][2], 1.0f, 0.02f)) {
+        return false;
+      }
+      const int j = (i + 1) % 3;
+      if (std::fabs(r[i][0] * r[j][0] + r[i][1] * r[j][1] + r[i][2] * r[j][2]) > 0.02f) {
+        return false;
+      }
+    }
+    return true;
+  };
+  const float r[3][3] = {{m[0], m[1], m[2]}, {m[4], m[5], m[6]}, {m[8], m[9], m[10]}};
+  // Row vectors (v' = v R + t): translation in the last row.
+  if (Near(m[3], 0, 1e-3f) && Near(m[7], 0, 1e-3f) && Near(m[11], 0, 1e-3f) &&
+      Near(m[15], 1, 1e-3f) && orthonormal(r)) {
+    const Vec3 t{m[12], m[13], m[14]};
+    const Vec3 eye{-(t.x * r[0][0] + t.y * r[0][1] + t.z * r[0][2]),
+                   -(t.x * r[1][0] + t.y * r[1][1] + t.z * r[1][2]),
+                   -(t.x * r[2][0] + t.y * r[2][1] + t.z * r[2][2])};
+    if (close(t)) fits |= 1u << 0;
+    if (close(eye)) fits |= 1u << 1;
+    if (detail && fits) {
+      *detail = fmt::format("t=({:.2f},{:.2f},{:.2f}) eye=({:.2f},{:.2f},{:.2f})", t.x, t.y, t.z,
+                            eye.x, eye.y, eye.z);
+    }
+  }
+  // Column vectors (v' = R v + t): translation in the last column.
+  if (Near(m[12], 0, 1e-3f) && Near(m[13], 0, 1e-3f) && Near(m[14], 0, 1e-3f) &&
+      Near(m[15], 1, 1e-3f) && orthonormal(r)) {
+    const Vec3 t{m[3], m[7], m[11]};
+    const Vec3 eye{-(r[0][0] * t.x + r[1][0] * t.y + r[2][0] * t.z),
+                   -(r[0][1] * t.x + r[1][1] * t.y + r[2][1] * t.z),
+                   -(r[0][2] * t.x + r[1][2] * t.y + r[2][2] * t.z)};
+    if (close(t)) fits |= 1u << 2;
+    if (close(eye)) fits |= 1u << 3;
+    if (detail && (fits & 12)) {
+      *detail = fmt::format("t=({:.2f},{:.2f},{:.2f}) eye=({:.2f},{:.2f},{:.2f})", t.x, t.y, t.z,
+                            eye.x, eye.y, eye.z);
+    }
+  }
+  // A view-projection: the player's car in front of the camera, near the middle of the screen.
+  const auto on_screen = [&](float x, float y, float z, float w) {
+    return w >= 1.5f && w <= 40.0f && std::fabs(x / w) < 0.6f && std::fabs(y / w) < 0.8f &&
+           z / w >= 0.0f && z / w <= 1.05f;
+  };
+  // Every row and column of its 3x3 must matter (memory that is nearly all zeros fits too).
+  bool sizable = true;
+  for (int i = 0; i < 3 && sizable; ++i) {
+    const float row = m[4 * i] * m[4 * i] + m[4 * i + 1] * m[4 * i + 1] + m[4 * i + 2] * m[4 * i + 2];
+    const float column = m[i] * m[i] + m[4 + i] * m[4 + i] + m[8 + i] * m[8 + i];
+    sizable = row > 0.01f && row < 1e4f && column > 0.01f && column < 1e4f;
+  }
+  if (sizable && (!Near(m[15], 1, 1e-3f) || !Near(m[3], 0, 1e-3f) || !Near(m[12], 0, 1e-3f))) {
+    float c[4];
+    for (int j = 0; j < 4; ++j) {
+      c[j] = p.x * m[j] + p.y * m[4 + j] + p.z * m[8 + j] + m[12 + j];
+    }
+    if (on_screen(c[0], c[1], c[2], c[3])) {
+      fits |= 1u << 4;
+      if (detail) {
+        *detail = fmt::format("player at ({:.3f},{:.3f}) depth {:.3f} w {:.2f}", c[0] / c[3],
+                              c[1] / c[3], c[2] / c[3], c[3]);
+      }
+    }
+    for (int i = 0; i < 4; ++i) {
+      c[i] = m[4 * i] * p.x + m[4 * i + 1] * p.y + m[4 * i + 2] * p.z + m[4 * i + 3];
+    }
+    if (on_screen(c[0], c[1], c[2], c[3])) {
+      fits |= 1u << 5;
+      if (detail) {
+        *detail = fmt::format("player at ({:.3f},{:.3f}) depth {:.3f} w {:.2f}", c[0] / c[3],
+                              c[1] / c[3], c[2] / c[3], c[3]);
+      }
+    }
+  }
+  return fits;
+}
+
+std::string MatrixText(const uint8_t* base, uint32_t address) {
+  std::string text;
+  for (int i = 0; i < 16; ++i) {
+    text += fmt::format("{}{:.4g}", i == 0 ? "" : (i % 4 == 0 ? " | " : " "),
+                        Float(base, address + 4 * i));
+  }
+  return text;
+}
+
+// A view matrix with its view-projection right after it is the game's camera: log the
+// floats around each such pair and the guest pointers to it, to find a way back to it.
+void LogCameraPairs(const uint8_t* base, const Vec3& player) {
+  std::vector<uint32_t> pairs;
+  for (const CameraCandidate& candidate : g_camera_candidates) {
+    if (candidate.kind == 1 && pairs.size() < 14) {
+      pairs.push_back(candidate.address);
+    }
+  }
+  for (uint32_t pair : pairs) {
+    std::string floats;
+    for (uint32_t at = pair - 0x80; at < pair + 0x100; at += 4) {
+      floats += fmt::format("{}{:X}:{:.4g}", at == pair - 0x80 ? "" : " ", at - pair,
+                            Float(base, at));
+    }
+    REXLOG_INFO("AI spike: camera pair {:08X}, around it: {}", pair, floats);
+  }
+  if (pairs.empty()) {
+    REXLOG_INFO("AI spike: no camera pair (view then view-projection)");
+    return;
+  }
+  std::map<uint32_t, int> logged;
+  uint64_t address = 0x10000;
+  while (address < 0xC0000000) {
+    MEMORY_BASIC_INFORMATION info;
+    if (!VirtualQuery(base + address, &info, sizeof(info))) {
+      break;
+    }
+    const uint64_t region_end =
+        address + (reinterpret_cast<uintptr_t>(info.BaseAddress) + info.RegionSize -
+                   reinterpret_cast<uintptr_t>(base + address));
+    if (info.State == MEM_COMMIT && !(info.Protect & (PAGE_NOACCESS | PAGE_GUARD)) &&
+        (info.Protect & 0xEE)) {
+      const uint64_t end = std::min<uint64_t>(region_end, 0xC0000000);
+      for (uint64_t at = (address + 3) & ~uint64_t(3); at + 4 <= end; at += 4) {
+        const uint32_t value = Word(base, uint32_t(at));
+        for (uint32_t pair : pairs) {
+          if (value + 0x1000 >= pair && value <= pair + 0x40 && logged[pair] < 40) {
+            ++logged[pair];
+            REXLOG_INFO("AI spike: camera pair {:08X}: pointer at {:08X} to {}{:X}", pair,
+                        uint32_t(at), value >= pair ? "+" : "-",
+                        value >= pair ? value - pair : pair - value);
+          }
+        }
+      }
+    }
+    address = region_end;
+  }
+}
+
+void FindCamera(const uint8_t* base) {
+  const double at = REXCVAR_GET(fm4_ai_spike_camera_at);
+  if (at <= 0 || g_camera_stage >= 4 || g_clock - g_race.started < at || g_clock < g_camera_next) {
+    return;
+  }
+  Vec3 player{};
+  std::vector<std::pair<int, Vec3>> others;
+  {
+    const std::lock_guard lock(g_roster_mutex);
+    bool found = false;
+    for (const Entry& entry : g_roster) {
+      const Vec3 position = LoadVec3(base, entry.dyn + kDynPosition);
+      if (entry.human) {
+        player = position;
+        found = true;
+      } else {
+        others.emplace_back(entry.index, position);
+      }
+    }
+    if (!found) {
+      return;
+    }
+  }
+  if (g_camera_stage == 0) {
+    const auto started = std::chrono::steady_clock::now();
+    uint64_t address = 0x10000;
+    size_t total = 0;
+    while (address < 0xC0000000) {
+      MEMORY_BASIC_INFORMATION info;
+      if (!VirtualQuery(base + address, &info, sizeof(info))) {
+        break;
+      }
+      const uint64_t region_end =
+          address + (reinterpret_cast<uintptr_t>(info.BaseAddress) + info.RegionSize -
+                     reinterpret_cast<uintptr_t>(base + address));
+      const bool readable = info.State == MEM_COMMIT &&
+                            !(info.Protect & (PAGE_NOACCESS | PAGE_GUARD)) &&
+                            (info.Protect & 0xEE);
+      if (readable) {
+        const uint64_t end = std::min<uint64_t>(region_end, 0xC0000000);
+        for (uint64_t at16 = (address + 15) & ~uint64_t(15); at16 + 64 <= end; at16 += 16) {
+          const uint32_t fits = CameraFits(base, uint32_t(at16), player, nullptr);
+          for (int kind = 0; kind < 6; ++kind) {
+            if (fits & (1u << kind)) {
+              ++total;
+              if (g_camera_candidates.size() < 20000) {
+                g_camera_candidates.push_back({uint32_t(at16), kind});
+              }
+            }
+          }
+        }
+      }
+      address = region_end;
+    }
+    const double ms = std::chrono::duration<double, std::milli>(
+                          std::chrono::steady_clock::now() - started)
+                          .count();
+    REXLOG_INFO("AI spike: camera search at t={:.1f}, player ({:.1f},{:.1f},{:.1f}): {} fits "
+                "in {:.0f} ms",
+                g_clock - g_race.started, player.x, player.y, player.z, total, ms);
+  } else {
+    std::erase_if(g_camera_candidates, [&](const CameraCandidate& candidate) {
+      return !(CameraFits(base, candidate.address, player, nullptr) & (1u << candidate.kind));
+    });
+    std::map<int, size_t> counts;
+    for (const CameraCandidate& candidate : g_camera_candidates) {
+      ++counts[candidate.kind];
+    }
+    std::string summary;
+    for (const auto& [kind, count] : counts) {
+      summary += fmt::format(" {} {},", kCameraKinds[kind], count);
+    }
+    REXLOG_INFO("AI spike: camera recheck {} at t={:.1f}, player ({:.1f},{:.1f},{:.1f}): {} "
+                "left:{}",
+                g_camera_stage, g_clock - g_race.started, player.x, player.y, player.z,
+                g_camera_candidates.size(), summary);
+    if (g_camera_stage == 3) {
+      // The rotation matrices first.
+      std::stable_sort(g_camera_candidates.begin(), g_camera_candidates.end(),
+                       [](const CameraCandidate& a, const CameraCandidate& b) {
+                         return (a.kind >= 4) < (b.kind >= 4);
+                       });
+      size_t logged = 0;
+      for (const CameraCandidate& candidate : g_camera_candidates) {
+        if (++logged > 80) {
+          break;
+        }
+        std::string detail;
+        CameraFits(base, candidate.address, player, &detail);
+        REXLOG_INFO("AI spike: camera {:08X} {}: {} [{}]", candidate.address,
+                    kCameraKinds[candidate.kind], detail, MatrixText(base, candidate.address));
+        if (candidate.kind >= 4) {
+          // Where the other cars land with it.
+          std::string cars;
+          for (const auto& [index, position] : others) {
+            float c[4];
+            for (int j = 0; j < 4; ++j) {
+              const uint32_t a = candidate.address;
+              c[j] = candidate.kind == 4
+                         ? position.x * Float(base, a + 4 * j) +
+                               position.y * Float(base, a + 16 + 4 * j) +
+                               position.z * Float(base, a + 32 + 4 * j) + Float(base, a + 48 + 4 * j)
+                         : position.x * Float(base, a + 16 * j) +
+                               position.y * Float(base, a + 16 * j + 4) +
+                               position.z * Float(base, a + 16 * j + 8) +
+                               Float(base, a + 16 * j + 12);
+            }
+            if (c[3] > 0.1f) {
+              cars += fmt::format(" #{}({:.2f},{:.2f} w{:.0f})", index, c[0] / c[3], c[1] / c[3],
+                                  c[3]);
+            }
+          }
+          REXLOG_INFO("AI spike:   cars in front:{}", cars);
+        }
+      }
+      LogCameraPairs(base, player);
+    }
+  }
+  ++g_camera_stage;
+  g_camera_next = g_clock + 1.5;
+}
+
 void TestAggression(uint8_t* base, const GuestCall& call) {
   const double value = REXCVAR_GET(fm4_ai_spike_aggression);
   if (value < 0 || g_aggression_done || !call ||
@@ -836,6 +1130,9 @@ void Tick(uint8_t* base, double step_seconds, const GuestCall& call) {
       g_contacts.clear();
     }
     g_race = RaceState{};
+    g_camera_candidates.clear();
+    g_camera_stage = 0;
+    g_camera_next = 0;
     g_race.active = true;
     g_race.started = g_clock;
     g_race.next_log = g_clock + 3.0;  // let every car's first steps come in
@@ -848,6 +1145,7 @@ void Tick(uint8_t* base, double step_seconds, const GuestCall& call) {
     TrackCars(base);
     FlushContacts();
     TestAggression(base, call);
+    FindCamera(base);
   }
   if (g_clock < g_race.next_log) {
     return;

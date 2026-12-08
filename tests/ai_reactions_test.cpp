@@ -1,5 +1,7 @@
 #include <catch2/catch_test_macros.hpp>
 
+#include <array>
+#include <cmath>
 #include <vector>
 
 #include "ai_reactions_logic.h"
@@ -255,4 +257,100 @@ TEST_CASE("A dirty pass is said even right after another reply", "[ai_reactions]
   REQUIRE(reply->emoji == Emoji::kRage);
   // Still at most one line a second.
   REQUIRE_FALSE(director.OnContact({0, 1, 12.0, 12.0, 80.0f, 1, 0, 0.0f}, order, cars));
+}
+
+namespace {
+
+// A camera at `eye` looking along +x (world y up), as the game keeps one: the view matrix's
+// columns are the camera's right, up and ahead axes.
+std::array<float, 20> CameraValues(Vec3 eye) {
+  const Vec3 right{0, 0, -1}, up{0, 1, 0}, ahead{1, 0, 0};
+  const auto dot = [](Vec3 a, Vec3 b) { return a.x * b.x + a.y * b.y + a.z * b.z; };
+  return {right.x, up.x, ahead.x, 0,  //
+          right.y, up.y, ahead.y, 0,  //
+          right.z, up.z, ahead.z, 0,  //
+          -dot(eye, right), -dot(eye, up), -dot(eye, ahead), 1,
+          56.27f, 1.778f, 0.3f, 7500.0f};
+}
+
+}  // namespace
+
+TEST_CASE("The game's camera is read and checked", "[ai_reactions]") {
+  auto values = CameraValues({10, 2, 5});
+  const auto camera = ParseCamera(values);
+  REQUIRE(camera);
+  const Vec3 eye = CameraEye(*camera);
+  REQUIRE(std::fabs(eye.x - 10) < 1e-4f);
+  REQUIRE(std::fabs(eye.y - 2) < 1e-4f);
+  REQUIRE(std::fabs(eye.z - 5) < 1e-4f);
+  // Not a rotation, or no sane field of view: not a camera.
+  values[0] = 2.0f;
+  REQUIRE_FALSE(ParseCamera(values));
+  values = CameraValues({10, 2, 5});
+  values[16] = 0.0f;
+  REQUIRE_FALSE(ParseCamera(values));
+  values = CameraValues({10, 2, 5});
+  values[19] = std::nanf("");
+  REQUIRE_FALSE(ParseCamera(values));
+}
+
+TEST_CASE("Points project onto the screen", "[ai_reactions]") {
+  const auto camera = *ParseCamera(CameraValues({0, 0, 0}));
+  // Straight ahead: the middle.
+  auto point = Project(camera, {20, 0, 0});
+  REQUIRE(point);
+  REQUIRE(std::fabs(point->x - 0.5f) < 1e-4f);
+  REQUIRE(std::fabs(point->y - 0.5f) < 1e-4f);
+  REQUIRE(std::fabs(point->depth - 20) < 1e-4f);
+  // Above: higher on screen. To the camera's right (-z here): further right.
+  point = Project(camera, {20, 3, -3});
+  REQUIRE(point->y < 0.5f);
+  REQUIRE(point->x > 0.5f);
+  // At the top edge of a 56.27 degree view.
+  point = Project(camera, {10, 10 * std::tan(28.135f * 3.14159265f / 180.0f), 0});
+  REQUIRE(std::fabs(point->y) < 1e-3f);
+  // Behind the camera: nowhere.
+  REQUIRE_FALSE(Project(camera, {-5, 0, 0}));
+}
+
+TEST_CASE("An emote sits over its car and shrinks with distance", "[ai_reactions]") {
+  const auto camera = *ParseCamera(CameraValues({0, 1, 0}));
+  const auto near = PlaceOverCar(camera, {8, 0, 0});
+  const auto far = PlaceOverCar(camera, {60, 0, 0});
+  REQUIRE(near);
+  REQUIRE(far);
+  REQUIRE(near->y < 0.5f);  // above the car, which is below the camera
+  REQUIRE(near->size > far->size);
+  REQUIRE(far->size >= PlaceOptions{}.min_size);
+  REQUIRE(near->size <= PlaceOptions{}.max_size);
+  // Too close, too far, behind or off to the side: none.
+  REQUIRE_FALSE(PlaceOverCar(camera, {1, 0, 0}));
+  REQUIRE_FALSE(PlaceOverCar(camera, {500, 0, 0}));
+  REQUIRE_FALSE(PlaceOverCar(camera, {-20, 0, 0}));
+  REQUIRE_FALSE(PlaceOverCar(camera, {10, 0, 40}));
+}
+
+TEST_CASE("Each car keeps its newest emote, which pops in and fades", "[ai_reactions]") {
+  Bubbles bubbles;
+  Reaction reaction;
+  reaction.car = 3;
+  reaction.emoji = Emoji::kAngry;
+  bubbles.Add(0.0, reaction);
+  reaction.emoji = Emoji::kRage;
+  bubbles.Add(1.0, reaction);
+  reaction.car = 5;
+  reaction.emoji = Emoji::kWave;
+  bubbles.Add(1.0, reaction);
+  auto visible = bubbles.Visible(1.0 + 0.2);
+  REQUIRE(visible.size() == 2);
+  REQUIRE(visible[0].car == 3);
+  REQUIRE(visible[0].emoji == Emoji::kRage);
+  REQUIRE(visible[0].scale > 1.0f);  // still popping
+  visible = bubbles.Visible(1.0 + 1.0);
+  REQUIRE(visible[0].alpha == 1.0f);
+  REQUIRE(visible[0].scale == 1.0f);
+  REQUIRE(bubbles.Visible(1.0 + 3.3)[0].alpha < 0.5f);
+  REQUIRE(bubbles.Active(1.0 + 3.4));
+  REQUIRE_FALSE(bubbles.Active(1.0 + 3.5));
+  REQUIRE(bubbles.Visible(5.0).empty());
 }

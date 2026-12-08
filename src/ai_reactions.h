@@ -16,7 +16,8 @@ class ImmediateDrawer;
 }  // namespace rex::ui
 
 // The AI reactions mod (--fm4_ai_reactions, Rev 1; SPIKE-ai-emotes.md phase 1): AI drivers
-// answer the player's rams and passes with an emoji line in a corner of the screen.
+// answer the player's rams and passes with an emoji line in a corner of the screen and, from
+// phase 2, the same emoji over the car that said it.
 namespace fm4_static_recomp::aireactions {
 
 bool Enabled();
@@ -38,6 +39,16 @@ void Tick(const uint8_t* base, double step_seconds);
 void SetOverlayHost(std::function<void(bool show)> host);
 // The lines to draw now.
 std::vector<FeedLine> VisibleLines();
+// What to draw over the cars now, the furthest first.
+struct FloatingEmote {
+  bool marker = false;  // --fm4_ai_reactions_markers: the race position, no emoji
+  Emoji emoji = Emoji::kAngry;
+  int position = 0;
+  Placement placement;
+  float alpha = 1.0f;
+  float scale = 1.0f;
+};
+std::vector<FloatingEmote> FloatingEmotes();
 std::unique_ptr<rex::ui::ImGuiDialog> CreateOverlay(rex::ui::ImGuiDrawer* imgui_drawer,
                                                     rex::ui::ImmediateDrawer* immediate_drawer);
 

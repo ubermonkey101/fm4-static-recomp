@@ -2,6 +2,11 @@
 // BSD 3-Clause License: see LICENSE in the repository root.
 #include "ai_reactions.h"
 
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#include <windows.h>
+
 #include <algorithm>
 #include <bit>
 #include <chrono>
@@ -24,6 +29,10 @@ REXCVAR_DEFINE_BOOL(fm4_ai_reactions, false, "Forza Motorsport 4",
 REXCVAR_DEFINE_BOOL(fm4_ai_reactions_log, false, "Forza Motorsport 4",
                     "AI reactions: also log every car once a second (position, speed, race "
                     "position, lap progress)");
+REXCVAR_DEFINE_BOOL(fm4_ai_reactions_overhead, true, "Forza Motorsport 4",
+                    "AI reactions: also show each reply's emoji over the car that said it");
+REXCVAR_DEFINE_BOOL(fm4_ai_reactions_markers, false, "Forza Motorsport 4",
+                    "AI reactions (testing): mark every AI car on screen with its race position");
 
 namespace fm4_static_recomp::aireactions {
 namespace {
@@ -89,8 +98,210 @@ struct Race {
 };
 Race g_race;
 
+// --- The camera (SPIKE-ai-emotes.md, phase 2) ---
+// The game keeps several camera structs (the grid camera, the chase camera, ...), at addresses
+// that change from run to run, and leaves old ones in memory unchanged. A search collects the
+// ones near the player; the one in use is the one whose view keeps changing.
+constexpr uint64_t kSearchStart = 0x40000000;  // where every camera has been seen
+constexpr uint64_t kSearchFocusEnd = 0x50000000;
+constexpr uint64_t kSearchEnd = 0xC0000000;
+constexpr uint64_t kSearchBytesPerTick = 16u << 20;
+constexpr size_t kMaxCandidates = 32;
+// The camera follows the player: one further away is some other view (a replay, a menu).
+constexpr float kCameraMaxDistance = 80.0f;
+// A camera whose view has not changed for this long while the player drives is a leftover.
+constexpr double kCameraStaleSeconds = 0.4;
+constexpr float kCameraStaleSpeed = 2.0f;  // m/s
+
+struct CameraCandidate {
+  std::array<float, 16> view{};
+  bool changed = false;  // its view has changed since it was found
+  double unchanged_since = 0;
+};
+
+struct CameraSearch {
+  uint32_t address = 0;  // the camera in use
+  std::optional<Camera> camera;
+  std::map<uint32_t, CameraCandidate> candidates;
+  std::set<uint32_t> stale;  // leftovers seen this race
+  bool searching = false;  // no camera in use: since search_started
+  bool sweeping = false;   // a sweep of memory is under way
+  uint64_t cursor = kSearchStart;
+  bool wide = false;  // past the focus range
+  uint64_t searched = 0;
+  double search_started = 0;
+  double search_ms = 0;  // time spent sweeping, for the log
+};
+CameraSearch g_camera;  // the game thread's
+
+bool Committed(const uint8_t* base, uint64_t address, uint64_t size) {
+  MEMORY_BASIC_INFORMATION info;
+  if (!VirtualQuery(base + address, &info, sizeof(info)) || info.State != MEM_COMMIT ||
+      (info.Protect & (PAGE_NOACCESS | PAGE_GUARD)) || !(info.Protect & 0xEE)) {
+    return false;
+  }
+  const uint64_t end = reinterpret_cast<uintptr_t>(info.BaseAddress) + info.RegionSize -
+                       reinterpret_cast<uintptr_t>(base);
+  return address + size <= end;
+}
+
+std::optional<Camera> ReadCamera(const uint8_t* base, uint32_t address, const Vec3& player) {
+  std::array<float, 20> values;
+  for (size_t i = 0; i < values.size(); ++i) {
+    values[i] = Float(base, address + uint32_t(4 * i));
+  }
+  auto camera = ParseCamera(values);
+  if (camera) {
+    const Vec3 eye = CameraEye(*camera);
+    const float dx = eye.x - player.x, dy = eye.y - player.y, dz = eye.z - player.z;
+    if (dx * dx + dy * dy + dz * dz > kCameraMaxDistance * kCameraMaxDistance) {
+      return std::nullopt;
+    }
+  }
+  return camera;
+}
+
+// Searches the next slice of guest memory for cameras near the player. A sweep covers the
+// focus range, and the rest of memory only if the focus range had none.
+void SearchCameras(const uint8_t* base, const Vec3& player) {
+  uint64_t budget = kSearchBytesPerTick;
+  while (budget > 0 && g_camera.candidates.size() < kMaxCandidates) {
+    const uint64_t limit = g_camera.wide ? kSearchEnd : kSearchFocusEnd;
+    if (g_camera.cursor >= limit) {
+      // A sweep is done. Its candidates are watched until one moves; with none, the next
+      // sweep starts, wider if this one was not.
+      g_camera.sweeping = g_camera.candidates.empty();
+      g_camera.wide = g_camera.candidates.empty() && !g_camera.wide;
+      g_camera.cursor = g_camera.wide ? 0x10000 : kSearchStart;
+      return;
+    }
+    MEMORY_BASIC_INFORMATION info;
+    if (!VirtualQuery(base + g_camera.cursor, &info, sizeof(info))) {
+      g_camera.cursor = limit;
+      continue;
+    }
+    const uint64_t region_end = std::min<uint64_t>(
+        reinterpret_cast<uintptr_t>(info.BaseAddress) + info.RegionSize -
+            reinterpret_cast<uintptr_t>(base),
+        limit);
+    const bool readable = info.State == MEM_COMMIT &&
+                          !(info.Protect & (PAGE_NOACCESS | PAGE_GUARD)) && (info.Protect & 0xEE);
+    if (!readable) {
+      g_camera.cursor = region_end;
+      continue;
+    }
+    const uint64_t end = std::min(region_end, g_camera.cursor + budget);
+    for (uint64_t at = (g_camera.cursor + 15) & ~uint64_t(15); at + 80 <= region_end && at < end;
+         at += 16) {
+      // The view matrix's last element is 1 and the field of view follows it.
+      if (Word(base, uint32_t(at + 0x3C)) != 0x3F800000u ||
+          g_camera.stale.contains(uint32_t(at)) || g_camera.candidates.contains(uint32_t(at))) {
+        continue;
+      }
+      if (const auto camera = ReadCamera(base, uint32_t(at), player)) {
+        g_camera.candidates[uint32_t(at)] = {camera->view, false, g_clock};
+      }
+    }
+    budget -= end - g_camera.cursor;
+    g_camera.searched += end - g_camera.cursor;
+    g_camera.cursor = end;
+  }
+}
+
+void UpdateCamera(const uint8_t* base, const Vec3& player, float player_speed) {
+  // Every candidate: still a camera near the player, and still moving?
+  for (auto it = g_camera.candidates.begin(); it != g_camera.candidates.end();) {
+    const uint32_t address = it->first;
+    CameraCandidate& candidate = it->second;
+    const auto camera =
+        Committed(base, address, 80) ? ReadCamera(base, address, player) : std::nullopt;
+    if (!camera) {
+      if (address == g_camera.address) {
+        REXLOG_INFO("AI reactions: the camera at {:08X} went away", address);
+      }
+      it = g_camera.candidates.erase(it);
+      continue;
+    }
+    if (camera->view != candidate.view) {
+      candidate.view = camera->view;
+      candidate.changed = true;
+      candidate.unchanged_since = g_clock;
+    } else if (player_speed < kCameraStaleSpeed) {
+      candidate.unchanged_since = g_clock;
+    } else if (g_clock - candidate.unchanged_since > kCameraStaleSeconds) {
+      if (address == g_camera.address) {
+        REXLOG_INFO("AI reactions: the camera at {:08X} stopped following the player", address);
+      }
+      g_camera.stale.insert(address);
+      it = g_camera.candidates.erase(it);
+      continue;
+    }
+    ++it;
+  }
+  // The one in use: a candidate that moves, the nearest the player.
+  uint32_t best = 0;
+  float best_distance = 0;
+  std::optional<Camera> best_camera;
+  for (const auto& [address, candidate] : g_camera.candidates) {
+    if (!candidate.changed) {
+      continue;
+    }
+    const auto camera = ReadCamera(base, address, player);
+    const Vec3 eye = CameraEye(*camera);
+    const float distance = (eye.x - player.x) * (eye.x - player.x) +
+                           (eye.y - player.y) * (eye.y - player.y) +
+                           (eye.z - player.z) * (eye.z - player.z);
+    if (!best || distance < best_distance) {
+      best = address;
+      best_distance = distance;
+      best_camera = camera;
+    }
+  }
+  if (best != g_camera.address && best) {
+    REXLOG_INFO("AI reactions: camera at {:08X} ({} candidates; {} MB searched, {:.0f} ms, "
+                "over {:.1f} s): field of view {:.1f}, aspect {:.3f}",
+                best, g_camera.candidates.size(), g_camera.searched >> 20, g_camera.search_ms,
+                g_clock - g_camera.search_started, best_camera->fov_y_degrees,
+                best_camera->aspect);
+  }
+  g_camera.address = best;
+  g_camera.camera = best_camera;
+  // Keep searching until there is a camera in use.
+  if (best) {
+    g_camera.searching = false;
+    return;
+  }
+  if (!g_camera.searching) {
+    g_camera.searching = true;
+    g_camera.searched = 0;
+    g_camera.search_ms = 0;
+    g_camera.search_started = g_clock;
+  }
+  if (g_camera.sweeping || g_camera.candidates.empty()) {
+    g_camera.sweeping = true;
+    const auto started = std::chrono::steady_clock::now();
+    SearchCameras(base, player);
+    g_camera.search_ms += std::chrono::duration<double, std::milli>(
+                              std::chrono::steady_clock::now() - started)
+                              .count();
+  }
+}
+
+void ResetCamera() {
+  g_camera.address = 0;
+  g_camera.camera.reset();
+  g_camera.candidates.clear();
+  g_camera.stale.clear();
+  g_camera.searching = false;
+  g_camera.sweeping = false;
+  g_camera.cursor = kSearchStart;
+  g_camera.wide = false;
+}
+
 std::mutex g_feed_mutex;
 Feed g_feed;
+Bubbles g_bubbles;
+std::vector<FloatingEmote> g_floating;
 std::function<void(bool)> g_overlay_host;
 bool g_overlay_shown = false;
 
@@ -153,6 +364,7 @@ void StartRace(std::vector<uint32_t> ai_cars, std::vector<uint32_t> dynamics) {
   g_race.order.Reset(g_race.ai_cars.size());
   g_race.director.Reset(g_race.ai_cars.size());
   g_race.merger.Clear();
+  ResetCamera();
   std::map<uint32_t, int> index;
   for (size_t i = 0; i < g_race.dynamics.size(); ++i) {
     index[g_race.dynamics[i] + kDynCollision] = int(i);
@@ -177,6 +389,11 @@ void StopRace(const char* why) {
   g_race.ai_cars.clear();
   g_race.dynamics.clear();
   g_race.cars.clear();
+  {
+    const std::lock_guard lock(g_feed_mutex);
+    g_floating.clear();
+    g_bubbles.Clear();
+  }
   const std::lock_guard lock(g_input_mutex);
   g_collision_index.clear();
   g_collisions.clear();
@@ -214,8 +431,66 @@ void React(const std::optional<Reaction>& reaction) {
   {
     const std::lock_guard lock(g_feed_mutex);
     g_feed.Add(WallSeconds(), *reaction);
+    g_bubbles.Add(WallSeconds(), *reaction);
   }
   ShowOverlay(true);
+}
+
+// The emotes over the cars this frame, for the overlay.
+void UpdateFloating() {
+  std::vector<FloatingEmote> floating;
+  const bool markers = REXCVAR_GET(fm4_ai_reactions_markers);
+  const bool overhead = REXCVAR_GET(fm4_ai_reactions_overhead);
+  if (g_camera.camera && !g_race.cars.empty() && (markers || overhead)) {
+    const auto place = [&](int car) {
+      return car > 0 && size_t(car) < g_race.cars.size()
+                 ? PlaceOverCar(*g_camera.camera, g_race.cars[size_t(car)].position)
+                 : std::nullopt;
+    };
+    if (markers) {
+      std::string log;
+      for (size_t car = 1; car < g_race.cars.size(); ++car) {
+        if (const auto at = place(int(car))) {
+          const int position = g_race.order.Position(car);
+          floating.push_back({true, Emoji::kAngry, position, *at, 1.0f, 1.0f});
+          log += std::format(" P{}({:.2f},{:.2f} {:.0f}m)", position, at->x, at->y, at->depth);
+        }
+      }
+      static double next_log = 0;
+      if (g_clock >= next_log) {
+        next_log = g_clock + 1.0;
+        const Vec3 eye = CameraEye(*g_camera.camera);
+        const auto& m = g_camera.camera->view;
+        REXLOG_INFO("AI reactions: t={:.1f} camera {:08X} eye ({:.1f},{:.1f},{:.1f}) right "
+                    "({:.2f},{:.2f},{:.2f}) ahead ({:.2f},{:.2f},{:.2f}) fov {:.1f}; player "
+                    "({:.1f},{:.1f},{:.1f}); on screen:{}",
+                    g_clock - g_race.started, g_camera.address, eye.x, eye.y, eye.z, m[0], m[4],
+                    m[8], m[2], m[6], m[10], g_camera.camera->fov_y_degrees,
+                    g_race.cars[0].position.x, g_race.cars[0].position.y,
+                    g_race.cars[0].position.z, log);
+      }
+    }
+    if (overhead) {
+      std::vector<Bubble> bubbles;
+      {
+        const std::lock_guard lock(g_feed_mutex);
+        bubbles = g_bubbles.Visible(WallSeconds());
+      }
+      for (const Bubble& bubble : bubbles) {
+        if (const auto at = place(bubble.car)) {
+          floating.push_back({false, bubble.emoji, g_race.order.Position(size_t(bubble.car)), *at,
+                              bubble.alpha, bubble.scale});
+        }
+      }
+    }
+    // The furthest first, so nearer ones draw over them.
+    std::stable_sort(floating.begin(), floating.end(),
+                     [](const FloatingEmote& a, const FloatingEmote& b) {
+                       return a.placement.depth > b.placement.depth;
+                     });
+  }
+  const std::lock_guard lock(g_feed_mutex);
+  g_floating = std::move(floating);
 }
 
 void LogCars() {
@@ -290,12 +565,15 @@ void Tick(const uint8_t* base, double step_seconds) {
       stepped.push_back(dynamics);
     }
   }
-  bool feed_active;
+  bool overlay_needed;
   {
     const std::lock_guard lock(g_feed_mutex);
-    feed_active = g_feed.Active(WallSeconds());
+    overlay_needed = g_feed.Active(WallSeconds()) || g_bubbles.Active(WallSeconds()) ||
+                     !g_floating.empty();
   }
-  if (!feed_active) {
+  if (overlay_needed) {
+    ShowOverlay(true);
+  } else {
     ShowOverlay(false);
   }
 
@@ -332,6 +610,8 @@ void Tick(const uint8_t* base, double step_seconds) {
     StopRace("a car went away");
     return;
   }
+  UpdateCamera(base, g_race.cars[0].position, Speed(g_race.cars[0]));
+  UpdateFloating();
   if (!g_race.racing) {
     // The cars settling on the grid touch: nothing counts before the player sets off.
     {
@@ -392,6 +672,11 @@ void SetOverlayHost(std::function<void(bool show)> host) {
 std::vector<FeedLine> VisibleLines() {
   const std::lock_guard lock(g_feed_mutex);
   return g_feed.Visible(WallSeconds());
+}
+
+std::vector<FloatingEmote> FloatingEmotes() {
+  const std::lock_guard lock(g_feed_mutex);
+  return g_floating;
 }
 
 }  // namespace fm4_static_recomp::aireactions

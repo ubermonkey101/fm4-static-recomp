@@ -1,7 +1,8 @@
 // Copyright (c) 2026, i2kiselev
 // BSD 3-Clause License: see LICENSE in the repository root.
-// The AI reactions feed on screen: a few lines at the left, each a race position, an emoji
-// (Twemoji, assets/twemoji, built in by CMakeLists.txt) and the driver's words.
+// The AI reactions on screen: a few lines at the left, each a race position, an emoji
+// (Twemoji, assets/twemoji, built in by CMakeLists.txt) and the driver's words, and the same
+// emoji in a bubble over the car that said it.
 #include <algorithm>
 #include <array>
 #include <cstdint>
@@ -54,14 +55,61 @@ class ReactionsOverlay final : public rex::ui::ImGuiDialog {
 
  protected:
   void OnDraw(ImGuiIO& io) override {
-    const std::vector<FeedLine> lines = VisibleLines();
-    if (lines.empty() || io.DisplaySize.y <= 0.0f) {
+    if (io.DisplaySize.y <= 0.0f) {
       return;
     }
     // ImGui's own font: the app's ImGui drawer builds its font atlas itself, after any font
     // added from outside it.
     ImFont* const font = ImGui::GetFont();
     ImDrawList* const draw = ImGui::GetForegroundDrawList();
+    DrawFloating(io, font, draw);
+    DrawFeed(io, font, draw);
+  }
+
+ private:
+  void DrawImage(ImDrawList* draw, Emoji emoji, ImVec2 min, ImVec2 max, int alpha) {
+    if (const auto& texture = textures_[size_t(emoji)]) {
+      const ImTextureID id = ImTextureID(reinterpret_cast<uintptr_t>(texture.get()));
+      draw->AddImage(ImTextureRef(id), min, max, {0, 0}, {1, 1}, IM_COL32(255, 255, 255, alpha));
+    }
+  }
+
+  // Each emote in a round bubble over its car, its tail pointing down at the car.
+  void DrawFloating(ImGuiIO& io, ImFont* font, ImDrawList* draw) {
+    const float width = io.DisplaySize.x, height = io.DisplaySize.y;
+    for (const FloatingEmote& emote : FloatingEmotes()) {
+      const float x = emote.placement.x * width;
+      const float y = emote.placement.y * height;
+      const float size = emote.placement.size * height * emote.scale;
+      const auto alpha = [&](float a) { return int(255.0f * a * emote.alpha); };
+      if (emote.marker) {
+        const std::string label = "P" + std::to_string(emote.position);
+        const float text_size = std::max(16.0f, size * 0.45f);
+        const ImVec2 extent = font->CalcTextSizeA(text_size, 1e9f, 0.0f, label.c_str());
+        const float pad = text_size * 0.25f;
+        draw->AddRectFilled({x - extent.x * 0.5f - pad, y - extent.y * 0.5f - pad},
+                            {x + extent.x * 0.5f + pad, y + extent.y * 0.5f + pad},
+                            IM_COL32(250, 200, 30, 220), pad);
+        draw->AddText(font, text_size, {x - extent.x * 0.5f, y - extent.y * 0.5f},
+                      IM_COL32(10, 12, 16, 255), label.c_str());
+        continue;
+      }
+      const float radius = size * 0.5f;
+      // The tail: a triangle under the bubble.
+      draw->AddTriangleFilled({x - radius * 0.35f, y + radius * 0.75f},
+                              {x + radius * 0.35f, y + radius * 0.75f}, {x, y + radius * 1.35f},
+                              IM_COL32(255, 255, 255, alpha(0.88f)));
+      draw->AddCircleFilled({x, y}, radius, IM_COL32(255, 255, 255, alpha(0.88f)), 40);
+      const float icon = radius * 0.78f;
+      DrawImage(draw, emote.emoji, {x - icon, y - icon}, {x + icon, y + icon}, alpha(1.0f));
+    }
+  }
+
+  void DrawFeed(ImGuiIO& io, ImFont* font, ImDrawList* draw) {
+    const std::vector<FeedLine> lines = VisibleLines();
+    if (lines.empty()) {
+      return;
+    }
     const float scale = io.DisplaySize.y / 1080.0f;
     const float text_size = 30.0f * scale;
     const float icon = 40.0f * scale;
@@ -87,11 +135,8 @@ class ReactionsOverlay final : public rex::ui::ImGuiDialog {
       draw->AddText(font, text_size, {x + pad + (label_width - label_size.x) * 0.5f, text_y},
                     IM_COL32(10, 12, 16, alpha(1.0f)), label.c_str());
       float cursor = x + pad + label_width + pad;
-      if (const auto& texture = textures_[size_t(line.emoji)]) {
-        const ImTextureID id = ImTextureID(reinterpret_cast<uintptr_t>(texture.get()));
-        draw->AddImage(ImTextureRef(id), {cursor, y + pad}, {cursor + icon, y + pad + icon},
-                       {0, 0}, {1, 1}, IM_COL32(255, 255, 255, alpha(1.0f)));
-      }
+      DrawImage(draw, line.emoji, {cursor, y + pad}, {cursor + icon, y + pad + icon},
+                alpha(1.0f));
       cursor += icon + pad;
       draw->AddText(font, text_size, {cursor, text_y}, IM_COL32(245, 245, 245, alpha(1.0f)),
                     line.text.c_str());
@@ -99,7 +144,6 @@ class ReactionsOverlay final : public rex::ui::ImGuiDialog {
     }
   }
 
- private:
   std::array<std::unique_ptr<rex::ui::ImmediateTexture>, size_t(Emoji::kCount)> textures_;
 };
 

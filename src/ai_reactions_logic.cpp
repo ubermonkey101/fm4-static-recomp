@@ -379,4 +379,113 @@ bool Feed::Active(double now) const {
                      [&](const Line& line) { return now - line.added < options_.lifetime; });
 }
 
+namespace {
+bool Close(float a, float b, float tolerance) { return std::fabs(a - b) <= tolerance; }
+}  // namespace
+
+std::optional<Camera> ParseCamera(const std::array<float, 20>& values) {
+  for (const float value : values) {
+    if (!std::isfinite(value) || std::fabs(value) > 1e6f) {
+      return std::nullopt;
+    }
+  }
+  Camera camera;
+  std::copy_n(values.begin(), 16, camera.view.begin());
+  const auto& m = camera.view;
+  if (!Close(m[3], 0, 1e-4f) || !Close(m[7], 0, 1e-4f) || !Close(m[11], 0, 1e-4f) ||
+      !Close(m[15], 1, 1e-4f)) {
+    return std::nullopt;
+  }
+  // The 3x3 must be a rotation.
+  for (int i = 0; i < 3; ++i) {
+    const int j = (i + 1) % 3;
+    const float length = m[4 * i] * m[4 * i] + m[4 * i + 1] * m[4 * i + 1] + m[4 * i + 2] * m[4 * i + 2];
+    const float dot = m[4 * i] * m[4 * j] + m[4 * i + 1] * m[4 * j + 1] + m[4 * i + 2] * m[4 * j + 2];
+    if (!Close(length, 1.0f, 0.01f) || std::fabs(dot) > 0.01f) {
+      return std::nullopt;
+    }
+  }
+  camera.fov_y_degrees = values[16];
+  camera.aspect = values[17];
+  camera.near_plane = values[18];
+  camera.far_plane = values[19];
+  if (camera.fov_y_degrees < 10.0f || camera.fov_y_degrees > 130.0f || camera.aspect < 0.5f ||
+      camera.aspect > 4.0f || camera.near_plane <= 0.0f || camera.near_plane > 10.0f ||
+      camera.far_plane < 50.0f || camera.far_plane <= camera.near_plane) {
+    return std::nullopt;
+  }
+  return camera;
+}
+
+Vec3 CameraEye(const Camera& camera) {
+  // view = [R 0; t 1] with t = -eye R, so eye = -t R^T.
+  const auto& m = camera.view;
+  const float tx = m[12], ty = m[13], tz = m[14];
+  return {-(tx * m[0] + ty * m[1] + tz * m[2]), -(tx * m[4] + ty * m[5] + tz * m[6]),
+          -(tx * m[8] + ty * m[9] + tz * m[10])};
+}
+
+std::optional<ScreenPoint> Project(const Camera& camera, const Vec3& p) {
+  const auto& m = camera.view;
+  const float x = p.x * m[0] + p.y * m[4] + p.z * m[8] + m[12];
+  const float y = p.x * m[1] + p.y * m[5] + p.z * m[9] + m[13];
+  const float z = p.x * m[2] + p.y * m[6] + p.z * m[10] + m[14];
+  if (z < std::max(camera.near_plane, 0.05f)) {
+    return std::nullopt;
+  }
+  const float tangent = std::tan(camera.fov_y_degrees * 0.5f * 3.14159265f / 180.0f);
+  const float ndc_x = x / (z * tangent * camera.aspect);
+  const float ndc_y = y / (z * tangent);
+  return ScreenPoint{(ndc_x + 1.0f) * 0.5f, (1.0f - ndc_y) * 0.5f, z};
+}
+
+std::optional<Placement> PlaceOverCar(const Camera& camera, const Vec3& car,
+                                      const PlaceOptions& options) {
+  const auto point = Project(camera, Vec3{car.x, car.y + options.lift, car.z});
+  if (!point || point->depth < options.min_depth || point->depth > options.max_depth ||
+      point->x < -options.margin || point->x > 1.0f + options.margin ||
+      point->y < -options.margin || point->y > 1.0f + options.margin) {
+    return std::nullopt;
+  }
+  const float tangent = std::tan(camera.fov_y_degrees * 0.5f * 3.14159265f / 180.0f);
+  const float size = options.world_size / (2.0f * point->depth * tangent);
+  return Placement{point->x, point->y, std::clamp(size, options.min_size, options.max_size),
+                   point->depth};
+}
+
+void Bubbles::Add(double now, const Reaction& reaction) {
+  std::erase_if(bubbles_, [&](const auto& entry) {
+    return now - entry.second.first >= options_.lifetime;
+  });
+  bubbles_[reaction.car] = {now, reaction.emoji};
+}
+
+std::vector<Bubble> Bubbles::Visible(double now) const {
+  std::vector<Bubble> visible;
+  for (const auto& [car, entry] : bubbles_) {
+    const double age = now - entry.first;
+    if (age < 0.0 || age >= options_.lifetime) {
+      continue;
+    }
+    Bubble bubble{car, entry.second, 1.0f, 1.0f};
+    const double in = options_.fade_in > 0 ? std::min(1.0, age / options_.fade_in) : 1.0;
+    const double out =
+        options_.fade_out > 0 ? std::min(1.0, (options_.lifetime - age) / options_.fade_out) : 1.0;
+    bubble.alpha = float(std::clamp(std::min(in, out), 0.0, 1.0));
+    if (options_.pop > 0 && age < options_.pop) {
+      // From 0.6 up past 1 and back: a small overshoot.
+      const double t = age / options_.pop;
+      bubble.scale = float(0.6 + 0.4 * t + 0.25 * std::sin(t * 3.14159265));
+    }
+    visible.push_back(bubble);
+  }
+  return visible;
+}
+
+bool Bubbles::Active(double now) const {
+  return std::any_of(bubbles_.begin(), bubbles_.end(), [&](const auto& entry) {
+    return now - entry.second.first < options_.lifetime;
+  });
+}
+
 }  // namespace fm4_static_recomp::aireactions

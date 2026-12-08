@@ -259,6 +259,49 @@ Known gaps and follow-ups:
 - No off-track (grass/gravel) reactions; the off-track field is still not found.
 - Rewinds and post-race laps are not special-cased.
 
+## Phase 2 status: emotes over the cars, verified in scripted races (2026-12-07)
+
+Each reply's emoji also shows in a white bubble over the AI car that said it, for 3.5 s (pops in,
+fades out). The corner feed stays, with the words. `--fm4_ai_reactions_overhead=false` turns the
+bubbles off; `--fm4_ai_reactions_markers=true` (testing) tags every AI car on screen with its
+race position and logs the camera and each car's screen position once a second.
+
+**The camera.** The game keeps its camera as a row-vector (Direct3D) view matrix followed by the
+vertical field of view in degrees, the aspect ratio, and the near and far planes:
+
+```
++0x00  view matrix, 16 floats (columns: right, up, ahead; last row the translation)
++0x40  field of view (y, degrees)   50.5 grid, 62 start, 54-56.3 chase (it widens with speed)
++0x44  aspect                       1.778
++0x48  near                         0.3
++0x4C  far                          7500
+```
+
+Found with `--fm4_ai_spike_camera_at=<s>` (a whole-memory search for a matrix whose eye is near
+the player, rechecked 3 times; the copies the renderer makes have no field of view after them).
+There are several such structs (grid, start, chase), at addresses that change between runs
+(`0x400DDF20` most often), and old ones stay in memory unchanged after the game moves on. So the
+mod searches 0x40000000-0x50000000 (all of them were there; the rest of memory only if that has
+none) for the signature, 16 MB per frame (about 3 ms), keeps the candidates whose eye is within
+80 m of the player, and uses the nearest one whose view **changes**; one that stays still for
+0.4 s while the player drives is dropped as a leftover. No pointer path to it was found (the
+pointer scan showed only heap pointers), so there is no fixed address to read.
+
+Projection (`Project`, `PlaceOverCar` in `src/ai_reactions_logic.cpp`): view space = [world 1] *
+view, x right, y up, z ahead; screen x = (x / (z tan(fov/2) aspect) + 1) / 2, screen y =
+(1 - y / (z tan(fov/2))) / 2. No mirroring: a test drew both and the unmirrored markers sat on
+the cars. The bubble goes 1.7 m above the car's position, 1.2 m across, clamped to 5-12% of the
+screen height, and only between 2.5 and 160 m ahead.
+
+Verified (`.local/spike/p2m3`, `p2b3`): markers on every visible car; the start's two "See ya!"
+waves drawn over the red and silver cars that passed, following them over the next frames; the
+camera handed from the start camera to the chase camera 0.4 s after the player set off. 17 unit
+tests pass (camera parsing, projection, placement, the bubbles).
+
+Known gaps: a bubble can show over a car hidden behind a wall (no depth test); it is also drawn
+with the cockpit and bumper views but those were not tested; replays and photo mode are not
+handled (the camera is then far from the player, so the bubbles simply stop).
+
 ## Spike cvars (diagnostics only)
 
 | Cvar | Default | Use |
@@ -271,3 +314,4 @@ Known gaps and follow-ups:
 | `fm4_ai_spike_fields` | "" | Extra fields to log, `<car\|vtable>:<off>[><off>]:<f\|f3\|w\|h\|b>:<label>,...` |
 | `fm4_ai_spike_poke` | "" | Writes `<vtable>:<off>=<float>\|<n>i` after `fm4_ai_spike_poke_after` s |
 | `fm4_ai_spike_aggression` | -1 | If >= 0, sets every AI's aggression and re-blends after `poke_after` s |
+| `fm4_ai_spike_camera_at` | 0 | If > 0, searches memory for the camera that many seconds into a race and logs what fits |
