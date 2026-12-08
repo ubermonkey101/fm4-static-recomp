@@ -200,13 +200,57 @@ Phase 3 risks: Quick Race AI is already at maximum aggression (no room up withou
 blend tables or writing the blended values directly); rubber banding may hide changes; the AI
 might "give way" in ways that look broken (braking on straights). Tune by logs.
 
-## Proposed plan (waiting for approval)
+## Plan (approved 2026-12-07)
 
 1. Turn the spike into a mod module `src/ai_reactions.cpp` (logic in plain classes with unit
    tests: contact merging, overtake by progress, grudge state), cvar `--fm4_ai_reactions`.
 2. Phase 1 with a chosen emoji set; real-hardware test of contacts, passes, names.
 3. Locate the camera matrix (reuse the head-motion camera hook), then phase 2.
 4. Measured aggression test, then phase 3 behind its own cvar.
+
+## Phase 1 status: built, scripted races pass, waiting for a real-hardware test
+
+`--fm4_ai_reactions=true` (off by default; Rev 1). `--fm4_ai_reactions_log=true` adds a line per
+car per second.
+
+| Part | Where |
+|------|-------|
+| Contacts, race order and passes, grudges, the feed (no game or UI code) | `src/ai_reactions_logic.*`, tests in `tests/ai_reactions_test.cpp` |
+| Game reads: CAICar constructor hook `Fm4AiCarCreated` (`0x82A9E7C0`, r31), stepped cars, the collision sound hook (renamed `Fm4CollisionAudio`) | `src/ai_reactions.cpp`, `src/game_hooks.cpp`, `fragments-rev1.toml` |
+| Overlay: an ImGui dialog that exists only while lines are on screen (a registered dialog makes the UI thread present on its own) | `src/ai_reactions_overlay.cpp`, `src/fm4_app.h` |
+| 13 Twemoji 72x72 PNGs, turned into a header by CMake | `assets/twemoji`, `CMakeLists.txt`, `THIRD_PARTY_NOTICES.md` |
+
+How it decides (all in `Director`, `src/ai_reactions_logic.cpp`):
+
+- **Contacts** with the player are merged until 0.5 s of quiet. The car moving more into the other
+  is to blame; the closing speed along the line between them grades it (2 and 5 m/s).
+  Player rams an AI: 😒 light, 😠 medium, 🤬 hard, 😤 "Again?!", 😡 "That's 3 times now!"; each
+  medium or hard ram adds a grudge. AI hits the player: 😬/😅 "Oops!", 💥 "Sorry, my bad!".
+- **Passes** come from the race order (laps + `CAICar+0x868`), counted once the player sets off
+  (3 m/s); a swap must hold 0.75 s within 30 m. Player passes cleanly: 👍/👏; within 5 s of hitting
+  that car: 😡 "Dirty pass!" (grudge); holding a grudge: 😤 "I'll get you back.". AI passes the
+  player: 👋 "See ya!", or 😏 "Payback!" with a grudge.
+- **Wall hits** (impact 15 or more): the nearest AI car within 60 m laughs 😂, once per 20 s.
+- Each car replies at most every 3 s; the feed keeps 4 lines for 6 s, at the left, 30% down.
+
+Verified (scripted Quick Races, `.local/spike/p1run*`): 12 cars found; contacts, passes and
+replies logged (`P2 (#1) unamused "Easy there..."`, `P11 (#9) grimacing "Oops!"`,
+`P9 (#10) wave "See ya!"`, `P11 (#2) joy "Ouch!"`); the overlay drew the line with its emoji and
+removed itself after 6 s; 11 unit tests pass (compiled against a scratch Catch2 stand-in: the
+prebuilt SDK has no Catch2, so `fm4_unit_tests` cannot be configured here).
+
+Fixed on the way: the first overlay kept a font added in `OnCreateDialogs`, which the ImGui
+drawer's own font setup later freed (crash in `ImFontCalcTextSizeEx`); the feed now uses ImGui's
+font. Grid contacts before the start no longer count.
+
+Known gaps and follow-ups:
+- Drivers are labelled by race position, not name: the name comes from the game database
+  (`SELECT Name FROM AIPlayers WHERE Id=`, 0x8201BDA0, read by `sub_82456018` into a database
+  value object), not yet decoded.
+- ImGui's built-in font is small and pixelated at 720p; the game's own fonts (as the host UI
+  draws them) would look better.
+- No off-track (grass/gravel) reactions; the off-track field is still not found.
+- Rewinds and post-race laps are not special-cased.
 
 ## Spike cvars (diagnostics only)
 

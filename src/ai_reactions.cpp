@@ -310,14 +310,14 @@ void Tick(const uint8_t* base, double step_seconds) {
   }
   if (g_clock >= g_race.next_roster_check) {
     g_race.next_roster_check = g_clock + 1.0;
+    // A check that finds no race keeps the one there is (a car can miss a step now and then);
+    // it ends when a car goes away or the cars stop stepping.
     auto [ai_cars, dynamics] = FindCars(base, stepped);
-    if (ai_cars != g_race.ai_cars) {
+    if (!ai_cars.empty() && ai_cars != g_race.ai_cars) {
       if (!g_race.ai_cars.empty()) {
         StopRace("the cars changed");
       }
-      if (!ai_cars.empty()) {
-        StartRace(std::move(ai_cars), std::move(dynamics));
-      }
+      StartRace(std::move(ai_cars), std::move(dynamics));
     }
   }
   if (g_race.ai_cars.empty()) {
@@ -328,6 +328,11 @@ void Tick(const uint8_t* base, double step_seconds) {
     return;
   }
   if (!g_race.racing) {
+    // The cars settling on the grid touch: nothing counts before the player sets off.
+    {
+      const std::lock_guard lock(g_input_mutex);
+      g_collisions.clear();
+    }
     if (Speed(g_race.cars[0]) < kRaceStartSpeed) {
       return;
     }

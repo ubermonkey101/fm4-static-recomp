@@ -9,7 +9,6 @@
 
 #include "ai_reactions_logic.h"
 
-struct ImGuiIO;
 namespace rex::ui {
 class ImGuiDialog;
 class ImGuiDrawer;
@@ -39,8 +38,6 @@ void Tick(const uint8_t* base, double step_seconds);
 void SetOverlayHost(std::function<void(bool show)> host);
 // The lines to draw now.
 std::vector<FeedLine> VisibleLines();
-// Adds the feed's font to ImGui's atlas, before its first frame.
-void SetupOverlayFonts(ImGuiIO& io);
 std::unique_ptr<rex::ui::ImGuiDialog> CreateOverlay(rex::ui::ImGuiDrawer* imgui_drawer,
                                                     rex::ui::ImmediateDrawer* immediate_drawer);
 

@@ -5,8 +5,6 @@
 #include <algorithm>
 #include <array>
 #include <cstdint>
-#include <cstdlib>
-#include <filesystem>
 #include <memory>
 #include <string>
 #include <vector>
@@ -22,10 +20,6 @@
 
 namespace fm4_static_recomp::aireactions {
 namespace {
-
-// Baked at this size and drawn smaller or larger with the screen.
-constexpr float kFontPixels = 48.0f;
-ImFont* g_font = nullptr;
 
 class ReactionsOverlay final : public rex::ui::ImGuiDialog {
  public:
@@ -64,7 +58,9 @@ class ReactionsOverlay final : public rex::ui::ImGuiDialog {
     if (lines.empty() || io.DisplaySize.y <= 0.0f) {
       return;
     }
-    ImFont* const font = g_font ? g_font : ImGui::GetFont();
+    // ImGui's own font: the app's ImGui drawer builds its font atlas itself, after any font
+    // added from outside it.
+    ImFont* const font = ImGui::GetFont();
     ImDrawList* const draw = ImGui::GetForegroundDrawList();
     const float scale = io.DisplaySize.y / 1080.0f;
     const float text_size = 30.0f * scale;
@@ -108,37 +104,6 @@ class ReactionsOverlay final : public rex::ui::ImGuiDialog {
 };
 
 }  // namespace
-
-void SetupOverlayFonts(ImGuiIO& io) {
-  if (!Enabled() || g_font) {
-    return;
-  }
-  std::vector<std::filesystem::path> candidates;
-#ifdef _WIN32
-  char* windows = nullptr;
-  size_t length = 0;
-  if (_dupenv_s(&windows, &length, "WINDIR") == 0 && windows) {
-    candidates.push_back(std::filesystem::path(windows) / "Fonts" / "segoeuib.ttf");
-  }
-  std::free(windows);
-#else
-  candidates.push_back("/System/Library/Fonts/Supplemental/Arial Bold.ttf");
-#endif
-  for (const auto& path : candidates) {
-    std::error_code error;
-    if (!std::filesystem::is_regular_file(path, error)) {
-      continue;
-    }
-    // ImGui's own font stays the default for every other window.
-    if (io.Fonts->Fonts.empty()) {
-      io.Fonts->AddFontDefault();
-    }
-    g_font = io.Fonts->AddFontFromFileTTF(path.string().c_str(), kFontPixels);
-    REXLOG_INFO("AI reactions: feed font {}{}", path.string(), g_font ? "" : " failed to load");
-    return;
-  }
-  REXLOG_INFO("AI reactions: no system font found, the feed uses ImGui's own");
-}
 
 std::unique_ptr<rex::ui::ImGuiDialog> CreateOverlay(rex::ui::ImGuiDrawer* imgui_drawer,
                                                     rex::ui::ImmediateDrawer* immediate_drawer) {

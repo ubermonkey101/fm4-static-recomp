@@ -319,12 +319,6 @@ class Fm4App final : public rex::ReXApp {
     });
   }
 
-  void OnCreateDialogs(rex::ui::ImGuiDrawer* drawer) override {
-    if (drawer) {
-      fm4_static_recomp::aireactions::SetupOverlayFonts(drawer->GetIO());
-    }
-  }
-
   void OnShutdown() override {
     fm4_static_recomp::aireactions::SetOverlayHost(nullptr);
     reactions_overlay_.reset();
