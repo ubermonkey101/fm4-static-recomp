@@ -36,6 +36,7 @@
 #include <rex/ui/upscaler.h>
 
 #include "audio_gain.h"
+#include "ai_spike.h"
 #include "custom_music.h"
 #include "car_dirt.h"
 #include "game_hooks.h"
@@ -701,6 +702,7 @@ std::FILE* PhysicsLog() {
 
 void LogCarStep(uint32_t car, uint32_t substeps, uint32_t low_detail, double seconds) {
   g_car_stepped.store(true, std::memory_order_relaxed);
+  fm4_static_recomp::aispike::NoteCar(car);
   if (g_fast_load_cars_stopped.load(std::memory_order_relaxed)) {
     EndFastLoad("first car step");
   }
@@ -752,6 +754,8 @@ void ApplyPixelShaderConstantOverride() {
 
 void Fm4MainLoopStep(PPCRegister& r30, PPCRegister& f31) {
   FM4_HOOK_CENSUS();
+  fm4_static_recomp::aispike::Tick(
+      rex::system::kernel_state()->memory()->virtual_membase(), f31.f64);
   g_showroom_pending_ms.fetch_add(r30.u32, std::memory_order_relaxed);
   g_ui_pending_ms.fetch_add(r30.u32, std::memory_order_relaxed);
   if (!g_car_stepped.exchange(false, std::memory_order_relaxed) &&
@@ -776,6 +780,17 @@ void Fm4PhysicsLogCar(PPCRegister& r30, PPCRegister& r31, PPCRegister& r28, PPCR
     r31.u32 = std::max(r31.u32, CarMinSubsteps());
   }
   LogCarStep(r30.u32, r31.u32, r28.u32 & 0xFF, f31.f64);
+}
+
+// The AI reactions spike (diagnostics, Rev 1): CCollisionAudio's collision sound entry.
+void Fm4AiSpikeCollisionAudio(PPCRegister& r1, PPCRegister& r3, PPCRegister& r4, PPCRegister& r5,
+                              PPCRegister& r6, PPCRegister& r7, PPCRegister& r8, PPCRegister& r9,
+                              PPCRegister& r10) {
+  FM4_HOOK_CENSUS();
+  (void)r3;
+  const uint32_t args[7] = {r4.u32, r5.u32, r6.u32, r7.u32, r8.u32, r9.u32, r10.u32};
+  fm4_static_recomp::aispike::NoteCollisionAudio(
+      rex::system::kernel_state()->memory()->virtual_membase(), r1.u32, args);
 }
 
 void Fm4PhysicsLogOtherCar(PPCRegister& r30, PPCRegister& r11, PPCRegister& f31) {

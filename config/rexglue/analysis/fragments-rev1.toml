@@ -623,3 +623,12 @@
 0x8280B768 = { size = 0x8 }
 0x8280B770 = { size = 0x8 }
 0x8280B778 = { size = 0x14 }
+
+# AI reactions spike (Rev 1 only; diagnostics behind --fm4_ai_spike_log, src/ai_spike.cpp).
+# CCollisionAudio's collision sound entry (sub_82937278, its vtable 0x821561F8 slot 7): r3 = the
+# audio object, r4-r8 the collision's objects and kinds, r9 and r10 two vectors (it takes their
+# lengths), a ninth argument at r1+84.
+[[midasm_hook]]
+address = 0x82937278
+name = "Fm4AiSpikeCollisionAudio"
+registers = ["r1", "r3", "r4", "r5", "r6", "r7", "r8", "r9", "r10"]
