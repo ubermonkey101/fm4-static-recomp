@@ -213,7 +213,7 @@ std::string FormatField(const uint8_t* base, uint32_t object, const Field& field
   uint32_t address = object + field.offset;
   if (field.then) {
     const uint32_t pointer = Word(base, address);
-    if (pointer < 0x40000000 || Readable(base, pointer + *field.then, 16) < 16) {
+    if (pointer < 0x10000 || Readable(base, pointer + *field.then, 16) < 16) {
       return fmt::format("{}=<{:08X}>", field.label, pointer);
     }
     address = pointer + *field.then;
@@ -329,13 +329,13 @@ void DumpObject(const uint8_t* base, uint32_t kind, uint32_t vtable, uint32_t ad
   std::fwrite(base + address, 1, size, file);
 }
 
-// Every committed guest page from 0x40000000 to 0xC0000000 (the virtual heaps, the executable's
+// Every committed guest page from 0x00010000 to 0xC0000000 (the virtual heaps, the executable's
 // image and the first physical view), for words equal to a known vtable.
 void Scan(const uint8_t* base) {
   const auto started = std::chrono::steady_clock::now();
   g_race.instances.clear();
   uint64_t scanned_bytes = 0;
-  uint64_t address = 0x40000000;
+  uint64_t address = 0x10000;
   while (address < 0xC0000000) {
     MEMORY_BASIC_INFORMATION info;
     if (!VirtualQuery(base + address, &info, sizeof(info))) {
@@ -479,14 +479,14 @@ std::string Describe(const uint8_t* base, uint32_t pointer) {
       return fmt::format("{} {:08X}", ClassName(vtable), pointer);
     }
   }
-  if (pointer >= 0x40000000 && Readable(base, pointer, 4) == 4) {
+  if (pointer >= 0x10000 && Readable(base, pointer, 4) == 4) {
     return fmt::format("{:08X}(vt {:08X})", pointer, Word(base, pointer));
   }
   return fmt::format("{:08X}", pointer);
 }
 
 std::string Vector(const uint8_t* base, uint32_t pointer) {
-  if (pointer < 0x40000000 || Readable(base, pointer, 16) < 16) {
+  if (pointer < 0x10000 || Readable(base, pointer, 16) < 16) {
     return fmt::format("<{:08X}>", pointer);
   }
   const float x = Float(base, pointer), y = Float(base, pointer + 4), z = Float(base, pointer + 8);
@@ -609,7 +609,7 @@ void BuildRoster(const uint8_t* base, const std::vector<uint32_t>& cars) {
                 "CMetaAIDriver {:08X} (vt {:08X}) aggression {:.2f}",
                 entry.index, entry.human ? "player" : "AI", entry.aicar, entry.dyn, entry.passing,
                 entry.meta,
-                entry.meta >= 0x40000000 && Readable(base, entry.meta, 4) ? Word(base, entry.meta) : 0,
+                entry.meta >= 0x10000 && Readable(base, entry.meta, 4) ? Word(base, entry.meta) : 0,
                 entry.passing ? Float(base, entry.passing + kPassingAggression) : -1.0f);
   }
 }
@@ -764,7 +764,7 @@ void NoteCollisionAudio(const uint8_t* base, uint32_t r1, const uint32_t (&args)
       if (player_b) {
         std::swap(a, b);
       }
-      const float intensity = args[5] >= 0x40000000 && Readable(base, args[5], 4) == 4
+      const float intensity = args[5] >= 0x10000 && Readable(base, args[5], 4) == 4
                                   ? Float(base, args[5])
                                   : 0.0f;
       Contact& contact = g_contacts[{a, b}];
