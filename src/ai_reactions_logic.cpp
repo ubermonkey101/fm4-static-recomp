@@ -208,8 +208,9 @@ int Director::Severity(const Contact& contact) const {
   return std::max(by_speed, by_impact);
 }
 
-std::optional<Reaction> Director::Reply(double time, int car, const RaceOrder& order, Emoji emoji,
-                                        std::string text, std::string why, bool priority) {
+std::optional<Reaction> Director::Reply(double time, int car, const RaceOrder& order, Cause cause,
+                                        Emoji emoji, std::string text, std::string why,
+                                        bool priority) {
   if (car <= 0 || size_t(car) >= cars_.size()) {
     return std::nullopt;
   }
@@ -223,6 +224,8 @@ std::optional<Reaction> Director::Reply(double time, int car, const RaceOrder& o
   reaction.time = time;
   reaction.car = car;
   reaction.position = order.Position(size_t(car));
+  reaction.cause = cause;
+  reaction.grudge = memory.grudge;
   reaction.emoji = emoji;
   reaction.text = std::move(text);
   reaction.why = std::move(why);
@@ -255,7 +258,7 @@ std::optional<Reaction> Director::OnContact(const Contact& contact, const RaceOr
     }
     static constexpr std::array<std::string_view, 3> kLaugh = {"Ouch!", "Nice wall.",
                                                                "That'll buff out."};
-    auto reply = Reply(time, nearest, order, Emoji::kJoy,
+    auto reply = Reply(time, nearest, order, Cause::kWallLaugh, Emoji::kJoy,
                        Pick(kLaugh, cars_[nearest].replies),
                        std::format("player hit a wall, peak {:.1f}, {:.0f} m away",
                                    contact.peak_intensity, nearest_distance));
@@ -276,11 +279,11 @@ std::optional<Reaction> Director::OnContact(const Contact& contact, const RaceOr
                   contact.peak_intensity, contact.end - contact.start);
   if (contact.aggressor == ai) {
     if (severity == 2) {
-      return Reply(time, ai, order, Emoji::kCollision, "Sorry, my bad!",
+      return Reply(time, ai, order, Cause::kAiHitPlayer, Emoji::kCollision, "Sorry, my bad!",
                    "AI hit the player, " + detail, true);
     }
     static constexpr std::array<std::string_view, 2> kOops = {"Oops!", "Didn't see you there."};
-    return Reply(time, ai, order,
+    return Reply(time, ai, order, Cause::kAiTouchedPlayer,
                  memory.replies % 2 ? Emoji::kSweatSmile : Emoji::kGrimacing,
                  Pick(kOops, memory.replies), "AI touched the player, " + detail);
   }
@@ -290,28 +293,28 @@ std::optional<Reaction> Director::OnContact(const Contact& contact, const RaceOr
       return std::nullopt;
     }
     static constexpr std::array<std::string_view, 2> kEasy = {"Easy there...", "Hey!"};
-    return Reply(time, ai, order, Emoji::kUnamused, Pick(kEasy, memory.replies),
+    return Reply(time, ai, order, Cause::kContact, Emoji::kUnamused, Pick(kEasy, memory.replies),
                  "contact, " + detail);
   }
   ++memory.grudge;
   memory.last_player_hit = time;
   if (severity == 2) {
     if (memory.grudge >= 3) {
-      return Reply(time, ai, order, Emoji::kRage,
+      return Reply(time, ai, order, Cause::kPlayerRammed, Emoji::kRage,
                    std::format("That's {} times now!", memory.grudge),
                    std::format("player rammed it again (grudge {}), {}", memory.grudge, detail),
                    true);
     }
     static constexpr std::array<std::string_view, 2> kHard = {"Seriously?!", "What was that?!"};
-    return Reply(time, ai, order, Emoji::kCursing, Pick(kHard, memory.replies),
+    return Reply(time, ai, order, Cause::kPlayerRammed, Emoji::kCursing, Pick(kHard, memory.replies),
                  std::format("player rammed it (grudge {}), {}", memory.grudge, detail), true);
   }
   if (memory.grudge >= 2) {
-    return Reply(time, ai, order, Emoji::kTriumph, "Again?!",
+    return Reply(time, ai, order, Cause::kPlayerRammed, Emoji::kTriumph, "Again?!",
                  std::format("player hit it again (grudge {}), {}", memory.grudge, detail), true);
   }
   static constexpr std::array<std::string_view, 2> kWatch = {"Watch it!", "Mind the paint!"};
-  return Reply(time, ai, order, Emoji::kAngry, Pick(kWatch, memory.replies),
+  return Reply(time, ai, order, Cause::kPlayerRammed, Emoji::kAngry, Pick(kWatch, memory.replies),
                std::format("player hit it (grudge {}), {}", memory.grudge, detail));
 }
 
@@ -324,27 +327,27 @@ std::optional<Reaction> Director::OnOvertake(const Overtake& overtake, const Rac
     CarMemory& memory = cars_[ai];
     if (overtake.time - memory.last_player_hit <= options_.dirty_pass_window) {
       ++memory.grudge;
-      return Reply(overtake.time, ai, order, Emoji::kRage, "Dirty pass!",
+      return Reply(overtake.time, ai, order, Cause::kDirtyPass, Emoji::kRage, "Dirty pass!",
                    std::format("player passed it right after hitting it (grudge {})",
                                memory.grudge),
                    true);
     }
     if (memory.grudge > 0) {
-      return Reply(overtake.time, ai, order, Emoji::kTriumph, "I'll get you back.",
+      return Reply(overtake.time, ai, order, Cause::kGrudgePass, Emoji::kTriumph, "I'll get you back.",
                    std::format("player passed it (grudge {})", memory.grudge));
     }
     static constexpr std::array<std::string_view, 2> kClean = {"Nice move.", "Well driven."};
-    return Reply(overtake.time, ai, order,
+    return Reply(overtake.time, ai, order, Cause::kCleanPass,
                  memory.replies % 2 ? Emoji::kClap : Emoji::kThumbsUp,
                  Pick(kClean, memory.replies), "player passed it cleanly");
   }
   if (overtake.passed == 0 && overtake.passer > 0 && size_t(overtake.passer) < cars_.size()) {
     const int ai = overtake.passer;
     if (cars_[ai].grudge > 0) {
-      return Reply(overtake.time, ai, order, Emoji::kSmirk, "Payback!",
+      return Reply(overtake.time, ai, order, Cause::kPayback, Emoji::kSmirk, "Payback!",
                    std::format("it passed the player (grudge {})", cars_[ai].grudge));
     }
-    return Reply(overtake.time, ai, order, Emoji::kWave, "See ya!", "it passed the player");
+    return Reply(overtake.time, ai, order, Cause::kAiPassed, Emoji::kWave, "See ya!", "it passed the player");
   }
   return std::nullopt;
 }
@@ -486,6 +489,93 @@ bool Bubbles::Active(double now) const {
   return std::any_of(bubbles_.begin(), bubbles_.end(), [&](const auto& entry) {
     return now - entry.second.first < options_.lifetime;
   });
+}
+
+std::string_view MoodName(Mood mood) {
+  switch (mood) {
+    case Mood::kNormal:
+      return "normal";
+    case Mood::kSorry:
+      return "sorry";
+    case Mood::kGivingRoom:
+      return "giving room";
+    case Mood::kFiredUp:
+      return "fired up";
+  }
+  return "?";
+}
+
+DriveSettings SettingsFor(Mood mood) {
+  DriveSettings settings;
+  switch (mood) {
+    case Mood::kNormal:
+      break;
+    case Mood::kSorry:
+      settings.pace = 0.85f;
+      settings.aggression = 0.0f;
+      settings.clearance = 3.0f;
+      break;
+    case Mood::kGivingRoom:
+      settings.aggression = 0.0f;
+      settings.clearance = 3.0f;
+      break;
+    case Mood::kFiredUp:
+      settings.aggression = 1.0f;
+      settings.boost = true;
+      break;
+  }
+  return settings;
+}
+
+void Moods::Reset(size_t car_count) { cars_.assign(car_count, State{}); }
+
+void Moods::Set(int car, Mood mood, double from, double seconds) {
+  if (car <= 0 || size_t(car) >= cars_.size()) {
+    return;
+  }
+  State& state = cars_[size_t(car)];
+  // A calmer mood does not cut a fired-up one short.
+  if (state.mood == Mood::kFiredUp && state.until > from && mood != Mood::kFiredUp &&
+      mood != Mood::kNormal) {
+    return;
+  }
+  state = {mood, from + seconds};
+}
+
+void Moods::OnReaction(const Reaction& reaction) {
+  const double t = reaction.time;
+  switch (reaction.cause) {
+    case Cause::kAiHitPlayer:
+      Set(reaction.car, Mood::kSorry, t, options_.sorry_seconds);
+      break;
+    case Cause::kAiTouchedPlayer:
+      Set(reaction.car, Mood::kSorry, t, options_.touch_seconds);
+      break;
+    case Cause::kCleanPass:
+      Set(reaction.car, Mood::kGivingRoom, t, options_.room_seconds);
+      break;
+    case Cause::kDirtyPass:
+      Set(reaction.car, Mood::kFiredUp, t, options_.fired_up_seconds);
+      break;
+    case Cause::kPlayerRammed:
+      if (reaction.grudge >= options_.fired_up_grudge) {
+        Set(reaction.car, Mood::kFiredUp, t, options_.fired_up_seconds);
+      }
+      break;
+    case Cause::kPayback:
+      // Even again: back to normal.
+      Set(reaction.car, Mood::kNormal, t, 0.0);
+      break;
+    default:
+      break;
+  }
+}
+
+Mood Moods::Get(size_t car, double now) const {
+  if (car >= cars_.size() || now >= cars_[car].until) {
+    return Mood::kNormal;
+  }
+  return cars_[car].mood;
 }
 
 }  // namespace fm4_static_recomp::aireactions

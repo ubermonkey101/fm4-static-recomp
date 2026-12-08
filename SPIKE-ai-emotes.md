@@ -391,6 +391,39 @@ Limits of this test: the scripted player hit a wall early (about 700 m driven ag
 the player was not among the AI and AI-player behaviour was not measured; and Quick Race AI is
 already at aggression 1, the top of the blend.
 
+## Phase 3 status: behaviour built, verified in scripted races (2026-12-08)
+
+`--fm4_ai_reactions_behaviour=true` (off by default; needs `--fm4_ai_reactions=true`). A reply
+now also sets the replying driver's mood for a while (`Moods` in `src/ai_reactions_logic.cpp`):
+
+| Reply | Mood | For | Changes |
+|-------|------|-----|---------|
+| The AI hit you hard ("Sorry, my bad!") | sorry | 8 s | braking and cornering x0.85, aggression 0, car clearance 3 m |
+| The AI touched you ("Oops!") | sorry | 4 s | the same |
+| You passed it cleanly | giving room | 5 s | aggression 0, car clearance 3 m |
+| A dirty pass, or a ram with a grudge of 2 or more | fired up | 20 s | aggression 1, the game's catch-up boost on (TorqueBoostCheatLevel 1, no distance needed, x2 far behind) |
+| It passed you holding a grudge ("Payback!") | back to normal | | |
+
+A calmer mood does not cut a fired-up one short. Each change is written into that driver only,
+and its own values go back when the mood ends and when the race ends.
+
+How it reaches the drivers: a new hook `Fm4AiDriverConfigured` (`0x82A98B88`, r31 = the
+CMetaAIDriver, after `sub_82A98AD8` copied its config) collects the drivers. At set-off each
+is matched to its car through CPassingDriver (`meta+0x48`, its `+0x1C` is the CAICar) and its
+settings are saved. Aggression is re-blended by calling `sub_82A91C08`, as the spike did.
+
+Verified (`.local/spike/p3-sorry`, `p3-room`, `p3-fired`, with
+`--fm4_ai_reactions_behaviour_test=sorry|room|fired`, which puts every AI driver in that mood 5 s
+after set-off): 11 of 11 drivers found; read back after each change, e.g. "braking max 0.842
+(was 0.990), aggression 0.00, clearance 3.00"; the game's values back after 8 s and 5 s. 21 unit
+tests pass. In plain scripted races the player falls behind before touching anyone, so moods
+from real replies were not seen here.
+
+What is known to show and what is not: "sorry" costs about 5% pace and leaves more room, so the
+car visibly drops back; "giving room" is subtle (about half a metre more side by side);
+**"fired up" may do nothing**: the boost had no effect with the AI ahead of the player, and
+nobody has tested it with a fired-up car behind the player.
+
 ## Spike cvars (diagnostics only)
 
 | Cvar | Default | Use |

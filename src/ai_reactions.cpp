@@ -31,6 +31,13 @@ REXCVAR_DEFINE_BOOL(fm4_ai_reactions_log, false, "Forza Motorsport 4",
                     "position, lap progress)");
 REXCVAR_DEFINE_BOOL(fm4_ai_reactions_overhead, true, "Forza Motorsport 4",
                     "AI reactions: also show each reply's emoji over the car that said it");
+REXCVAR_DEFINE_BOOL(fm4_ai_reactions_behaviour, false, "Forza Motorsport 4",
+                    "AI reactions: drivers also drive differently for a while after a reply "
+                    "(drop back after hitting you, let a clean pass stand, the catch-up boost "
+                    "when you wronged them)");
+REXCVAR_DEFINE_STRING(fm4_ai_reactions_behaviour_test, "", "Forza Motorsport 4",
+                      "AI reactions (testing): 'sorry', 'room' or 'fired' puts every AI driver "
+                      "in that mood 5 s after the player sets off");
 REXCVAR_DEFINE_BOOL(fm4_ai_reactions_markers, false, "Forza Motorsport 4",
                     "AI reactions (testing): mark every AI car on screen with its race position");
 
@@ -46,6 +53,21 @@ constexpr uint32_t kDynVtable = 0x8200316C;
 constexpr uint32_t kDynPosition = 0x10;
 constexpr uint32_t kDynVelocity = 0x50;
 constexpr uint32_t kDynCollision = 0x960;
+// Phase 3 (SPIKE-ai-emotes.md, section 3 and the phase 3 tests).
+constexpr uint32_t kMetaVtable = 0x821848DC;
+constexpr uint32_t kMetaPassing = 0x48;
+constexpr uint32_t kMetaConfig = 0x4C;
+constexpr uint32_t kPassingVtable = 0x8218486C;
+constexpr uint32_t kPassingCar = 0x1C;
+constexpr uint32_t kPassingAggression = 0x2CC;
+constexpr uint32_t kPassingClearance = 0x2D8;
+constexpr uint32_t kAggressionBlend = 0x82A91C08;  // re-blends the passing values
+constexpr uint32_t kSkill = 280;                   // the AISkills block in the config
+constexpr uint32_t kPaceFields[] = {36, 40, 44, 48};  // braking min/max, cornering min/max
+// DistBehindForMaxPerf, DistBehindForTorqueBoost, FarBehindTorqueBoost, TorqueBoostCheatLevel,
+// and their values with the boost on.
+constexpr uint32_t kBoostFields[] = {52, 60, 64, 76};
+constexpr float kBoostValues[] = {0.0f, 0.0f, 2.0f, 1.0f};
 
 // The player has started driving above this speed (m/s): the order counts from then.
 constexpr float kRaceStartSpeed = 3.0f;
@@ -77,12 +99,24 @@ std::set<uint32_t> g_ai_cars;               // CAICar objects seen constructed
 std::map<uint32_t, double> g_stepped;       // CCarDynamics -> clock it was last stepped
 std::vector<ContactSample> g_collisions;    // a and b are collision interfaces until Tick
 std::map<uint32_t, int> g_collision_index;  // collision interface -> car index, for the hook
+std::set<uint32_t> g_ai_drivers;            // CMetaAIDriver objects seen configured
 double g_clock = 0;                         // seconds of main loop steps
+
+// One AI driver's settings that the behaviour changes, as the game had them.
+struct Driver {
+  uint32_t meta = 0, passing = 0, config = 0;
+  float pace[4] = {};
+  float boost[4] = {};
+  float aggression = 0, clearance = 0;
+  Mood applied = Mood::kNormal;
+};
 
 // The game thread's.
 struct Race {
   bool active = false;
   bool racing = false;  // the player has set off
+  double set_off = 0;
+  bool mood_test_done = false;
   double started = 0;
   double next_roster_check = 0;
   double next_log = 0;
@@ -95,6 +129,8 @@ struct Race {
   RaceOrder order;
   Director director;
   ContactMerger merger;
+  Moods moods;
+  std::vector<std::optional<Driver>> drivers;  // by car index
 };
 Race g_race;
 
@@ -355,6 +391,128 @@ std::pair<std::vector<uint32_t>, std::vector<uint32_t>> FindCars(
   return {ai_cars, dynamics};
 }
 
+// --- Behaviour (phase 3) ---
+
+void StoreFloat(uint8_t* base, uint32_t address, float value) {
+  const uint32_t word = std::byteswap(std::bit_cast<uint32_t>(value));
+  std::memcpy(base + address, &word, 4);
+}
+
+// The driver's objects are still the ones it had when linked.
+bool DriverValid(const uint8_t* base, const Driver& driver) {
+  return InGuest(driver.meta, 0x100) && Word(base, driver.meta) == kMetaVtable &&
+         Word(base, driver.meta + kMetaPassing) == driver.passing &&
+         Word(base, driver.meta + kMetaConfig) == driver.config &&
+         InGuest(driver.passing, 0x400) && Word(base, driver.passing) == kPassingVtable &&
+         InGuest(driver.config, 1676);
+}
+
+// Finds each AI car's driver among the configured CMetaAIDrivers and keeps its settings.
+void LinkDrivers(const uint8_t* base) {
+  std::vector<uint32_t> metas;
+  {
+    const std::lock_guard lock(g_input_mutex);
+    std::erase_if(g_ai_drivers, [&](uint32_t meta) {
+      return !InGuest(meta, 0x100) || Word(base, meta) != kMetaVtable;
+    });
+    metas.assign(g_ai_drivers.begin(), g_ai_drivers.end());
+  }
+  g_race.drivers.assign(g_race.ai_cars.size(), std::nullopt);
+  size_t linked = 0;
+  for (const uint32_t meta : metas) {
+    Driver driver;
+    driver.meta = meta;
+    driver.passing = Word(base, meta + kMetaPassing);
+    driver.config = Word(base, meta + kMetaConfig);
+    if (!InGuest(driver.passing, 0x400) || Word(base, driver.passing) != kPassingVtable ||
+        !InGuest(driver.config, 1676)) {
+      continue;
+    }
+    const uint32_t car = Word(base, driver.passing + kPassingCar);
+    const auto it = std::find(g_race.ai_cars.begin(), g_race.ai_cars.end(), car);
+    if (it == g_race.ai_cars.end() || it == g_race.ai_cars.begin()) {
+      continue;  // not in this race, or the player's
+    }
+    for (size_t i = 0; i < 4; ++i) {
+      driver.pace[i] = Float(base, driver.config + kSkill + kPaceFields[i]);
+      driver.boost[i] = Float(base, driver.config + kSkill + kBoostFields[i]);
+    }
+    driver.aggression = Float(base, driver.passing + kPassingAggression);
+    driver.clearance = Float(base, driver.passing + kPassingClearance);
+    g_race.drivers[size_t(it - g_race.ai_cars.begin())] = driver;
+    ++linked;
+  }
+  REXLOG_INFO("AI reactions: behaviour: {} of {} AI drivers found ({} configured drivers seen)",
+              linked, g_race.ai_cars.size() - 1, metas.size());
+}
+
+void ApplyMood(uint8_t* base, const GuestCall& call, size_t car, Mood mood) {
+  auto& slot = g_race.drivers[car];
+  if (!slot || !DriverValid(base, *slot)) {
+    return;
+  }
+  Driver& driver = *slot;
+  const DriveSettings settings = SettingsFor(mood);
+  for (size_t i = 0; i < 4; ++i) {
+    StoreFloat(base, driver.config + kSkill + kPaceFields[i], driver.pace[i] * settings.pace);
+    StoreFloat(base, driver.config + kSkill + kBoostFields[i],
+               settings.boost ? kBoostValues[i] : driver.boost[i]);
+  }
+  const float aggression = settings.aggression.value_or(driver.aggression);
+  const bool reblend = aggression != Float(base, driver.passing + kPassingAggression);
+  StoreFloat(base, driver.passing + kPassingAggression, aggression);
+  StoreFloat(base, driver.passing + kPassingClearance,
+             settings.clearance.value_or(driver.clearance));
+  if (reblend && call) {
+    call(kAggressionBlend, driver.passing);
+  }
+  driver.applied = mood;
+}
+
+void UpdateMoods(uint8_t* base, const GuestCall& call) {
+  for (size_t car = 1; car < g_race.drivers.size(); ++car) {
+    if (!g_race.drivers[car]) {
+      continue;
+    }
+    const Mood mood = g_race.moods.Get(car, g_clock);
+    if (mood == g_race.drivers[car]->applied) {
+      continue;
+    }
+    const DriveSettings settings = SettingsFor(mood);
+    REXLOG_INFO("AI reactions: t={:.2f} P{} (#{}) {}: pace x{:.2f}, aggression {}, clearance {}, "
+                "boost {}",
+                g_clock - g_race.started, g_race.order.Position(car), car, MoodName(mood),
+                settings.pace,
+                settings.aggression ? std::format("{:.2f}", *settings.aggression) : "game's",
+                settings.clearance ? std::format("{:.1f} m", *settings.clearance) : "game's",
+                settings.boost ? "on" : "off");
+    ApplyMood(base, call, car, mood);
+    const Driver& driver = *g_race.drivers[car];
+    REXLOG_INFO("AI reactions:   #{} now: braking max {:.3f} (was {:.3f}), aggression {:.2f}, "
+                "clearance {:.2f}, boost level {:.0f}{}",
+                car, Float(base, driver.config + kSkill + kPaceFields[1]), driver.pace[1],
+                Float(base, driver.passing + kPassingAggression),
+                Float(base, driver.passing + kPassingClearance),
+                Float(base, driver.config + kSkill + kBoostFields[3]),
+                driver.applied == mood ? "" : " (not applied: the driver went away)");
+  }
+}
+
+// Puts every changed driver back as the game had it.
+void RestoreDrivers(uint8_t* base, const GuestCall& call) {
+  size_t restored = 0;
+  for (size_t car = 1; car < g_race.drivers.size(); ++car) {
+    if (g_race.drivers[car] && g_race.drivers[car]->applied != Mood::kNormal) {
+      ApplyMood(base, call, car, Mood::kNormal);
+      ++restored;
+    }
+  }
+  if (restored) {
+    REXLOG_INFO("AI reactions: behaviour: {} drivers back to normal", restored);
+  }
+  g_race.drivers.clear();
+}
+
 void StartRace(std::vector<uint32_t> ai_cars, std::vector<uint32_t> dynamics) {
   g_race.ai_cars = std::move(ai_cars);
   g_race.dynamics = std::move(dynamics);
@@ -364,6 +522,8 @@ void StartRace(std::vector<uint32_t> ai_cars, std::vector<uint32_t> dynamics) {
   g_race.order.Reset(g_race.ai_cars.size());
   g_race.director.Reset(g_race.ai_cars.size());
   g_race.merger.Clear();
+  g_race.moods.Reset(g_race.ai_cars.size());
+  g_race.drivers.clear();
   ResetCamera();
   std::map<uint32_t, int> index;
   for (size_t i = 0; i < g_race.dynamics.size(); ++i) {
@@ -382,7 +542,8 @@ void StartRace(std::vector<uint32_t> ai_cars, std::vector<uint32_t> dynamics) {
   REXLOG_INFO("AI reactions: {} cars:{}", g_race.ai_cars.size(), list);
 }
 
-void StopRace(const char* why) {
+void StopRace(uint8_t* base, const GuestCall& call, const char* why) {
+  RestoreDrivers(base, call);
   if (!g_race.ai_cars.empty()) {
     REXLOG_INFO("AI reactions: race over ({}) after {:.1f} s", why, g_clock - g_race.started);
   }
@@ -432,6 +593,9 @@ void React(const std::optional<Reaction>& reaction) {
     const std::lock_guard lock(g_feed_mutex);
     g_feed.Add(WallSeconds(), *reaction);
     g_bubbles.Add(WallSeconds(), *reaction);
+  }
+  if (REXCVAR_GET(fm4_ai_reactions_behaviour)) {
+    g_race.moods.OnReaction(*reaction);
   }
   ShowOverlay(true);
 }
@@ -518,6 +682,16 @@ void NoteAiCar(uint32_t ai_car) {
   }
 }
 
+void NoteAiDriver(uint32_t meta) {
+  if (!Enabled()) {
+    return;
+  }
+  const std::lock_guard lock(g_input_mutex);
+  if (g_ai_drivers.size() < 256) {
+    g_ai_drivers.insert(meta);
+  }
+}
+
 void NoteCar(uint32_t dynamics) {
   if (!Enabled()) {
     return;
@@ -552,7 +726,7 @@ void NoteCollision(uint32_t a, uint32_t b, float intensity) {
   g_collisions.push_back(sample);
 }
 
-void Tick(const uint8_t* base, double step_seconds) {
+void Tick(uint8_t* base, double step_seconds, const GuestCall& call) {
   if (!Enabled()) {
     return;
   }
@@ -579,7 +753,7 @@ void Tick(const uint8_t* base, double step_seconds) {
 
   if (stepped.empty()) {
     if (g_race.active) {
-      StopRace("cars stopped");
+      StopRace(base, call, "cars stopped");
       g_race.active = false;
     }
     return;
@@ -598,7 +772,7 @@ void Tick(const uint8_t* base, double step_seconds) {
     auto [ai_cars, dynamics] = FindCars(base, stepped);
     if (!ai_cars.empty() && ai_cars != g_race.ai_cars) {
       if (!g_race.ai_cars.empty()) {
-        StopRace("the cars changed");
+        StopRace(base, call, "the cars changed");
       }
       StartRace(std::move(ai_cars), std::move(dynamics));
     }
@@ -607,7 +781,7 @@ void Tick(const uint8_t* base, double step_seconds) {
     return;
   }
   if (!ReadCars(base)) {
-    StopRace("a car went away");
+    StopRace(base, call, "a car went away");
     return;
   }
   UpdateCamera(base, g_race.cars[0].position, Speed(g_race.cars[0]));
@@ -622,7 +796,12 @@ void Tick(const uint8_t* base, double step_seconds) {
       return;
     }
     g_race.racing = true;
+    g_race.set_off = g_clock;
+    g_race.mood_test_done = false;
     g_race.order.Reset(g_race.cars.size());
+    if (REXCVAR_GET(fm4_ai_reactions_behaviour)) {
+      LinkDrivers(base);
+    }
     REXLOG_INFO("AI reactions: t={:.2f} the player set off", g_clock - g_race.started);
   }
 
@@ -656,6 +835,24 @@ void Tick(const uint8_t* base, double step_seconds) {
                 overtake.time - g_race.started, overtake.passer, overtake.passed,
                 g_race.order.Position(0));
     React(g_race.director.OnOvertake(overtake, g_race.order));
+  }
+  if (REXCVAR_GET(fm4_ai_reactions_behaviour)) {
+    const std::string test = REXCVAR_GET(fm4_ai_reactions_behaviour_test);
+    if (!test.empty() && !g_race.mood_test_done && g_clock - g_race.set_off >= 5.0) {
+      g_race.mood_test_done = true;
+      const Cause cause = test == "sorry"  ? Cause::kAiHitPlayer
+                          : test == "room" ? Cause::kCleanPass
+                                           : Cause::kDirtyPass;
+      REXLOG_INFO("AI reactions: behaviour test: every AI driver as after {}", test);
+      for (size_t car = 1; car < g_race.cars.size(); ++car) {
+        Reaction reaction;
+        reaction.time = g_clock;
+        reaction.car = int(car);
+        reaction.cause = cause;
+        g_race.moods.OnReaction(reaction);
+      }
+    }
+    UpdateMoods(base, call);
   }
   if (REXCVAR_GET(fm4_ai_reactions_log) && g_clock >= g_race.next_log) {
     g_race.next_log = g_clock + 1.0;

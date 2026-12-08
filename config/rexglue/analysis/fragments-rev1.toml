@@ -638,3 +638,10 @@ registers = ["r1", "r3", "r4", "r5", "r6", "r7", "r8", "r9", "r10"]
 address = 0x82A9E7C0
 name = "Fm4AiCarCreated"
 registers = ["r31"]
+
+# sub_82A98AD8 has copied a driver's race config (1676 bytes, pointer at +0x4C) and its
+# temperament: r31 is the CMetaAIDriver, +0x48 its CPassingDriver (SPIKE-ai-emotes.md, phase 3).
+[[midasm_hook]]
+address = 0x82A98B88
+name = "Fm4AiDriverConfigured"
+registers = ["r31"]

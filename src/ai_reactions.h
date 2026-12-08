@@ -25,13 +25,17 @@ bool Enabled();
 // --- From the game hooks (src/game_hooks.cpp) ---
 // The CAICar constructor has finished (any thread).
 void NoteAiCar(uint32_t ai_car);
+// An AI driver's race config is in place (sub_82A98AD8): its CMetaAIDriver (any thread).
+void NoteAiDriver(uint32_t meta);
 // A car's physics update: its CCarDynamics (car stepping threads).
 void NoteCar(uint32_t dynamics);
 // CCollisionAudio's collision sound: the two collision interfaces (CCarDynamics+0x960; 0 for
 // the world) and the impact strength (the audio thread).
 void NoteCollision(uint32_t a, uint32_t b, float intensity);
-// Once per main loop iteration on the game thread.
-void Tick(const uint8_t* base, double step_seconds);
+// Once per main loop iteration on the game thread. `call` runs a guest function with one
+// argument (the phase 3 behaviour re-blends a driver's passing values with it).
+using GuestCall = std::function<uint32_t(uint32_t address, uint32_t argument)>;
+void Tick(uint8_t* base, double step_seconds, const GuestCall& call);
 
 // --- The overlay (src/ai_reactions_overlay.cpp, UI thread) ---
 // The app shows the overlay when this is called with true and removes it with false, so the

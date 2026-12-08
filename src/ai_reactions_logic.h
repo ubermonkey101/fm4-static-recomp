@@ -154,10 +154,26 @@ class RaceOrder {
 
 // --- Reactions ------------------------------------------------------------------------------
 
+// What a reply answers.
+enum class Cause : uint8_t {
+  kContact,          // a brush, or no one to blame
+  kPlayerRammed,     // the player drove into the car
+  kAiTouchedPlayer,  // the car touched the player
+  kAiHitPlayer,      // the car hit the player hard
+  kCleanPass,        // the player passed it cleanly
+  kDirtyPass,        // the player passed it right after hitting it
+  kGrudgePass,       // the player passed it, and it holds a grudge
+  kAiPassed,         // it passed the player
+  kPayback,          // it passed the player, holding a grudge
+  kWallLaugh,        // the player hit a wall near it
+};
+
 struct Reaction {
   double time = 0;
   int car = -1;      // the AI car that reacts
   int position = 0;  // its race position then
+  Cause cause = Cause::kContact;
+  int grudge = 0;  // the car's grudge after this
   Emoji emoji = Emoji::kAngry;
   std::string text;
   std::string why;  // for the log
@@ -208,8 +224,9 @@ class Director {
 
   // 0 light, 1 medium, 2 hard.
   int Severity(const Contact& contact) const;
-  std::optional<Reaction> Reply(double time, int car, const RaceOrder& order, Emoji emoji,
-                                std::string text, std::string why, bool priority = false);
+  std::optional<Reaction> Reply(double time, int car, const RaceOrder& order, Cause cause,
+                                Emoji emoji, std::string text, std::string why,
+                                bool priority = false);
 
   Options options_;
   std::vector<CarMemory> cars_;
@@ -328,6 +345,57 @@ class Bubbles {
  private:
   Options options_;
   std::map<int, std::pair<double, Emoji>> bubbles_;  // car -> (added, emoji)
+};
+
+// --- Behaviour (phase 3) ---------------------------------------------------------------------
+
+// How an AI driver is driving because of the player, for a while after a reply.
+enum class Mood : uint8_t {
+  kNormal,
+  kSorry,       // it hit the player: drops back and gives room
+  kGivingRoom,  // the player passed it cleanly: lets the pass stand
+  kFiredUp,     // the player wronged it: the game's catch-up boost on (untested on hardware)
+};
+std::string_view MoodName(Mood mood);
+
+// What to change in the driver (SPIKE-ai-emotes.md, phase 3: braking and cornering are read
+// live and can only slow a car; aggression and car clearance shape passing; the boost fields
+// are the game's own catch-up for cars behind).
+struct DriveSettings {
+  float pace = 1.0f;                // a factor on braking and cornering skill
+  std::optional<float> aggression;  // 0 to 1; nothing keeps the game's
+  std::optional<float> clearance;   // metres to other cars; nothing keeps the game's
+  bool boost = false;
+  bool operator==(const DriveSettings&) const = default;
+};
+DriveSettings SettingsFor(Mood mood);
+
+class Moods {
+ public:
+  struct Options {
+    double sorry_seconds = 8.0;   // after a hard hit on the player
+    double touch_seconds = 4.0;   // after a touch
+    double room_seconds = 5.0;    // after the player's clean pass
+    double fired_up_seconds = 20.0;
+    int fired_up_grudge = 2;  // a ram makes the car fired up from this grudge on
+  };
+
+  Moods() : Moods(Options{}) {}
+  explicit Moods(Options options) : options_(options) {}
+
+  void Reset(size_t car_count);
+  void OnReaction(const Reaction& reaction);
+  Mood Get(size_t car, double now) const;
+
+ private:
+  struct State {
+    Mood mood = Mood::kNormal;
+    double until = 0;
+  };
+  void Set(int car, Mood mood, double from, double seconds);
+
+  Options options_;
+  std::vector<State> cars_;
 };
 
 }  // namespace fm4_static_recomp::aireactions

@@ -354,3 +354,66 @@ TEST_CASE("Each car keeps its newest emote, which pops in and fades", "[ai_react
   REQUIRE_FALSE(bubbles.Active(1.0 + 3.5));
   REQUIRE(bubbles.Visible(5.0).empty());
 }
+
+namespace {
+
+Reaction Said(double time, int car, Cause cause, int grudge = 0) {
+  Reaction reaction;
+  reaction.time = time;
+  reaction.car = car;
+  reaction.cause = cause;
+  reaction.grudge = grudge;
+  return reaction;
+}
+
+}  // namespace
+
+TEST_CASE("Replies set a mood for a while", "[ai_reactions]") {
+  Moods moods;
+  moods.Reset(4);
+  moods.OnReaction(Said(10.0, 1, Cause::kAiHitPlayer));
+  moods.OnReaction(Said(10.0, 2, Cause::kCleanPass));
+  moods.OnReaction(Said(10.0, 3, Cause::kPlayerRammed, 1));
+  REQUIRE(moods.Get(1, 12.0) == Mood::kSorry);
+  REQUIRE(moods.Get(1, 18.0) == Mood::kNormal);
+  REQUIRE(moods.Get(2, 14.0) == Mood::kGivingRoom);
+  REQUIRE(moods.Get(2, 15.0) == Mood::kNormal);
+  REQUIRE(moods.Get(3, 11.0) == Mood::kNormal);  // a first ram: angry, not fired up
+  moods.OnReaction(Said(12.0, 3, Cause::kPlayerRammed, 2));
+  REQUIRE(moods.Get(3, 20.0) == Mood::kFiredUp);
+  REQUIRE(moods.Get(3, 32.0) == Mood::kNormal);
+  // The player is never given a mood.
+  moods.OnReaction(Said(12.0, 0, Cause::kAiHitPlayer));
+  REQUIRE(moods.Get(0, 13.0) == Mood::kNormal);
+}
+
+TEST_CASE("A fired-up driver stays fired up until it gets even", "[ai_reactions]") {
+  Moods moods;
+  moods.Reset(2);
+  moods.OnReaction(Said(0.0, 1, Cause::kDirtyPass, 1));
+  moods.OnReaction(Said(2.0, 1, Cause::kCleanPass));
+  REQUIRE(moods.Get(1, 3.0) == Mood::kFiredUp);
+  moods.OnReaction(Said(5.0, 1, Cause::kPayback, 1));
+  REQUIRE(moods.Get(1, 6.0) == Mood::kNormal);
+}
+
+TEST_CASE("Each mood changes the driver as tested", "[ai_reactions]") {
+  REQUIRE(SettingsFor(Mood::kNormal) == DriveSettings{});
+  REQUIRE(SettingsFor(Mood::kSorry).pace < 1.0f);
+  REQUIRE(*SettingsFor(Mood::kSorry).aggression == 0.0f);
+  REQUIRE(*SettingsFor(Mood::kGivingRoom).clearance > 1.0f);
+  REQUIRE(SettingsFor(Mood::kGivingRoom).pace == 1.0f);
+  REQUIRE(SettingsFor(Mood::kFiredUp).boost);
+}
+
+TEST_CASE("Replies carry their cause and the grudge", "[ai_reactions]") {
+  RaceOrder order;
+  const auto cars = TwoCars(0.0f, 5.0f);
+  order.Update(0.0, cars);
+  Director director;
+  auto reply = director.OnContact({0, 1, 1.0, 1.0, 60.0f, 1, 0, 0.0f}, order, cars);
+  REQUIRE(reply->cause == Cause::kPlayerRammed);
+  REQUIRE(reply->grudge == 1);
+  reply = director.OnContact({0, 1, 10.0, 10.0, 60.0f, 1, 1, 6.0f}, order, cars);
+  REQUIRE(reply->cause == Cause::kAiHitPlayer);
+}
