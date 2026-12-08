@@ -304,6 +304,33 @@ Known gaps: a bubble can show over a car hidden behind a wall (no depth test); i
 with the cockpit and bumper views but those were not tested; replays and photo mode are not
 handled (the camera is then far from the player, so the bubbles simply stop).
 
+## Phase 3: measured aggression test (2026-12-07)
+
+`--fm4_ai_spike_measure=60` measures the AI's driving for 60 s from the moment the player sets
+off. Scripted Quick Races (full throttle, the player last on the grid). Every AI car was set to
+aggression 0 before the start, or left at the Quick Race default of 1. The value held to the end
+of every run.
+
+| Run | AI-AI contacts | AI-AI passes | Side by side (car-s) | Closest when side by side | Following gap | Under 12 m behind |
+|-----|---:|---:|---:|---:|---:|---:|
+| 0 (try0) | 2 | 26 | 25.0 | 2.62 m | 22.3 m | 19% |
+| 0 (1) | 2 | 22 | 21.5 | 2.73 m | 22.3 m | 14% |
+| 0 (2) | 2 | 27 | 41.7 | 2.67 m | 25.0 m | 10% |
+| 0 (3) | 2 | 19 | 29.1 | 2.82 m | 21.4 m | 17% |
+| 1 (1) | 2 | 16 | 33.7 | 2.28 m | 25.9 m | 12% |
+| 1 (2) | 2 | 29 | 36.7 | 2.43 m | 21.1 m | 22% |
+| 1 (3) | 5 | 30 | 33.1 | 1.94 m | 24.2 m | 13% |
+
+The only clear difference: at aggression 0 the AI leaves about **0.5 m more room** side by side
+(2.62-2.82 m against 1.94-2.43 m, no overlap), and the one run with more AI-AI contacts was at
+aggression 1. Passes, following gaps and pace (about 2400 m per car in 60 s either way) differ
+no more than run to run. So the setting works but is **subtle**: on its own it would not read as
+"this driver is out to get me".
+
+Limits of this test: the scripted player hit a wall early (about 700 m driven against 2400 m), so
+the player was not among the AI and AI-player behaviour was not measured; and Quick Race AI is
+already at aggression 1, the top of the blend.
+
 ## Spike cvars (diagnostics only)
 
 | Cvar | Default | Use |
@@ -316,4 +343,5 @@ handled (the camera is then far from the player, so the bubbles simply stop).
 | `fm4_ai_spike_fields` | "" | Extra fields to log, `<car\|vtable>:<off>[><off>]:<f\|f3\|w\|h\|b>:<label>,...` |
 | `fm4_ai_spike_poke` | "" | Writes `<vtable>:<off>=<float>\|<n>i` after `fm4_ai_spike_poke_after` s |
 | `fm4_ai_spike_aggression` | -1 | If >= 0, sets every AI's aggression and re-blends after `poke_after` s |
+| `fm4_ai_spike_measure` | 0 | If > 0, measures the AI's driving for that many seconds from set-off and logs a `MEASURE` summary |
 | `fm4_ai_spike_camera_at` | 0 | If > 0, searches memory for the camera that many seconds into a race and logs what fits |

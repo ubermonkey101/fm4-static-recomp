@@ -60,6 +60,10 @@ REXCVAR_DEFINE_DOUBLE(fm4_ai_spike_aggression, -1.0, "Forza Motorsport 4",
                       "Diagnostics (AI reactions spike): from fm4_ai_spike_poke_after seconds into "
                       "a race, every AI driver's passing aggression (0 to 1) is set to this and "
                       "the game's own blend (sub_82A91C08) runs again; -1 leaves it");
+REXCVAR_DEFINE_DOUBLE(fm4_ai_spike_measure, 0.0, "Forza Motorsport 4",
+                      "AI spike: if > 0, measures how the AI drives for that many seconds from "
+                      "when the player sets off (contacts, passes, side by side, gaps) and logs "
+                      "a summary");
 REXCVAR_DEFINE_DOUBLE(fm4_ai_spike_camera_at, 0.0, "Forza Motorsport 4",
                       "Diagnostics (AI reactions spike): this many seconds into a race, search "
                       "guest memory for camera matrices near the player's car (view, world or "
@@ -551,6 +555,27 @@ struct Contact {
 };
 std::map<std::pair<int, int>, Contact> g_contacts;  // (car, other car or -1 for the world)
 
+// --- Driving measurement (fm4_ai_spike_measure) ---
+struct Measure {
+  bool running = false, done = false;
+  double start = 0, last = 0;
+  // Contacts: a pair's sounds less than 0.5 s apart are one contact. Written by the audio hook.
+  std::map<std::pair<int, int>, double> contact_last;
+  int ai_ai_contacts = 0, ai_player_contacts = 0, ai_ai_sounds = 0;
+  float ai_ai_peak_sum = 0;
+  // AI pairs (i < j): who is ahead by distance driven, held 1 s.
+  std::map<std::pair<int, int>, std::pair<int, double>> order;  // (side, pending since)
+  std::map<std::pair<int, int>, int> order_held;
+  int ai_ai_passes = 0;
+  double alongside_seconds = 0;  // summed over AI pairs
+  float min_lateral_sum = 0;
+  std::map<std::pair<int, int>, float> min_lateral;
+  double follow_gap_sum = 0, follow_samples = 0, close_follow_seconds = 0, ai_seconds = 0;
+  double near_player_seconds = 0;  // summed over AI cars within 8 m of the player
+  std::map<int, double> start_odometer;
+};
+Measure g_measure;
+
 int IndexOfCollision(uint32_t collision) {
   for (const Entry& entry : g_roster) {
     if (entry.dyn + kDynCollision == collision) {
@@ -916,6 +941,150 @@ void FindCamera(const uint8_t* base) {
   g_camera_next = g_clock + 1.5;
 }
 
+void MeasureDriving(const uint8_t* base) {
+  const double window = REXCVAR_GET(fm4_ai_spike_measure);
+  Measure& m = g_measure;
+  if (window <= 0 || m.done) {
+    return;
+  }
+  const std::lock_guard lock(g_roster_mutex);
+  const Entry* player = nullptr;
+  for (const Entry& entry : g_roster) {
+    if (entry.human) {
+      player = &entry;
+    }
+  }
+  if (!player) {
+    return;
+  }
+  if (!m.running) {
+    if (Length(LoadVec3(base, player->dyn + kDynVelocity)) < 3) {
+      return;
+    }
+    m.running = true;
+    m.start = m.last = g_clock;
+    for (const Entry& entry : g_roster) {
+      m.start_odometer[entry.index] = entry.odometer;
+    }
+    REXLOG_INFO("AI spike: measuring for {:.0f} s from t={:.1f}", window, g_clock - g_race.started);
+    return;
+  }
+  const double dt = g_clock - m.last;
+  m.last = g_clock;
+  struct Car {
+    int index;
+    bool human;
+    Vec3 p, heading;
+    bool moving;
+    double odometer;
+  };
+  std::vector<Car> cars;
+  for (const Entry& entry : g_roster) {
+    const Vec3 v = LoadVec3(base, entry.dyn + kDynVelocity);
+    const float speed = Length(v);
+    cars.push_back({entry.index, entry.human, entry.last,
+                    speed > 3 ? Vec3{v.x / speed, v.y / speed, v.z / speed} : Vec3{},
+                    speed > 3, entry.odometer});
+  }
+  const auto relative = [](const Car& from, const Car& to, float& along, float& lateral) {
+    const Vec3 r{to.p.x - from.p.x, to.p.y - from.p.y, to.p.z - from.p.z};
+    along = r.x * from.heading.x + r.y * from.heading.y + r.z * from.heading.z;
+    lateral = Length(Vec3{r.x - along * from.heading.x, r.y - along * from.heading.y,
+                          r.z - along * from.heading.z});
+  };
+  for (const Car& a : cars) {
+    if (a.human || !a.moving) {
+      continue;
+    }
+    m.ai_seconds += dt;
+    float best_gap = 1e9f;
+    for (const Car& b : cars) {
+      if (&a == &b) {
+        continue;
+      }
+      float along, lateral;
+      relative(a, b, along, lateral);
+      if (along > 0 && along < 60 && lateral < 3) {
+        best_gap = std::min(best_gap, along);
+      }
+      if (b.human) {
+        if (along * along + lateral * lateral < 64) {
+          m.near_player_seconds += dt;
+        }
+        continue;
+      }
+      if (b.index < a.index) {
+        continue;
+      }
+      const std::pair<int, int> pair{a.index, b.index};
+      if (std::fabs(along) < 4.5f && lateral < 5) {
+        m.alongside_seconds += dt;
+        auto [it, added] = m.min_lateral.try_emplace(pair, lateral);
+        it->second = std::min(it->second, lateral);
+      }
+      // Passes between AI cars, by distance driven, when they are close.
+      if (std::fabs(along) < 30 && lateral < 10) {
+        const int side = a.odometer > b.odometer ? 1 : -1;
+        auto& [pending, since] = m.order.try_emplace(pair, side, g_clock).first->second;
+        if (side != pending) {
+          pending = side;
+          since = g_clock;
+        }
+        auto [held, first] = m.order_held.try_emplace(pair, side);
+        if (!first && held->second != pending && g_clock - since >= 1.0) {
+          held->second = pending;
+          ++m.ai_ai_passes;
+        }
+      }
+    }
+    if (best_gap < 60) {
+      m.follow_gap_sum += best_gap * dt;
+      m.follow_samples += dt;
+      if (best_gap < 12) {
+        m.close_follow_seconds += dt;
+      }
+    }
+  }
+  if (g_clock - m.start < window) {
+    return;
+  }
+  m.done = true;
+  m.running = false;
+  double driven = 0, least = 1e9, most = 0;
+  int ai = 0;
+  std::string aggression;
+  for (const Entry& entry : g_roster) {
+    if (entry.human) {
+      continue;
+    }
+    const double d = entry.odometer - m.start_odometer[entry.index];
+    driven += d;
+    least = std::min(least, d);
+    most = std::max(most, d);
+    ++ai;
+    if (entry.passing) {
+      aggression += fmt::format(" {:.2f}", Float(base, entry.passing + kPassingAggression));
+    }
+  }
+  float min_lateral = 0;
+  for (const auto& [pair, lateral] : m.min_lateral) {
+    min_lateral += lateral;
+  }
+  const double player_driven = player->odometer - m.start_odometer[player->index];
+  REXLOG_INFO("AI spike: MEASURE {:.0f} s: aggression{}; AI-AI contacts {} ({} sounds, mean "
+              "strength {:.1f}); AI-player contacts {}; AI-AI passes {}; side by side {:.1f} "
+              "car-s over {} pairs, mean closest {:.2f} m; following gap mean {:.1f} m, under 12 m "
+              "{:.0f}% of the time; AI within 8 m of the player {:.1f} car-s; AI driven mean "
+              "{:.0f} m (least {:.0f}, most {:.0f}), player {:.0f} m",
+              window, aggression, m.ai_ai_contacts, m.ai_ai_sounds,
+              m.ai_ai_contacts ? m.ai_ai_peak_sum / m.ai_ai_contacts : 0.0f, m.ai_player_contacts,
+              m.ai_ai_passes, m.alongside_seconds, m.min_lateral.size(),
+              m.min_lateral.empty() ? 0.0f : min_lateral / m.min_lateral.size(),
+              m.follow_samples > 0 ? m.follow_gap_sum / m.follow_samples : 0.0,
+              m.ai_seconds > 0 ? 100.0 * m.close_follow_seconds / m.ai_seconds : 0.0,
+              m.near_player_seconds, ai ? driven / ai : 0.0, least, most, player_driven);
+}
+
 void TestAggression(uint8_t* base, const GuestCall& call) {
   const double value = REXCVAR_GET(fm4_ai_spike_aggression);
   if (value < 0 || g_aggression_done || !call ||
@@ -1054,6 +1223,25 @@ void NoteCollisionAudio(const uint8_t* base, uint32_t r1, const uint32_t (&args)
     int b = args[1] ? IndexOfCollision(args[1]) : -1;
     const bool player_a = a >= 0 && a < int(g_roster.size()) && g_roster[a].human;
     const bool player_b = b >= 0 && b < int(g_roster.size()) && g_roster[b].human;
+    if (g_measure.running && a >= 0 && b >= 0 && a < int(g_roster.size()) &&
+        b < int(g_roster.size())) {
+      const auto pair = std::minmax(a, b);
+      auto [it, added] = g_measure.contact_last.try_emplace({pair.first, pair.second}, -1e9);
+      const bool new_contact = g_clock - it->second > 0.5;
+      it->second = g_clock;
+      if (!player_a && !player_b) {
+        ++g_measure.ai_ai_sounds;
+        if (new_contact) {
+          ++g_measure.ai_ai_contacts;
+          const float strength = args[5] >= 0x10000 && Readable(base, args[5], 4) == 4
+                                     ? Float(base, args[5])
+                                     : 0.0f;
+          g_measure.ai_ai_peak_sum += strength;
+        }
+      } else if (new_contact) {
+        ++g_measure.ai_player_contacts;
+      }
+    }
     if ((player_a || player_b) && a != -2 && b != -2) {
       if (player_b) {
         std::swap(a, b);
@@ -1131,6 +1319,10 @@ void Tick(uint8_t* base, double step_seconds, const GuestCall& call) {
     }
     g_race = RaceState{};
     g_camera_candidates.clear();
+    {
+      const std::lock_guard lock(g_roster_mutex);
+      g_measure = Measure{};
+    }
     g_camera_stage = 0;
     g_camera_next = 0;
     g_race.active = true;
@@ -1145,6 +1337,7 @@ void Tick(uint8_t* base, double step_seconds, const GuestCall& call) {
     TrackCars(base);
     FlushContacts();
     TestAggression(base, call);
+    MeasureDriving(base);
     FindCamera(base);
   }
   if (g_clock < g_race.next_log) {
