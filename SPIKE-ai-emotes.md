@@ -427,6 +427,32 @@ car visibly drops back; "giving room" is subtle (about half a metre more side by
 **"fired up" may do nothing**: the boost had no effect with the AI ahead of the player, and
 nobody has tested it with a fired-up car behind the player.
 
+## Driver names (2026-12-08)
+
+The feed now shows the AI driver's name (for example "T. Dyshlova") in place of the race
+position, and the log line adds it: `P9 (#8 T. Dyshlova) wave "See ya!"`. Before a name is
+found the feed falls back to "P9".
+
+Where the names are:
+
+- Every driver, the player included, is a CPlayer (vtable 0x82006E34). Its +0x80 is a string
+  value (vtable 0x8200267C) with the UTF-16BE text at +4 and the length + 1 at +8, for example
+  "(AI) M. Collins". The player's +0x80 is 0. +0xA8 is a row whose +0x10 is the AIPlayers id.
+- CPlayer +0x98 is a CCar. CCar +0x2D8C points back to the CPlayer, and CCar +0x2DB0 holds the
+  car's position, the same as CCarDynamics +0x10.
+- Nothing searched links a CPlayer or CCar to its CAICar, CCarDynamics, CPassingDriver,
+  CMetaAIDriver or drivatar (whole-memory pointer search included). So the mod matches them by
+  position (within 0.5 m).
+
+How the mod finds them: once per race, from the time the cars appear, it searches guest memory
+16 MB per frame for the CPlayer vtable. It keeps an object only if its CCar points back to it
+and has a name value. Each one is matched to the car at that position. The search takes under
+a second on the grid. In a test race all 11 AI cars were named before the start
+(`AI reactions: names found for 11 of 11 AI cars`).
+
+The spike's `LogDriverNames` and `LogCarNames` (run with `fm4_ai_spike_log`) log what this was
+found from.
+
 ## Spike cvars (diagnostics only)
 
 | Cvar | Default | Use |

@@ -603,6 +603,214 @@ std::string CarName(int index) {
   return fmt::format("#{}?", index);
 }
 
+// --- Driver names (phase 4 lead) ---
+constexpr uint32_t kPlayerVtable = 0x82006E34;
+
+// Text at `address`: ASCII or big-endian UTF-16, 3 or more letters. Empty if none.
+std::string TextAt(const uint8_t* base, uint32_t address) {
+  if (Readable(base, address, 64) != 64) {
+    return {};
+  }
+  const auto letter = [](uint32_t c) { return c >= 0x20 && c < 0x7F; };
+  std::string ascii, wide;
+  for (uint32_t i = 0; i < 64 && letter(base[address + i]); ++i) {
+    ascii += char(base[address + i]);
+  }
+  for (uint32_t i = 0; i + 1 < 64 && base[address + i] == 0 && letter(base[address + i + 1]);
+       i += 2) {
+    wide += char(base[address + i + 1]);
+  }
+  const auto words = [](const std::string& t) {
+    return t.size() >= 3 && std::count_if(t.begin(), t.end(), [](char c) {
+                               return std::isalpha(static_cast<unsigned char>(c));
+                             }) >= 3;
+  };
+  if (words(wide)) {
+    return "u\"" + wide + "\"";
+  }
+  if (words(ascii)) {
+    return "\"" + ascii + "\"";
+  }
+  return {};
+}
+
+// Logs the text in an object and in what its words point to, `depth` levels down.
+void LogTextIn(const uint8_t* base, uint32_t object, uint32_t size, int depth,
+               const std::string& path, std::string& out, int& found) {
+  if (Readable(base, object, size) != size) {
+    return;
+  }
+  for (uint32_t off = 0; off + 4 <= size && found < 40; off += 4) {
+    const std::string here = TextAt(base, object + off);
+    if (!here.empty() && (off == 0 || TextAt(base, object + off - 4).empty())) {
+      out += fmt::format(" {}+{:X}={}", path, off, here);
+      ++found;
+    }
+    const uint32_t pointer = Word(base, object + off);
+    if (depth > 0 && pointer >= 0x10000 && pointer < 0xE0000000u && pointer != object) {
+      const std::string there = TextAt(base, pointer);
+      if (!there.empty()) {
+        out += fmt::format(" {}+{:X}>{}", path, off, there);
+        ++found;
+      } else if (depth > 1) {
+        LogTextIn(base, pointer, 0x80, depth - 1, fmt::format("{}+{:X}>", path, off), out, found);
+      }
+    }
+  }
+}
+
+void LogDriverNames(const uint8_t* base) {
+  const auto players = g_race.instances.find(kPlayerVtable);
+  if (players == g_race.instances.end()) {
+    REXLOG_INFO("AI spike: names: no CPlayer found");
+    return;
+  }
+  for (const uint32_t player : players->second) {
+    const uint32_t row = Readable(base, player + 0xA8, 4) == 4 ? Word(base, player + 0xA8) : 0;
+    const uint32_t id = row >= 0x10000 && Readable(base, row + 0x10, 4) == 4
+                            ? Word(base, row + 0x10)
+                            : 0;
+    const uint32_t ccar = Word(base, player + 0x98);
+    // Which CAICar or CCarDynamics the CCar points to, or which CAICar points to the CCar.
+    std::string link;
+    for (const Entry& entry : g_roster) {
+      for (uint32_t off = 0; off < 0x2000 && Readable(base, ccar + off, 4) == 4; off += 4) {
+        const uint32_t word = Word(base, ccar + off);
+        if (word == entry.aicar || word == entry.dyn) {
+          link += fmt::format(" CCar+{:X}->{}#{}", off, word == entry.aicar ? "CAICar" : "dyn",
+                              entry.index);
+        }
+      }
+      for (uint32_t off = 0; off < 0x900; off += 4) {
+        if (Word(base, entry.aicar + off) == ccar) {
+          link += fmt::format(" CAICar#{}+{:X}->CCar", entry.index, off);
+        }
+        if (Word(base, entry.aicar + off) == player) {
+          link += fmt::format(" CAICar#{}+{:X}->CPlayer", entry.index, off);
+        }
+      }
+    }
+    // Any of the car's objects holding the CPlayer or its CCar.
+    const auto drivatars = g_race.instances.find(0x82002DB4);
+    for (const Entry& entry : g_roster) {
+      std::vector<std::pair<const char*, std::pair<uint32_t, uint32_t>>> objects = {
+          {"dyn", {entry.dyn, 0x1000}},
+          {"passing", {entry.passing, 0x330}},
+          {"meta", {entry.meta, 0x1A0}}};
+      if (drivatars != g_race.instances.end()) {
+        for (const uint32_t drivatar : drivatars->second) {
+          if (Word(base, drivatar + 0x1C) == entry.aicar) {
+            objects.push_back({"drivatar", {drivatar, 0x400}});
+          }
+        }
+      }
+      for (const auto& [kind, object] : objects) {
+        const auto [address, size] = object;
+        if (address < 0x10000 || Readable(base, address, size) != size) {
+          continue;
+        }
+        for (uint32_t off = 0; off < size; off += 4) {
+          const uint32_t word = Word(base, address + off);
+          if (word == player || word == ccar) {
+            link += fmt::format(" {}#{}+{:X}->{}", kind, entry.index, off,
+                                word == player ? "CPlayer" : "CCar");
+          }
+        }
+      }
+    }
+    std::string text;
+    int found = 0;
+    LogTextIn(base, player, 0x200, 3, "P", text, found);
+    if (row >= 0x10000) {
+      LogTextIn(base, row, 0x100, 2, "row", text, found);
+    }
+    REXLOG_INFO("AI spike: names: CPlayer {:08X} AIPlayers id {} CCar {:08X}:{} text:{}", player,
+                id, ccar, link, text);
+    // The raw words near the name pointers, with what each points to.
+    std::string words;
+    for (uint32_t off = 0x60; off < 0xB0; off += 4) {
+      const uint32_t w = Word(base, player + off);
+      words += fmt::format(" +{:X}:{:08X}", off, w);
+    }
+    for (const uint32_t field : {0x7Cu, 0x80u}) {
+      const uint32_t target = Word(base, player + field);
+      if (target < 0x10000 || Readable(base, target, 0x40) != 0x40) {
+        continue;
+      }
+      words += fmt::format(" | [{:X}]={:08X}:", field, target);
+      for (uint32_t off = 0; off < 0x40; off += 4) {
+        const uint32_t w = Word(base, target + off);
+        const std::string t = w >= 0x10000 ? TextAt(base, w) : std::string();
+        words += fmt::format(" {:08X}{}", w, t.empty() ? "" : "=" + t);
+      }
+    }
+    REXLOG_INFO("AI spike: names raw {:08X} id {}:{}", player, id, words);
+  }
+}
+
+// A string value object (vt 0x8200267C: wchar_t* at +4, length + 1 at +8): its text.
+std::string NameValue(const uint8_t* base, uint32_t value) {
+  if (value < 0x10000 || Readable(base, value, 12) != 12 || Word(base, value) != 0x8200267Cu) {
+    return {};
+  }
+  const uint32_t text = Word(base, value + 4);
+  const uint32_t length = Word(base, value + 8);
+  if (length == 0 || length > 64 || Readable(base, text, length * 2) != length * 2) {
+    return {};
+  }
+  std::string out;
+  for (uint32_t i = 0; i + 1 < length; ++i) {
+    const uint32_t c = uint32_t(base[text + 2 * i]) << 8 | base[text + 2 * i + 1];
+    out += c < 0x80 ? char(c) : '?';
+  }
+  return out;
+}
+
+// Name values reachable from a car object, two pointers deep.
+void FindNameValues(const uint8_t* base, uint32_t object, uint32_t size, int depth,
+                    const std::string& path, std::string& out, std::set<uint32_t>& seen) {
+  if (object < 0x10000 || Readable(base, object, size) != size || !seen.insert(object).second) {
+    return;
+  }
+  for (uint32_t off = 0; off < size; off += 4) {
+    const uint32_t word = Word(base, object + off);
+    const std::string name = NameValue(base, word);
+    if (!name.empty()) {
+      out += fmt::format(" {}+{:X}=\"{}\"", path, off, name);
+    } else if (depth > 0 && word >= 0x10000 && word < 0xE0000000u) {
+      FindNameValues(base, word, 0x100, depth - 1, fmt::format("{}+{:X}>", path, off), out, seen);
+    }
+  }
+}
+
+// Which roster car each CPlayer drives: look for the car's position (CCarDynamics +0x10)
+// inside the player's CCar.
+void LogCarNames(const uint8_t* base) {
+  const auto players = g_race.instances.find(kPlayerVtable);
+  if (players == g_race.instances.end()) {
+    return;
+  }
+  for (const uint32_t player : players->second) {
+    const uint32_t ccar = Word(base, player + 0x98);
+    const uint32_t value = Word(base, player + 0x80);
+    std::string out;
+    for (const Entry& entry : g_roster) {
+      const float x = Float(base, entry.dyn + 0x10), y = Float(base, entry.dyn + 0x14),
+                  z = Float(base, entry.dyn + 0x18);
+      for (uint32_t off = 0; off + 12 <= 0x4000 && Readable(base, ccar + off, 12) == 12;
+           off += 4) {
+        if (std::abs(Float(base, ccar + off) - x) < 0.01f &&
+            std::abs(Float(base, ccar + off + 4) - y) < 0.01f &&
+            std::abs(Float(base, ccar + off + 8) - z) < 0.01f) {
+          out += fmt::format(" +{:X}=#{}", off, entry.index);
+        }
+      }
+    }
+    REXLOG_INFO("AI spike: names: CPlayer {:08X} \"{}\" CCar {:08X} position at:{}", player,
+                NameValue(base, value), ccar, out);
+  }
+}
+
 void BuildRoster(const uint8_t* base, const std::vector<uint32_t>& cars) {
   const std::lock_guard lock(g_roster_mutex);
   g_roster.clear();
@@ -1463,6 +1671,8 @@ void Tick(uint8_t* base, double step_seconds, const GuestCall& call) {
     Scan(base);
     LogInstances(base, cars);
     BuildRoster(base, cars);
+    LogDriverNames(base);
+    LogCarNames(base);
   }
   for (uint32_t car : cars) {
     DumpObject(base, 1, Word(base, car), car, 0x4000);

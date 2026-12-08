@@ -72,6 +72,18 @@ constexpr float kBoostValues[] = {0.0f, 0.0f, 2.0f, 1.0f};
 // The player has started driving above this speed (m/s): the order counts from then.
 constexpr float kRaceStartSpeed = 3.0f;
 
+// Drivers' names. Each driver (the player too) is a CPlayer, whose CCar points back to it and
+// holds the car's position; the name is a string value (UTF-16 text at +4, its length + 1 at
+// +8). Nothing found links a CPlayer to its CAICar, so they are matched by position.
+constexpr uint32_t kPlayerVtable = 0x82006E34;
+constexpr uint32_t kPlayerName = 0x80;
+constexpr uint32_t kPlayerCar = 0x98;
+constexpr uint32_t kCarPlayer = 0x2D8C;
+constexpr uint32_t kCarPosition = 0x2DB0;
+constexpr uint32_t kNameValueVtable = 0x8200267C;
+constexpr float kNameMatchDistance = 0.5f;  // metres
+constexpr uint64_t kNameSearchBytesPerTick = 16u << 20;
+
 bool InGuest(uint32_t address, uint32_t size) {
   return address >= 0x10000 && address < 0xE0000000u - size;
 }
@@ -131,6 +143,8 @@ struct Race {
   ContactMerger merger;
   Moods moods;
   std::vector<std::optional<Driver>> drivers;  // by car index
+  std::vector<std::string> names;              // by car index, empty until found
+  uint64_t name_cursor = 0;                    // the name search, 0 once it is done
 };
 Race g_race;
 
@@ -513,6 +527,80 @@ void RestoreDrivers(uint8_t* base, const GuestCall& call) {
   g_race.drivers.clear();
 }
 
+// One CPlayer's name and the car it drives, if `at` is one.
+void ReadPlayer(const uint8_t* base, uint32_t at) {
+  const uint32_t car = Word(base, at + kPlayerCar);
+  const uint32_t value = Word(base, at + kPlayerName);
+  if (!InGuest(car, kCarPosition + 12) || !Committed(base, car, kCarPosition + 12) ||
+      Word(base, car + kCarPlayer) != at || !InGuest(value, 12) ||
+      !Committed(base, value, 12) || Word(base, value) != kNameValueVtable) {
+    return;
+  }
+  const uint32_t text = Word(base, value + 4);
+  const uint32_t length = Word(base, value + 8);
+  if (length < 2 || length > 64 || !InGuest(text, length * 2) ||
+      !Committed(base, text, length * 2)) {
+    return;
+  }
+  std::u16string raw;
+  for (uint32_t i = 0; i + 1 < length; ++i) {
+    raw += char16_t(base[text + 2 * i] << 8 | base[text + 2 * i + 1]);
+  }
+  const Vec3 position = LoadVec3(base, car + kCarPosition);
+  for (size_t i = 0; i < g_race.cars.size(); ++i) {
+    const Vec3& p = g_race.cars[i].position;
+    const float dx = p.x - position.x, dy = p.y - position.y, dz = p.z - position.z;
+    if (dx * dx + dy * dy + dz * dz < kNameMatchDistance * kNameMatchDistance) {
+      const std::string name = DriverName(raw);
+      if (!name.empty() && g_race.names[i].empty()) {
+        g_race.names[i] = name;
+        REXLOG_INFO("AI reactions: car #{} is driven by \"{}\" (CPlayer {:08X})", i, name, at);
+      }
+      return;
+    }
+  }
+}
+
+// Searches guest memory for the drivers a slice at a time, once per race.
+void SearchNames(const uint8_t* base) {
+  if (g_race.name_cursor == 0) {
+    return;
+  }
+  uint64_t budget = kNameSearchBytesPerTick;
+  while (budget > 0 && g_race.name_cursor < kSearchEnd) {
+    MEMORY_BASIC_INFORMATION info;
+    if (!VirtualQuery(base + g_race.name_cursor, &info, sizeof(info))) {
+      g_race.name_cursor = kSearchEnd;
+      break;
+    }
+    const uint64_t region_end = std::min<uint64_t>(
+        reinterpret_cast<uintptr_t>(info.BaseAddress) + info.RegionSize -
+            reinterpret_cast<uintptr_t>(base),
+        kSearchEnd);
+    const bool readable = info.State == MEM_COMMIT &&
+                          !(info.Protect & (PAGE_NOACCESS | PAGE_GUARD)) && (info.Protect & 0xEE);
+    if (!readable) {
+      g_race.name_cursor = region_end;
+      continue;
+    }
+    const uint64_t end = std::min(region_end, g_race.name_cursor + budget);
+    for (uint64_t at = (g_race.name_cursor + 3) & ~uint64_t(3);
+         at + kPlayerCar + 4 <= region_end && at < end; at += 4) {
+      if (Word(base, uint32_t(at)) == kPlayerVtable) {
+        ReadPlayer(base, uint32_t(at));
+      }
+    }
+    budget -= end - g_race.name_cursor;
+    g_race.name_cursor = end;
+  }
+  const size_t named = size_t(std::count_if(g_race.names.begin() + 1, g_race.names.end(),
+                                            [](const std::string& name) { return !name.empty(); }));
+  if (g_race.name_cursor >= kSearchEnd || named + 1 == g_race.names.size()) {
+    REXLOG_INFO("AI reactions: names found for {} of {} AI cars", named, g_race.names.size() - 1);
+    g_race.name_cursor = 0;
+  }
+}
+
 void StartRace(std::vector<uint32_t> ai_cars, std::vector<uint32_t> dynamics) {
   g_race.ai_cars = std::move(ai_cars);
   g_race.dynamics = std::move(dynamics);
@@ -524,6 +612,8 @@ void StartRace(std::vector<uint32_t> ai_cars, std::vector<uint32_t> dynamics) {
   g_race.merger.Clear();
   g_race.moods.Reset(g_race.ai_cars.size());
   g_race.drivers.clear();
+  g_race.names.assign(g_race.ai_cars.size(), std::string());
+  g_race.name_cursor = 0x10000;
   ResetCamera();
   std::map<uint32_t, int> index;
   for (size_t i = 0; i < g_race.dynamics.size(); ++i) {
@@ -550,6 +640,8 @@ void StopRace(uint8_t* base, const GuestCall& call, const char* why) {
   g_race.ai_cars.clear();
   g_race.dynamics.clear();
   g_race.cars.clear();
+  g_race.names.clear();
+  g_race.name_cursor = 0;
   {
     const std::lock_guard lock(g_feed_mutex);
     g_floating.clear();
@@ -582,13 +674,17 @@ float Speed(const CarState& car) {
                    car.velocity.z * car.velocity.z);
 }
 
-void React(const std::optional<Reaction>& reaction) {
+void React(std::optional<Reaction> reaction) {
   if (!reaction) {
     return;
   }
-  REXLOG_INFO("AI reactions: t={:.2f} P{} (#{}) {} \"{}\": {}", g_clock - g_race.started,
-              reaction->position, reaction->car, EmojiName(reaction->emoji), reaction->text,
-              reaction->why);
+  if (reaction->car >= 0 && size_t(reaction->car) < g_race.names.size()) {
+    reaction->name = g_race.names[size_t(reaction->car)];
+  }
+  REXLOG_INFO("AI reactions: t={:.2f} P{} (#{}{}) {} \"{}\": {}", g_clock - g_race.started,
+              reaction->position, reaction->car,
+              reaction->name.empty() ? "" : " " + reaction->name, EmojiName(reaction->emoji),
+              reaction->text, reaction->why);
   {
     const std::lock_guard lock(g_feed_mutex);
     g_feed.Add(WallSeconds(), *reaction);
@@ -785,6 +881,7 @@ void Tick(uint8_t* base, double step_seconds, const GuestCall& call) {
     return;
   }
   UpdateCamera(base, g_race.cars[0].position, Speed(g_race.cars[0]));
+  SearchNames(base);
   UpdateFloating();
   if (!g_race.racing) {
     // The cars settling on the grid touch: nothing counts before the player sets off.

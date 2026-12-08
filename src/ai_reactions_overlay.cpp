@@ -120,14 +120,14 @@ class ReactionsOverlay final : public rex::ui::ImGuiDialog {
     const float x = io.DisplaySize.x * 0.02f;
     for (const FeedLine& line : lines) {
       const auto alpha = [&](float a) { return int(255.0f * a * line.alpha); };
-      const std::string label = "P" + std::to_string(line.position);
+      const std::string label = DriverLabel(line.name, line.position);
       const ImVec2 label_size = font->CalcTextSizeA(text_size, 1e9f, 0.0f, label.c_str());
       const ImVec2 text_extent = font->CalcTextSizeA(text_size, 1e9f, 0.0f, line.text.c_str());
       const float label_width = std::max(label_size.x, text_size * 1.4f);
       const float width = pad + label_width + pad + icon + pad + text_extent.x + pad * 1.5f;
       draw->AddRectFilled({x, y}, {x + width, y + row}, IM_COL32(10, 12, 16, alpha(0.62f)),
                           6.0f * scale);
-      // The race position, in the game's yellow.
+      // The driver's name (or race position), in the game's yellow.
       draw->AddRectFilled({x, y}, {x + pad + label_width + pad * 0.5f, y + row},
                           IM_COL32(250, 200, 30, alpha(0.9f)), 6.0f * scale,
                           ImDrawFlags_RoundCornersLeft);

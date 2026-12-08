@@ -417,3 +417,24 @@ TEST_CASE("Replies carry their cause and the grudge", "[ai_reactions]") {
   reply = director.OnContact({0, 1, 10.0, 10.0, 60.0f, 1, 1, 6.0f}, order, cars);
   REQUIRE(reply->cause == Cause::kAiHitPlayer);
 }
+
+TEST_CASE("Driver names lose the AI mark and the feed carries them", "[ai_reactions]") {
+  REQUIRE(DriverName(u"(AI) M. Collins") == "M. Collins");
+  REQUIRE(DriverName(u"Player One ") == "Player One");
+  REQUIRE(DriverName(u"(AI) J. M\u00fcller") == "J. M\xc3\xbcller");
+  REQUIRE(DriverName(std::u16string_view(u"(AI) A. Shek\0junk", 17)) == "A. Shek");
+  REQUIRE(DriverName(u"") == "");
+  REQUIRE(DriverLabel("", 5) == "P5");
+  REQUIRE(DriverLabel("A. Shek", 5) == "A. Shek");
+
+  Feed feed;
+  Reaction reaction;
+  reaction.position = 3;
+  reaction.name = "R. Reich";
+  reaction.text = "hey";
+  feed.Add(0.0, reaction);
+  const auto lines = feed.Visible(1.0);
+  REQUIRE(lines.size() == 1);
+  REQUIRE(lines[0].name == "R. Reich");
+  REQUIRE(lines[0].position == 3);
+}

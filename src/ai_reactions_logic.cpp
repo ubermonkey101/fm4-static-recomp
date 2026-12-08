@@ -352,9 +352,54 @@ std::optional<Reaction> Director::OnOvertake(const Overtake& overtake, const Rac
   return std::nullopt;
 }
 
+std::string DriverName(std::u16string_view raw) {
+  std::string out;
+  for (size_t i = 0; i < raw.size(); ++i) {
+    uint32_t c = raw[i];
+    if (c >= 0xD800 && c < 0xDC00 && i + 1 < raw.size() && raw[i + 1] >= 0xDC00 &&
+        raw[i + 1] < 0xE000) {
+      c = 0x10000 + ((c - 0xD800) << 10) + (raw[i + 1] - 0xDC00);
+      ++i;
+    } else if (c >= 0xD800 && c < 0xE000) {
+      c = 0xFFFD;
+    }
+    if (c == 0) {
+      break;
+    }
+    if (c < 0x80) {
+      out += char(c);
+    } else if (c < 0x800) {
+      out += char(0xC0 | c >> 6);
+      out += char(0x80 | (c & 0x3F));
+    } else if (c < 0x10000) {
+      out += char(0xE0 | c >> 12);
+      out += char(0x80 | (c >> 6 & 0x3F));
+      out += char(0x80 | (c & 0x3F));
+    } else {
+      out += char(0xF0 | c >> 18);
+      out += char(0x80 | (c >> 12 & 0x3F));
+      out += char(0x80 | (c >> 6 & 0x3F));
+      out += char(0x80 | (c & 0x3F));
+    }
+  }
+  constexpr std::string_view kAiMark = "(AI) ";
+  if (out.starts_with(kAiMark)) {
+    out.erase(0, kAiMark.size());
+  }
+  while (!out.empty() && out.back() == ' ') {
+    out.pop_back();
+  }
+  return out;
+}
+
+std::string DriverLabel(const std::string& name, int position) {
+  return name.empty() ? "P" + std::to_string(position) : name;
+}
+
 void Feed::Add(double now, const Reaction& reaction) {
   std::erase_if(lines_, [&](const Line& line) { return now - line.added >= options_.lifetime; });
-  lines_.push_back({now, FeedLine{reaction.position, reaction.emoji, reaction.text, 1.0f}});
+  lines_.push_back(
+      {now, FeedLine{reaction.position, reaction.name, reaction.emoji, reaction.text, 1.0f}});
   while (lines_.size() > options_.max_lines) {
     lines_.erase(lines_.begin());
   }

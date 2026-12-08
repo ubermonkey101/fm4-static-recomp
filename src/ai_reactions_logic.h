@@ -172,6 +172,7 @@ struct Reaction {
   double time = 0;
   int car = -1;      // the AI car that reacts
   int position = 0;  // its race position then
+  std::string name;  // its driver's name, when known
   Cause cause = Cause::kContact;
   int grudge = 0;  // the car's grudge after this
   Emoji emoji = Emoji::kAngry;
@@ -238,10 +239,19 @@ class Director {
 // The lines on screen, newest last, each with how opaque it is now.
 struct FeedLine {
   int position = 0;
+  std::string name;  // empty when unknown
   Emoji emoji = Emoji::kAngry;
   std::string text;
   float alpha = 1.0f;
 };
+
+// A driver's name as the game stores it (UTF-16, e.g. "(AI) M. Collins") for the screen:
+// UTF-8, without the "(AI) " mark.
+std::string DriverName(std::u16string_view raw);
+
+// What the feed shows for a driver: its name, or its race position ("P5") if the name is not
+// known.
+std::string DriverLabel(const std::string& name, int position);
 
 class Feed {
  public:
