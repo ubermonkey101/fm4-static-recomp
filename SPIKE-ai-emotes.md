@@ -259,7 +259,7 @@ Known gaps and follow-ups:
 - No off-track (grass/gravel) reactions; the off-track field is still not found.
 - Rewinds and post-race laps are not special-cased.
 
-## Phase 2 status: emotes over the cars, verified in scripted races (2026-12-07)
+## Phase 2 status: emotes over the cars, works on real hardware (2026-12-07)
 
 Each reply's emoji also shows in a white bubble over the AI car that said it, for 3.5 s (pops in,
 fades out). The corner feed stays, with the words. `--fm4_ai_reactions_overhead=false` turns the
@@ -297,6 +297,8 @@ Verified (`.local/spike/p2m3`, `p2b3`): markers on every visible car; the start'
 waves drawn over the red and silver cars that passed, following them over the next frames; the
 camera handed from the start camera to the chase camera 0.4 s after the player set off. 17 unit
 tests pass (camera parsing, projection, placement, the bubbles).
+
+Real-hardware test (2026-12-07): the bubbles and the test markers lined up with the cars.
 
 Known gaps: a bubble can show over a car hidden behind a wall (no depth test); it is also drawn
 with the cockpit and bumper views but those were not tested; replays and photo mode are not
