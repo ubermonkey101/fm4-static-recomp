@@ -327,6 +327,32 @@ aggression 1. Passes, following gaps and pace (about 2400 m per car in 60 s eith
 no more than run to run. So the setting works but is **subtle**: on its own it would not read as
 "this driver is out to get me".
 
+**Stronger settings (2026-12-08).** The Quick Race car clearance (`CPassingDriver+0x2D8`) is
+already 0.1 m for every AI (0.45 on one passing driver, probably the player's), so it can only go
+up. Pokes are rewritten every frame by the spike; the game never wrote the field back.
+
+| Run | AI-AI contacts | AI-AI passes | Side by side (car-s) | Closest when side by side | Following gap | Under 12 m behind |
+|-----|---:|---:|---:|---:|---:|---:|
+| clearance 0.1 (default, poked) | 3 | 29 | 29.6 | 2.48 m | 22.6 m | 14% |
+| clearance 3 (1) | 2 | 26 | 56.3 | 2.76 m | 22.2 m | 16% |
+| clearance 3 (2) | 1 | 27 | 23.6 | 2.79 m | 22.4 m | 17% |
+| aggression 2 (1) | 0 | 22 | 9.0 | 2.88 m | 24.4 m | 12% |
+| aggression 2 (2) | 3 | 21 | 48.9 | 2.25 m | 22.3 m | 15% |
+| give way: aggression 0, clearance 3 (1) | 0 | 38 | 25.9 | 2.98 m | 20.8 m | 15% |
+| give way: aggression 0, clearance 3 (2) | 1 | 20 | 13.5 | 2.39 m | 22.5 m | 18% |
+
+Aggression 2 extrapolates the blend into nonsense (negative values such as -70 and -13.3 in the
+15 blended passing values) without driving any differently. Clearance 3 m gives about the same
+extra room as aggression 0 (2.76-2.79 m) and slightly fewer contacts, but give way (both) is no
+clearer than either alone. **None of the passing/temperament levers makes a change bigger than
+the noise between runs**, beyond about half a metre more room side by side. Pace never changed
+(about 2400 m per car per minute in every run): these values only shape passing, not speed.
+
+So a grudge cannot be shown through the passing settings in a way a player would notice. The
+untested levers that would show are on the skill side (the meta config at `meta+0x4C`: braking
+and cornering scales, torque cheat and boost levels), which change pace: an aggrieved driver that
+visibly chases the player down, or a respectful one that backs off.
+
 Limits of this test: the scripted player hit a wall early (about 700 m driven against 2400 m), so
 the player was not among the AI and AI-player behaviour was not measured; and Quick Race AI is
 already at aggression 1, the top of the blend.
