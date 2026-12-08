@@ -698,10 +698,11 @@ class HeadMotionDialog final : public rex::ui::ImGuiDialog {
                         g_car.spring_rear.load(), g_car.mass.load());
     const float factor = BrainFilterFactor(softness, s.suspension);
     if (const auto filter = BrainFilter(factor)) {
-      ImGui::TextDisabled("Brain filter: factor %.2f, smoothing above ~%.1f Hz", factor,
-                          SpringHz(filter->k));
+      ImGui::TextDisabled("Brain filter: smooths away motion faster than %.1f Hz "
+                          "(lower = smoother; factor %.2f)",
+                          SpringHz(filter->k), factor);
     } else {
-      ImGui::TextDisabled("Brain filter: off (factor %.2f)", factor);
+      ImGui::TextDisabled("Brain filter: off, every bump passes through (factor %.2f)", factor);
     }
   }
 
@@ -720,7 +721,8 @@ class HeadMotionDialog final : public rex::ui::ImGuiDialog {
         "Each wheel's bump on the road surface (SurfaceBumpOffset)",
         "Speed-driven road texture from low speed: grows with speed (SpeedMPH noise)",
         "The game's high-speed shake from 100 mph up (SpeedMPH noise)",
-        "Wobble when the tyres slide (Slip)",
+        "Wobble when the tyres slide: the four tyres' slip (sideways and along),\n"
+        "averaged by how much load each wheel carries (an airborne wheel counts 0)",
         "Jolts from hitting walls and cars (Collision)"};
     const bool brain = group_id == Group::kBrain;
     GroupSettings& g = s.group[size_t(group_id)];

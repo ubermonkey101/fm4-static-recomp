@@ -51,6 +51,13 @@ ImpulseDelay, +0xF8 Sprung, +0xFC SpringK, +0x100 SpringDPercent. Enum values ar
 `src/head_motion.h`. Inputs the stock file never uses: `RPM`, `WindBuffer`, `ShoulderYaw`,
 `ShoulderRoll`; outputs: `Saturation`, `Sepia`, `Blur`.
 
+Each layer's input comes from `sub_82345198`, a switch on the input type that asks the camera's
+car (`*(target + 0x2D2C)`) for it. The slip inputs (Slip, Slip_Lateral, Slip_Longitudinal) are each
+a load-weighted mean over the four wheels: sum(slip x load) / sum(load), the slip from per-wheel
+fields at car + 0x420 x wheel + 0x1130 (combined), + 0x10D8 (lateral) and + 0x10C0 (longitudinal),
+the load the wheel's normal force (two components, floored at 0) over a quarter of the car's
+weight (mass x 9.80665 / 4), so 1 is a static share and an airborne wheel counts 0.
+
 The section objects are the cameras. Each camera's update calls `sub_82378C20`, which runs the
 evaluator `sub_82345D10` on the camera's layers (camera + 0x20) with the camera's car (camera +
 0x14). Each layer's output (layer + 0x10) is summed after the vector: +0x10 car-space
