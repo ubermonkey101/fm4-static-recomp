@@ -36,6 +36,7 @@
 #include <rex/ui/upscaler.h>
 
 #include "audio_gain.h"
+#include "ai_reactions.h"
 #include "ai_spike.h"
 #include "custom_music.h"
 #include "car_dirt.h"
@@ -703,6 +704,7 @@ std::FILE* PhysicsLog() {
 void LogCarStep(uint32_t car, uint32_t substeps, uint32_t low_detail, double seconds) {
   g_car_stepped.store(true, std::memory_order_relaxed);
   fm4_static_recomp::aispike::NoteCar(car);
+  fm4_static_recomp::aireactions::NoteCar(car);
   if (g_fast_load_cars_stopped.load(std::memory_order_relaxed)) {
     EndFastLoad("first car step");
   }
@@ -758,6 +760,7 @@ void Fm4MainLoopStep(PPCContext& ctx, uint8_t* base, PPCRegister& r1, PPCRegiste
   fm4_static_recomp::aispike::Tick(base, f31.f64, [&](uint32_t address, uint32_t argument) {
     return CallGuest(ctx, base, r1.u32, address, {argument});
   });
+  fm4_static_recomp::aireactions::Tick(base, f31.f64);
   g_showroom_pending_ms.fetch_add(r30.u32, std::memory_order_relaxed);
   g_ui_pending_ms.fetch_add(r30.u32, std::memory_order_relaxed);
   if (!g_car_stepped.exchange(false, std::memory_order_relaxed) &&
@@ -784,15 +787,29 @@ void Fm4PhysicsLogCar(PPCRegister& r30, PPCRegister& r31, PPCRegister& r28, PPCR
   LogCarStep(r30.u32, r31.u32, r28.u32 & 0xFF, f31.f64);
 }
 
-// The AI reactions spike (diagnostics, Rev 1): CCollisionAudio's collision sound entry.
-void Fm4AiSpikeCollisionAudio(PPCRegister& r1, PPCRegister& r3, PPCRegister& r4, PPCRegister& r5,
-                              PPCRegister& r6, PPCRegister& r7, PPCRegister& r8, PPCRegister& r9,
-                              PPCRegister& r10) {
+// CCollisionAudio's collision sound entry (Rev 1): the AI reactions mod's contacts, and the
+// spike's diagnostics. r4 and r5 are the two cars' collision interfaces (0: the world), r9
+// points at the impact vector, whose x is its strength.
+void Fm4CollisionAudio(PPCRegister& r1, PPCRegister& r3, PPCRegister& r4, PPCRegister& r5,
+                       PPCRegister& r6, PPCRegister& r7, PPCRegister& r8, PPCRegister& r9,
+                       PPCRegister& r10) {
   FM4_HOOK_CENSUS();
   (void)r3;
+  const uint8_t* const base = rex::system::kernel_state()->memory()->virtual_membase();
+  if (fm4_static_recomp::aireactions::Enabled() && r9.u32 >= 0x10000 && r9.u32 < 0xE0000000u) {
+    uint32_t word;
+    std::memcpy(&word, base + r9.u32, sizeof(word));
+    fm4_static_recomp::aireactions::NoteCollision(r4.u32, r5.u32,
+                                                  std::bit_cast<float>(std::byteswap(word)));
+  }
   const uint32_t args[7] = {r4.u32, r5.u32, r6.u32, r7.u32, r8.u32, r9.u32, r10.u32};
-  fm4_static_recomp::aispike::NoteCollisionAudio(
-      rex::system::kernel_state()->memory()->virtual_membase(), r1.u32, args);
+  fm4_static_recomp::aispike::NoteCollisionAudio(base, r1.u32, args);
+}
+
+// The AI reactions mod (Rev 1): the CAICar constructor (sub_82A9E728) returning, r31 the car.
+void Fm4AiCarCreated(PPCRegister& r31) {
+  FM4_HOOK_CENSUS();
+  fm4_static_recomp::aireactions::NoteAiCar(r31.u32);
 }
 
 void Fm4PhysicsLogOtherCar(PPCRegister& r30, PPCRegister& r11, PPCRegister& f31) {

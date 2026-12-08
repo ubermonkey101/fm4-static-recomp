@@ -1,0 +1,224 @@
+#include <catch2/catch_test_macros.hpp>
+
+#include <vector>
+
+#include "ai_reactions_logic.h"
+
+using namespace fm4_static_recomp::aireactions;
+
+namespace {
+
+CarState Car(float x, float z, float vx, float vz, float fraction = 0.0f) {
+  CarState car;
+  car.position = {x, 0.0f, z};
+  car.velocity = {vx, 0.0f, vz};
+  car.lap_fraction = fraction;
+  return car;
+}
+
+// The player and one AI car on a straight along +z, the lap fraction from z.
+std::vector<CarState> TwoCars(float player_z, float ai_z, float ai_x = 3.0f) {
+  constexpr float kPerMetre = 0.0002f;
+  return {Car(0.0f, player_z, 0.0f, 40.0f, 0.1f + player_z * kPerMetre),
+          Car(ai_x, ai_z, 0.0f, 40.0f, 0.1f + ai_z * kPerMetre)};
+}
+
+}  // namespace
+
+TEST_CASE("Blame goes to the car driving into the other", "[ai_reactions]") {
+  // The player behind at 40 m/s, the AI ahead at 30: the player rear-ends it.
+  const auto [who, closing] =
+      BlameContact(0, Car(0, 0, 0, 40), 1, Car(0, 4, 0, 30));
+  REQUIRE(who == 0);
+  REQUIRE(closing > 9.9f);
+  REQUIRE(closing < 10.1f);
+
+  // The AI swerving into the player's side.
+  const auto [who2, closing2] = BlameContact(0, Car(0, 0, 0, 30), 1, Car(2, 0, -3, 30));
+  REQUIRE(who2 == 1);
+  REQUIRE(closing2 > 2.9f);
+
+  // Apart from each other: no closing speed.
+  REQUIRE(BlameContact(0, Car(0, 0, 0, -5), 1, Car(0, 4, 0, 5)).second == 0.0f);
+}
+
+TEST_CASE("A scrape is one contact until it goes quiet", "[ai_reactions]") {
+  ContactMerger merger(0.5);
+  for (int frame = 0; frame < 30; ++frame) {
+    merger.Note({1.0 + frame / 60.0, 3, 0, 12.0f + frame % 5, 0, frame == 10 ? 6.0f : 1.0f});
+  }
+  merger.Note({1.2, -1, 0, 20.0f});  // the player into a wall meanwhile
+  REQUIRE(merger.Flush(1.6).empty());
+  const auto contacts = merger.Flush(2.0);
+  REQUIRE(contacts.size() == 2);
+  const Contact& cars = contacts[0];
+  REQUIRE(cars.a == 0);
+  REQUIRE(cars.b == 3);
+  REQUIRE(cars.samples == 30);
+  REQUIRE(cars.peak_intensity == 16.0f);
+  REQUIRE(cars.closing_speed == 6.0f);
+  REQUIRE(cars.aggressor == 0);
+  const Contact& wall = contacts[1];
+  REQUIRE(wall.a == 0);
+  REQUIRE(wall.b == -1);
+  REQUIRE(merger.Flush(10.0).empty());
+}
+
+TEST_CASE("Laps count across the line, the grid starting behind it", "[ai_reactions]") {
+  RaceOrder order;
+  // The player just past the line, the AI on the grid behind it.
+  order.Update(0.0, {Car(0, 0, 0, 0, 0.001f), Car(0, -10, 0, 0, 0.999f)});
+  REQUIRE(order.Position(0) == 1);
+  REQUIRE(order.Position(1) == 2);
+  order.Update(1.0, {Car(0, 0, 0, 0, 0.002f), Car(0, -10, 0, 0, 0.0005f)});
+  REQUIRE(order.Progress(1) > 0.0);
+  REQUIRE(order.Position(0) == 1);
+  // A whole lap later.
+  order.Update(2.0, {Car(0, 0, 0, 0, 0.4f), Car(0, 0, 0, 0, 0.4f)});
+  order.Update(3.0, {Car(0, 0, 0, 0, 0.8f), Car(0, 0, 0, 0, 0.75f)});
+  order.Update(4.0, {Car(0, 0, 0, 0, 0.01f), Car(0, 0, 0, 0, 0.9f)});
+  REQUIRE(order.Progress(0) > 1.0);
+  REQUIRE(order.Position(0) == 1);
+}
+
+TEST_CASE("A pass is reported once it holds, close by", "[ai_reactions]") {
+  RaceOrder order;
+  // The AI 5 m ahead, then the player draws level and passes.
+  REQUIRE(order.Update(0.0, TwoCars(0.0f, 5.0f)).empty());
+  REQUIRE(order.Update(0.5, TwoCars(6.0f, 5.0f)).empty());  // ahead, not held yet
+  REQUIRE(order.Update(1.0, TwoCars(7.0f, 5.0f)).empty());
+  const auto passes = order.Update(1.3, TwoCars(8.0f, 5.0f));
+  REQUIRE(passes.size() == 1);
+  REQUIRE(passes[0].passer == 0);
+  REQUIRE(passes[0].passed == 1);
+  REQUIRE(order.Position(0) == 1);
+
+  // Side by side, trading places every few frames: nothing.
+  for (int frame = 0; frame < 60; ++frame) {
+    const float wobble = frame % 20 < 10 ? 0.5f : -0.5f;
+    REQUIRE(order.Update(2.0 + frame / 60.0, TwoCars(100.0f + wobble, 100.0f)).empty());
+  }
+}
+
+TEST_CASE("A swap far away is not a pass", "[ai_reactions]") {
+  RaceOrder order;
+  order.Update(0.0, TwoCars(0.0f, 5.0f));
+  // The AI 80 m to the side (a reset to the track, a parallel road).
+  order.Update(1.0, TwoCars(10.0f, 5.0f, 80.0f));
+  REQUIRE(order.Update(2.0, TwoCars(10.0f, 5.0f, 80.0f)).empty());
+  // It stays behind: no pass later either.
+  REQUIRE(order.Update(3.0, TwoCars(20.0f, 5.0f)).empty());
+}
+
+TEST_CASE("Rams make a grudge and the reply gets angrier", "[ai_reactions]") {
+  RaceOrder order;
+  const auto cars = TwoCars(0.0f, 5.0f);
+  order.Update(0.0, cars);
+  Director director;
+  director.Reset(2);
+
+  Contact light{0, 1, 0.0, 0.2, 12.0f, 10, 0, 1.0f};
+  auto reply = director.OnContact(light, order, cars);
+  REQUIRE(reply);
+  REQUIRE(reply->emoji == Emoji::kUnamused);
+  REQUIRE(director.Grudge(1) == 0);
+
+  Contact hard{0, 1, 10.0, 10.3, 25.0f, 20, 0, 8.0f};
+  reply = director.OnContact(hard, order, cars);
+  REQUIRE(reply);
+  REQUIRE(reply->emoji == Emoji::kCursing);
+  REQUIRE(reply->car == 1);
+  REQUIRE(reply->position == 1);
+  REQUIRE(director.Grudge(1) == 1);
+
+  // Within the cooldown: remembered, not said.
+  hard.start = hard.end = 11.0;
+  REQUIRE_FALSE(director.OnContact(hard, order, cars));
+  REQUIRE(director.Grudge(1) == 2);
+
+  hard.start = hard.end = 20.0;
+  reply = director.OnContact(hard, order, cars);
+  REQUIRE(reply);
+  REQUIRE(reply->emoji == Emoji::kRage);
+  REQUIRE(reply->text == "That's 3 times now!");
+}
+
+TEST_CASE("The AI says sorry when it hits the player", "[ai_reactions]") {
+  RaceOrder order;
+  const auto cars = TwoCars(0.0f, 5.0f);
+  order.Update(0.0, cars);
+  Director director;
+  const auto reply = director.OnContact({0, 1, 0.0, 0.1, 20.0f, 5, 1, 6.0f}, order, cars);
+  REQUIRE(reply);
+  REQUIRE(reply->emoji == Emoji::kCollision);
+  REQUIRE(director.Grudge(1) == 0);
+}
+
+TEST_CASE("Passes: clean, dirty, and the AI's own", "[ai_reactions]") {
+  RaceOrder order;
+  const auto cars = TwoCars(0.0f, 5.0f);
+  order.Update(0.0, cars);
+  Director director;
+  director.Reset(2);
+
+  auto reply = director.OnOvertake({0.0, 0, 1}, order);
+  REQUIRE(reply);
+  REQUIRE(reply->emoji == Emoji::kThumbsUp);
+
+  reply = director.OnOvertake({10.0, 1, 0}, order);
+  REQUIRE(reply);
+  REQUIRE(reply->emoji == Emoji::kWave);
+
+  // Hit it, then pass it within five seconds.
+  director.OnContact({0, 1, 20.0, 20.2, 18.0f, 8, 0, 3.0f}, order, cars);
+  reply = director.OnOvertake({24.0, 0, 1}, order);
+  REQUIRE(reply);
+  REQUIRE(reply->emoji == Emoji::kRage);
+  REQUIRE(director.Grudge(1) == 2);
+
+  // Now it holds a grudge when it gets back past.
+  reply = director.OnOvertake({40.0, 1, 0}, order);
+  REQUIRE(reply);
+  REQUIRE(reply->emoji == Emoji::kSmirk);
+}
+
+TEST_CASE("A hard wall hit makes the nearest AI laugh, sometimes", "[ai_reactions]") {
+  RaceOrder order;
+  std::vector<CarState> cars = {Car(0, 0, 0, 0), Car(0, -200, 0, 30), Car(5, -20, 0, 30)};
+  order.Update(0.0, cars);
+  Director director;
+  director.Reset(3);
+  auto reply = director.OnContact({0, -1, 5.0, 5.5, 18.0f, 30, -1, 0.0f}, order, cars);
+  REQUIRE(reply);
+  REQUIRE(reply->car == 2);
+  REQUIRE(reply->emoji == Emoji::kJoy);
+  // Not again so soon, and not for a soft touch.
+  REQUIRE_FALSE(director.OnContact({0, -1, 10.0, 10.5, 18.0f, 30, -1, 0.0f}, order, cars));
+  REQUIRE_FALSE(director.OnContact({0, -1, 40.0, 40.5, 12.0f, 30, -1, 0.0f}, order, cars));
+}
+
+TEST_CASE("The feed keeps the newest lines and fades them", "[ai_reactions]") {
+  Feed feed;
+  Reaction reaction;
+  for (int i = 0; i < 6; ++i) {
+    reaction.text = std::to_string(i);
+    reaction.position = i + 1;
+    feed.Add(i * 0.1, reaction);
+  }
+  auto lines = feed.Visible(0.6);
+  REQUIRE(lines.size() == 4);
+  REQUIRE(lines.front().text == "2");
+  REQUIRE(lines.back().text == "5");
+  REQUIRE(lines.back().alpha < 1.0f);  // still fading in
+  REQUIRE(feed.Visible(3.0).front().alpha == 1.0f);
+  REQUIRE(feed.Visible(6.1).back().alpha < 1.0f);  // fading out
+  REQUIRE(feed.Active(6.4));
+  REQUIRE_FALSE(feed.Active(6.6));
+  REQUIRE(feed.Visible(6.6).empty());
+}
+
+TEST_CASE("Every emoji has an image name", "[ai_reactions]") {
+  for (size_t i = 0; i < size_t(Emoji::kCount); ++i) {
+    REQUIRE(EmojiCodePoint(Emoji(i)).size() >= 5);
+  }
+}

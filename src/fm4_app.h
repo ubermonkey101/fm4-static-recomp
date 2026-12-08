@@ -33,6 +33,7 @@
 #include <rex/ui/window_listener.h>
 #include <rex/ui/windowed_app_context.h>
 
+#include "ai_reactions.h"
 #include "built_in_defaults.h"
 #include "code_image_check.h"
 #include "config/host_config.h"
@@ -258,6 +259,20 @@ class Fm4App final : public rex::ReXApp {
       return runtime() && runtime()->graphics_system() ? runtime()->graphics_system()->presenter()
                                                        : nullptr;
     });
+    // The AI reactions feed: on screen only while it has lines, so the UI thread does not
+    // present on its own the rest of the time (CreateAchievementNotificationDialog).
+    fm4_static_recomp::aireactions::SetOverlayHost([this](bool show) {
+      if (rex::ui::Window* const window = this->window()) {
+        window->app_context().CallInUIThreadDeferred([this, show] {
+          if (!show) {
+            reactions_overlay_.reset();
+          } else if (!reactions_overlay_ && imgui_drawer()) {
+            reactions_overlay_ =
+                fm4_static_recomp::aireactions::CreateOverlay(imgui_drawer(), immediate_drawer());
+          }
+        });
+      }
+    });
     fm4_static_recomp::SetGraphicsPageOpener([this] {
       if (rex::ui::Window* const window = this->window()) {
         window->app_context().CallInUIThreadDeferred([this] { OpenGraphicsPage(); });
@@ -304,7 +319,15 @@ class Fm4App final : public rex::ReXApp {
     });
   }
 
+  void OnCreateDialogs(rex::ui::ImGuiDrawer* drawer) override {
+    if (drawer) {
+      fm4_static_recomp::aireactions::SetupOverlayFonts(drawer->GetIO());
+    }
+  }
+
   void OnShutdown() override {
+    fm4_static_recomp::aireactions::SetOverlayHost(nullptr);
+    reactions_overlay_.reset();
     rex::ui::UnregisterBind("bind_toggle_fullscreen");
     rex::ui::UnregisterBind("bind_game_menu");
     fm4_static_recomp::ShutdownCustomMusic();
@@ -612,4 +635,5 @@ class Fm4App final : public rex::ReXApp {
   std::atomic<bool> keyboard_prompts_{false};
   std::unique_ptr<fm4_static_recomp::hostui::HostUi> host_ui_;
   std::unique_ptr<FullscreenToggle> fullscreen_toggle_;
+  std::unique_ptr<rex::ui::ImGuiDialog> reactions_overlay_;
 };

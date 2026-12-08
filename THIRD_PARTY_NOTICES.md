@@ -342,3 +342,12 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
+
+## Twemoji
+
+The AI reactions mod (`src/ai_reactions*`) draws 13 emoji images from Twemoji
+(https://github.com/jdecked/twemoji), unmodified 72x72 PNGs in `assets/twemoji`, built into
+the game executable. Copyright 2019 Twitter, Inc and other contributors; copyright 2024 onwards
+Twemoji contributors. The graphics are licensed under CC-BY 4.0
+(https://creativecommons.org/licenses/by/4.0/); the full licence text is
+`assets/twemoji/LICENSE-GRAPHICS.txt`.
