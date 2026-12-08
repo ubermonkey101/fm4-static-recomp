@@ -49,6 +49,18 @@ REXCVAR_DEFINE_DOUBLE(fm4_ai_spike_poke_after, 20.0, "Forza Motorsport 4",
                       "Diagnostics (AI reactions spike): race seconds before fm4_ai_spike_poke "
                       "applies");
 
+REXCVAR_DEFINE_BOOL(fm4_ai_spike_events, true, "Forza Motorsport 4",
+                    "Diagnostics (AI reactions spike): with fm4_ai_spike_log, log each car's state "
+                    "every fm4_ai_spike_period and the player's contacts and overtakes as they "
+                    "happen");
+REXCVAR_DEFINE_BOOL(fm4_ai_spike_raw_collisions, false, "Forza Motorsport 4",
+                    "Diagnostics (AI reactions spike): log every collision sound call (40 a second "
+                    "at most)");
+REXCVAR_DEFINE_DOUBLE(fm4_ai_spike_aggression, -1.0, "Forza Motorsport 4",
+                      "Diagnostics (AI reactions spike): from fm4_ai_spike_poke_after seconds into "
+                      "a race, every AI driver's passing aggression (0 to 1) is set to this and "
+                      "the game's own blend (sub_82A91C08) runs again; -1 leaves it");
+
 namespace fm4_static_recomp::aispike {
 namespace {
 
@@ -80,6 +92,9 @@ constexpr KnownClass kClasses[] = {
     {0x820581AC, "CCamCockpit"},       {0x82057F4C, "CCamFollow"},
     {0x82004E44, "CCamHood"},          {0x82004D0C, "CCamDriver"},
     {0x82004B7C, "CCamBumperHigh"},    {0x821561F8, "CCollisionAudio"},
+    {0x8200DCF4, "CCar"},              {0x82006E34, "CPlayer"},
+    {0x82004044, "CPlayerManager"},    {0x8201EDA4, "CNumLapsEndCondition"},
+    {0x8200BAB8, "CCarLocal"},         {0x820D10DC, "CAICarStatsImp"},
 };
 
 // Dumped every period, not only at race start.
@@ -94,6 +109,9 @@ bool DumpedEveryPeriod(uint32_t vtable) {
     case 0x82004E44:
     case 0x82004D0C:
     case 0x82004B7C:
+    case 0x8200DCF4:  // CCar
+    case 0x82006E34:  // CPlayer
+    case 0x8201EDA4:  // CNumLapsEndCondition
       return true;
     default:
       return false;
@@ -265,6 +283,7 @@ struct RaceState {
   double started = 0;
   double next_log = 0;
   bool scanned = false;
+  size_t car_count = 0;
   std::map<uint32_t, std::vector<uint32_t>> instances;  // vtable -> objects
   std::string fields_text, pokes_text;
   std::vector<Field> fields;
@@ -474,6 +493,252 @@ std::string Vector(const uint8_t* base, uint32_t pointer) {
   return fmt::format("({:.2f},{:.2f},{:.2f}|{:.2f})", x, y, z, std::sqrt(x * x + y * y + z * z));
 }
 
+struct Vec3 {
+  float x = 0, y = 0, z = 0;
+};
+
+Vec3 LoadVec3(const uint8_t* base, uint32_t address) {
+  return {Float(base, address), Float(base, address + 4), Float(base, address + 8)};
+}
+
+float Length(const Vec3& v) { return std::sqrt(v.x * v.x + v.y * v.y + v.z * v.z); }
+
+// CCarDynamics (Rev 1): +0x10 world position (y up), +0x20 orientation (3 rows of 16 bytes),
+// +0x50 world velocity in m/s, +0x60 angular velocity; its collision interface at +0x960 is what
+// CAICar +0x818 and the collision sounds hold. CAICar +0x14 is 0 for the human player.
+// CPassingDriver +0x1C is its CAICar, +0x4C its CMetaAIDriver, +0x2CC the temperament
+// (aggression, start pass at impact time, trailing distance, car clearance, track edge clearance,
+// two more, scripted / interaction line / low relative velocity pass probabilities) and +0x2F4
+// the 15 values the game blends from the aggression.
+constexpr uint32_t kDynPosition = 0x10;
+constexpr uint32_t kDynVelocity = 0x50;
+constexpr uint32_t kDynCollision = 0x960;
+constexpr uint32_t kAiCarCollision = 0x818;
+constexpr uint32_t kAiCarDriverKind = 0x14;
+constexpr uint32_t kPassingCar = 0x1C;
+constexpr uint32_t kPassingMeta = 0x4C;
+constexpr uint32_t kPassingAggression = 0x2CC;
+constexpr uint32_t kPassingBlended = 0x2F4;
+constexpr uint32_t kAggressionBlend = 0x82A91C08;
+constexpr uint32_t kPassingVtable = 0x8218486C;
+constexpr uint32_t kAiCarVtable = 0x82003010;
+
+struct Entry {
+  int index = 0;
+  uint32_t aicar = 0, dyn = 0, passing = 0, meta = 0;
+  bool human = false;
+  double odometer = 0;
+  Vec3 last{};
+  bool has_last = false;
+  int side = 0;            // overtakes: the side of the player this car was last on (+ ahead)
+  double side_since = 0;   // when that side was first seen this time
+  int pending_side = 0;
+};
+
+// The roster is read by the collision sound hook on another thread.
+std::mutex g_roster_mutex;
+std::vector<Entry> g_roster;
+bool g_aggression_done = false;
+
+struct Contact {
+  double first = 0, last = 0;
+  float peak = 0;
+  int calls = 0;
+};
+std::map<std::pair<int, int>, Contact> g_contacts;  // (car, other car or -1 for the world)
+
+int IndexOfCollision(uint32_t collision) {
+  for (const Entry& entry : g_roster) {
+    if (entry.dyn + kDynCollision == collision) {
+      return entry.index;
+    }
+  }
+  return -2;
+}
+
+std::string CarName(int index) {
+  if (index == -1) {
+    return "world";
+  }
+  for (const Entry& entry : g_roster) {
+    if (entry.index == index) {
+      return entry.human ? fmt::format("#{} (player)", index) : fmt::format("#{}", index);
+    }
+  }
+  return fmt::format("#{}?", index);
+}
+
+void BuildRoster(const uint8_t* base, const std::vector<uint32_t>& cars) {
+  const std::lock_guard lock(g_roster_mutex);
+  g_roster.clear();
+  g_contacts.clear();
+  g_aggression_done = false;
+  const auto ai_cars = g_race.instances.find(kAiCarVtable);
+  const auto passing = g_race.instances.find(kPassingVtable);
+  if (ai_cars == g_race.instances.end()) {
+    REXLOG_WARN("AI spike: no CAICar found, no roster");
+    return;
+  }
+  for (uint32_t aicar : ai_cars->second) {
+    Entry entry;
+    entry.aicar = aicar;
+    entry.dyn = Word(base, aicar + kAiCarCollision) - kDynCollision;
+    entry.human = Word(base, aicar + kAiCarDriverKind) == 0;
+    if (std::find(cars.begin(), cars.end(), entry.dyn) == cars.end()) {
+      REXLOG_WARN("AI spike: CAICar {:08X} points at {:08X}, not a stepped car", aicar, entry.dyn);
+      continue;
+    }
+    if (passing != g_race.instances.end()) {
+      for (uint32_t driver : passing->second) {
+        if (Word(base, driver + kPassingCar) == aicar) {
+          entry.passing = driver;
+          entry.meta = Word(base, driver + kPassingMeta);
+        }
+      }
+    }
+    g_roster.push_back(entry);
+  }
+  // The player first, then by address, so the numbers stay the same through a race.
+  std::sort(g_roster.begin(), g_roster.end(), [](const Entry& a, const Entry& b) {
+    return a.human != b.human ? a.human : a.aicar < b.aicar;
+  });
+  for (size_t i = 0; i < g_roster.size(); ++i) {
+    Entry& entry = g_roster[i];
+    entry.index = int(i);
+    REXLOG_INFO("AI spike: roster #{} {}: CAICar {:08X} CCarDynamics {:08X} CPassingDriver {:08X} "
+                "CMetaAIDriver {:08X} (vt {:08X}) aggression {:.2f}",
+                entry.index, entry.human ? "player" : "AI", entry.aicar, entry.dyn, entry.passing,
+                entry.meta,
+                entry.meta >= 0x40000000 && Readable(base, entry.meta, 4) ? Word(base, entry.meta) : 0,
+                entry.passing ? Float(base, entry.passing + kPassingAggression) : -1.0f);
+  }
+}
+
+std::string Blended(const uint8_t* base, uint32_t passing) {
+  std::string text;
+  for (uint32_t i = 0; i < 15; ++i) {
+    text += fmt::format("{}{:.3g}", i ? "," : "", Float(base, passing + kPassingBlended + 4 * i));
+  }
+  return text;
+}
+
+void TestAggression(uint8_t* base, const GuestCall& call) {
+  const double value = REXCVAR_GET(fm4_ai_spike_aggression);
+  if (value < 0 || g_aggression_done || !call ||
+      g_clock - g_race.started < REXCVAR_GET(fm4_ai_spike_poke_after)) {
+    return;
+  }
+  g_aggression_done = true;
+  const std::lock_guard lock(g_roster_mutex);
+  for (const Entry& entry : g_roster) {
+    if (entry.human || !entry.passing) {
+      continue;
+    }
+    const float before = Float(base, entry.passing + kPassingAggression);
+    const std::string blended_before = Blended(base, entry.passing);
+    const uint32_t word = std::byteswap(std::bit_cast<uint32_t>(float(value)));
+    std::memcpy(base + entry.passing + kPassingAggression, &word, 4);
+    call(kAggressionBlend, entry.passing);
+    REXLOG_INFO("AI spike: #{} aggression {:.2f} -> {:.2f}; blended {} -> {}", entry.index, before,
+                value, blended_before, Blended(base, entry.passing));
+  }
+}
+
+// The player's contacts that ended (no sound for half a second), one line each.
+void FlushContacts() {
+  const std::lock_guard lock(g_roster_mutex);
+  for (auto it = g_contacts.begin(); it != g_contacts.end();) {
+    const Contact& contact = it->second;
+    if (g_clock - contact.last < 0.5) {
+      ++it;
+      continue;
+    }
+    REXLOG_INFO("AI spike: t={:.2f} contact {} with {}: {:.2f} s, peak {:.1f}, {} sounds",
+                contact.first - g_race.started, CarName(it->first.first),
+                CarName(it->first.second), contact.last - contact.first, contact.peak,
+                contact.calls);
+    it = g_contacts.erase(it);
+  }
+}
+
+// Every tick: odometers, and overtakes between the player and each AI car (the sign of the AI
+// car's distance along the player's direction of travel, within 10 m sideways and 30 m along).
+void TrackCars(const uint8_t* base) {
+  const std::lock_guard lock(g_roster_mutex);
+  const Entry* player = nullptr;
+  for (Entry& entry : g_roster) {
+    const Vec3 position = LoadVec3(base, entry.dyn + kDynPosition);
+    if (entry.has_last) {
+      const Vec3 d{position.x - entry.last.x, position.y - entry.last.y, position.z - entry.last.z};
+      const float step = Length(d);
+      if (step < 20) {  // not a reset to the track
+        entry.odometer += step;
+      }
+    }
+    entry.last = position;
+    entry.has_last = true;
+    if (entry.human) {
+      player = &entry;
+    }
+  }
+  if (!player) {
+    return;
+  }
+  const Vec3 velocity = LoadVec3(base, player->dyn + kDynVelocity);
+  const float speed = Length(velocity);
+  if (speed < 3) {
+    return;
+  }
+  const Vec3 forward{velocity.x / speed, velocity.y / speed, velocity.z / speed};
+  for (Entry& entry : g_roster) {
+    if (&entry == player) {
+      continue;
+    }
+    const Vec3 r{entry.last.x - player->last.x, entry.last.y - player->last.y,
+                 entry.last.z - player->last.z};
+    const float along = r.x * forward.x + r.y * forward.y + r.z * forward.z;
+    const Vec3 side{r.x - along * forward.x, r.y - along * forward.y, r.z - along * forward.z};
+    if (Length(side) > 10 || std::abs(along) > 30) {
+      entry.side = 0;  // too far apart to call it a pass
+      entry.pending_side = 0;
+      continue;
+    }
+    const int now = along > 0 ? 1 : -1;
+    if (now != entry.pending_side) {
+      entry.pending_side = now;
+      entry.side_since = g_clock;
+    }
+    // A side held for half a second counts; a change from one held side to the other is a pass.
+    if (entry.pending_side != entry.side && g_clock - entry.side_since >= 0.5) {
+      if (entry.side != 0) {
+        const Vec3 their = LoadVec3(base, entry.dyn + kDynVelocity);
+        REXLOG_INFO("AI spike: t={:.2f} overtake: {} {} {} ({:.0f} vs {:.0f} km/h, {:.1f} m "
+                    "apart sideways)",
+                    g_clock - g_race.started, now < 0 ? "player" : CarName(entry.index),
+                    "passed", now < 0 ? CarName(entry.index) : "player", speed * 3.6f,
+                    Length(their) * 3.6f, Length(side));
+      }
+      entry.side = entry.pending_side;
+    }
+  }
+}
+
+void LogRoster(const uint8_t* base) {
+  const std::lock_guard lock(g_roster_mutex);
+  for (const Entry& entry : g_roster) {
+    const Vec3 p = LoadVec3(base, entry.dyn + kDynPosition);
+    const Vec3 v = LoadVec3(base, entry.dyn + kDynVelocity);
+    REXLOG_INFO("AI spike: t={:.1f} {}{} pos ({:.1f},{:.1f},{:.1f}) {:.0f} km/h odometer {:.0f} m"
+                "{}",
+                g_clock - g_race.started, entry.human ? "player " : "", CarName(entry.index), p.x,
+                p.y, p.z, Length(v) * 3.6f, entry.odometer,
+                entry.passing ? fmt::format(" aggression {:.2f} blended[0] {:.3g}",
+                                            Float(base, entry.passing + kPassingAggression),
+                                            Float(base, entry.passing + kPassingBlended))
+                              : std::string());
+  }
+}
+
 }  // namespace
 
 void NoteCar(uint32_t car) {
@@ -486,6 +751,32 @@ void NoteCar(uint32_t car) {
 
 void NoteCollisionAudio(const uint8_t* base, uint32_t r1, const uint32_t (&args)[7]) {
   if (!REXCVAR_GET(fm4_ai_spike_log)) {
+    return;
+  }
+  {
+    // A contact of the player's: the other party is a car of the roster or the world (0).
+    const std::lock_guard lock(g_roster_mutex);
+    int a = IndexOfCollision(args[0]);
+    int b = args[1] ? IndexOfCollision(args[1]) : -1;
+    const bool player_a = a >= 0 && a < int(g_roster.size()) && g_roster[a].human;
+    const bool player_b = b >= 0 && b < int(g_roster.size()) && g_roster[b].human;
+    if ((player_a || player_b) && a != -2 && b != -2) {
+      if (player_b) {
+        std::swap(a, b);
+      }
+      const float intensity = args[5] >= 0x40000000 && Readable(base, args[5], 4) == 4
+                                  ? Float(base, args[5])
+                                  : 0.0f;
+      Contact& contact = g_contacts[{a, b}];
+      if (contact.calls == 0) {
+        contact.first = g_clock;
+      }
+      contact.last = g_clock;
+      contact.peak = std::max(contact.peak, intensity);
+      ++contact.calls;
+    }
+  }
+  if (!REXCVAR_GET(fm4_ai_spike_raw_collisions)) {
     return;
   }
   // At most 40 a second in the log; the rest are counted.
@@ -509,7 +800,7 @@ void NoteCollisionAudio(const uint8_t* base, uint32_t r1, const uint32_t (&args)
               args[3], args[4], Vector(base, args[5]), Vector(base, args[6]), ninth);
 }
 
-void Tick(uint8_t* base, double step_seconds) {
+void Tick(uint8_t* base, double step_seconds, const GuestCall& call) {
   if (!REXCVAR_GET(fm4_ai_spike_log)) {
     return;
   }
@@ -526,6 +817,11 @@ void Tick(uint8_t* base, double step_seconds) {
       }
     }
   }
+  if (g_race.active && g_race.scanned && cars.size() != g_race.car_count) {
+    REXLOG_INFO("AI spike: {} cars now, was {}: scanning again", cars.size(), g_race.car_count);
+    g_race.scanned = false;
+  }
+  g_race.car_count = cars.size();
   if (cars.empty()) {
     if (g_race.active) {
       REXLOG_INFO("AI spike: cars stopped stepping after {:.1f} s", g_clock - g_race.started);
@@ -534,6 +830,11 @@ void Tick(uint8_t* base, double step_seconds) {
     return;
   }
   if (!g_race.active) {
+    {
+      const std::lock_guard lock(g_roster_mutex);
+      g_roster.clear();
+      g_contacts.clear();
+    }
     g_race = RaceState{};
     g_race.active = true;
     g_race.started = g_clock;
@@ -542,6 +843,12 @@ void Tick(uint8_t* base, double step_seconds) {
     return;
   }
   ApplyPokes(base);
+  const bool events = REXCVAR_GET(fm4_ai_spike_events);
+  if (g_race.scanned && events) {
+    TrackCars(base);
+    FlushContacts();
+    TestAggression(base, call);
+  }
   if (g_clock < g_race.next_log) {
     return;
   }
@@ -555,6 +862,7 @@ void Tick(uint8_t* base, double step_seconds) {
     REXLOG_INFO("AI spike: {} cars:{}", cars.size(), list);
     Scan(base);
     LogInstances(base, cars);
+    BuildRoster(base, cars);
   }
   for (uint32_t car : cars) {
     DumpObject(base, 1, Word(base, car), car, 0x4000);
@@ -570,6 +878,9 @@ void Tick(uint8_t* base, double step_seconds) {
     std::fflush(file);
   }
   LogFields(base, cars);
+  if (events) {
+    LogRoster(base);
+  }
 }
 
 }  // namespace fm4_static_recomp::aispike

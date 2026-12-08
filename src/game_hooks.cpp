@@ -752,10 +752,12 @@ void ApplyPixelShaderConstantOverride() {
 }
 }  // namespace
 
-void Fm4MainLoopStep(PPCRegister& r30, PPCRegister& f31) {
+void Fm4MainLoopStep(PPCContext& ctx, uint8_t* base, PPCRegister& r1, PPCRegister& r30,
+                     PPCRegister& f31) {
   FM4_HOOK_CENSUS();
-  fm4_static_recomp::aispike::Tick(
-      rex::system::kernel_state()->memory()->virtual_membase(), f31.f64);
+  fm4_static_recomp::aispike::Tick(base, f31.f64, [&](uint32_t address, uint32_t argument) {
+    return CallGuest(ctx, base, r1.u32, address, {argument});
+  });
   g_showroom_pending_ms.fetch_add(r30.u32, std::memory_order_relaxed);
   g_ui_pending_ms.fetch_add(r30.u32, std::memory_order_relaxed);
   if (!g_car_stepped.exchange(false, std::memory_order_relaxed) &&

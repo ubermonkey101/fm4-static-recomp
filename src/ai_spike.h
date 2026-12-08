@@ -3,6 +3,7 @@
 #pragma once
 
 #include <cstdint>
+#include <functional>
 
 // Research spike for an AI reactions mod (SPIKE-ai-emotes.md): logs and dumps only, behind
 // --fm4_ai_spike_log; nothing in the game changes unless a --fm4_ai_spike_* write is asked for.
@@ -15,7 +16,10 @@ void NoteCar(uint32_t car);
 // ninth at r1+84.
 void NoteCollisionAudio(const uint8_t* base, uint32_t r1, const uint32_t (&args)[7]);
 
+// Calls a guest function with one argument on the game thread (from the main loop hook).
+using GuestCall = std::function<uint32_t(uint32_t address, uint32_t argument)>;
+
 // Once per main loop iteration, on the game thread.
-void Tick(uint8_t* base, double step_seconds);
+void Tick(uint8_t* base, double step_seconds, const GuestCall& call);
 
 }  // namespace fm4_static_recomp::aispike
