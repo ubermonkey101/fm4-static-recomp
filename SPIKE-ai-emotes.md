@@ -182,6 +182,9 @@ That needs a set of emoji images: **a new dependency, your decision**. Options:
 | OpenMoji | CC-BY-SA 4.0 | Outline style; share-alike applies to the images |
 | Draw our own ~12 faces | ours | No dependency; a few hours of work, plainer look |
 
+**Decision (2026-12-07): Twemoji** (jdecked/twemoji, graphics CC-BY 4.0), credited in
+THIRD_PARTY_NOTICES.md. Not downloaded yet.
+
 Only about 10 to 15 images are needed (angry, smug, scared, thumbs up, waving, crash, etc.), packed
 into one small PNG atlas in `assets/` (mods never ship game files; these are not game files).
 
