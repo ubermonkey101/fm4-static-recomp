@@ -374,9 +374,18 @@ AI distance per car in the 60 s window (default runs: 2376-2431 m, mean about 24
 So **pace is the lever that shows**, with one limit that shapes phase 3: braking and cornering
 are read live but only **slow** a car (above about 1 the AI is already at the grip limit);
 torque speeds a car up but is read only at the start. Mid-race a grudge can make a driver back
-off, not chase harder. Untested: the torque boost fields (`DistBehindForTorqueBoost`,
-`FarBehindTorqueBoost`, `TorqueBoostCheatLevel`, all 0 or 1 here), which may be read live and
-could be the way to speed a driver up mid-race.
+off, not chase harder. The cheat and torque boost fields, changed 30 s in (second half against 1387 m by default):
+
+| Change | Second half |
+|--------|---:|
+| NominalCheatLevel 1 | 1379 m |
+| NominalCheatLevel 3 | 1369 m |
+| TorqueBoostCheatLevel 1, DistBehindForTorqueBoost 0, FarBehindTorqueBoost 2, DistBehindForMaxPerf 0 | 1381 m |
+
+No change. But the boost is the game's catch-up for cars behind (most likely behind the
+player), and in these runs every AI car was far **ahead** of the scripted player, who hit a wall
+early, so the boost may never have had a reason to apply. Whether it works for an AI car behind
+the player is still open; it needs a race where the player leads some of the AI.
 
 Limits of this test: the scripted player hit a wall early (about 700 m driven against 2400 m), so
 the player was not among the AI and AI-player behaviour was not measured; and Quick Race AI is
