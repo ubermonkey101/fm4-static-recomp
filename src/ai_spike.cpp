@@ -64,6 +64,11 @@ REXCVAR_DEFINE_DOUBLE(fm4_ai_spike_measure, 0.0, "Forza Motorsport 4",
                       "AI spike: if > 0, measures how the AI drives for that many seconds from "
                       "when the player sets off (contacts, passes, side by side, gaps) and logs "
                       "a summary");
+REXCVAR_DEFINE_STRING(fm4_ai_spike_skill, "", "Forza Motorsport 4",
+                      "AI spike: '<offset>=<value>|*<factor>,...' into every AI driver's skill "
+                      "config (CMetaAIDriver+0x4C -> 1676 bytes; decimal offsets into its AISkills "
+                      "block at +280, e.g. 68 is NominalTorqueScale) after fm4_ai_spike_poke_after s; logs the skill "
+                      "fields then and when the measurement ends");
 REXCVAR_DEFINE_DOUBLE(fm4_ai_spike_camera_at, 0.0, "Forza Motorsport 4",
                       "Diagnostics (AI reactions spike): this many seconds into a race, search "
                       "guest memory for camera matrices near the player's car (view, world or "
@@ -573,6 +578,7 @@ struct Measure {
   double follow_gap_sum = 0, follow_samples = 0, close_follow_seconds = 0, ai_seconds = 0;
   double near_player_seconds = 0;  // summed over AI cars within 8 m of the player
   std::map<int, double> start_odometer;
+  bool half_logged = false;
 };
 Measure g_measure;
 
@@ -941,7 +947,87 @@ void FindCamera(const uint8_t* base) {
   g_camera_next = g_clock + 1.5;
 }
 
-void MeasureDriving(const uint8_t* base) {
+// The skill fields of the AI config (sub_824577D8), by byte offset.
+constexpr std::pair<uint32_t, const char*> kSkillFields[] = {
+    {36, "BrakingMin"},           {40, "BrakingMax"},
+    {44, "CorneringMin"},         {48, "CorneringMax"},
+    {52, "DistBehindForMaxPerf"}, {56, "OfflineTractionAssist"},
+    {60, "DistBehindForTorqueBoost"}, {64, "FarBehindTorqueBoost"},
+    {68, "NominalTorqueScale"},   {72, "NominalCheatLevel"},
+    {76, "TorqueBoostCheatLevel"}};
+constexpr uint32_t kMetaConfig = 0x4C;
+constexpr uint32_t kSkillBlock = 280;  // sub_824577D8 writes the AISkills row from config+280
+bool g_skill_done = false;
+
+uint32_t SkillConfig(const uint8_t* base, const Entry& entry) {
+  if (entry.meta < 0x10000 || Readable(base, entry.meta + kMetaConfig, 4) != 4) {
+    return 0;
+  }
+  const uint32_t config = Word(base, entry.meta + kMetaConfig);
+  return config >= 0x10000 && Readable(base, config, 1676) == 1676 ? config : 0;
+}
+
+std::string SkillText(const uint8_t* base, uint32_t config) {
+  std::string text;
+  for (const auto& [offset, name] : kSkillFields) {
+    text += fmt::format(" {}={:.4g}", name, Float(base, config + kSkillBlock + offset));
+  }
+  return text;
+}
+
+// Logs every AI's skill fields (`why` says when); first == true applies fm4_ai_spike_skill.
+void SkillPass(uint8_t* base, const char* why, bool apply) {
+  const std::string text = REXCVAR_GET(fm4_ai_spike_skill);
+  std::vector<std::tuple<uint32_t, bool, float>> changes;  // offset, factor?, value
+  for (std::string_view item : Split(text, ',')) {
+    const size_t equals = item.find('=');
+    if (equals == std::string_view::npos) {
+      continue;
+    }
+    const std::string offset(item.substr(0, equals));
+    std::string value(item.substr(equals + 1));
+    const bool factor = !value.empty() && value[0] == '*';
+    if (factor) {
+      value.erase(0, 1);
+    }
+    changes.emplace_back(uint32_t(std::stoul(offset)), factor, std::stof(value));
+  }
+  const std::lock_guard lock(g_roster_mutex);
+  for (const Entry& entry : g_roster) {
+    if (entry.human) {
+      continue;
+    }
+    const uint32_t config = SkillConfig(base, entry);
+    if (!config) {
+      REXLOG_INFO("AI spike: #{} has no skill config", entry.index);
+      continue;
+    }
+    const std::string before = SkillText(base, config);
+    if (apply) {
+      for (const auto& [offset, factor, value] : changes) {
+        const float now = Float(base, config + kSkillBlock + offset);
+        const float next = factor ? now * value : value;
+        const uint32_t word = std::byteswap(std::bit_cast<uint32_t>(next));
+        std::memcpy(base + config + kSkillBlock + offset, &word, 4);
+      }
+      REXLOG_INFO("AI spike: #{} skill {:08X} {}:{} ->{}", entry.index, config, why, before,
+                  SkillText(base, config));
+    } else {
+      REXLOG_INFO("AI spike: #{} skill {:08X} {}:{}", entry.index, config, why, before);
+    }
+  }
+}
+
+void TestSkill(uint8_t* base) {
+  if (g_skill_done || g_roster.empty() ||
+      g_clock - g_race.started < REXCVAR_GET(fm4_ai_spike_poke_after)) {
+    return;
+  }
+  g_skill_done = true;
+  SkillPass(base, "before the race", !REXCVAR_GET(fm4_ai_spike_skill).empty());
+}
+
+void MeasureDriving(uint8_t* base) {
   const double window = REXCVAR_GET(fm4_ai_spike_measure);
   Measure& m = g_measure;
   if (window <= 0 || m.done) {
@@ -1045,6 +1131,18 @@ void MeasureDriving(const uint8_t* base) {
       }
     }
   }
+  if (!m.half_logged && g_clock - m.start >= window / 2) {
+    m.half_logged = true;
+    double driven = 0;
+    int ai = 0;
+    for (const Entry& entry : g_roster) {
+      if (!entry.human) {
+        driven += entry.odometer - m.start_odometer[entry.index];
+        ++ai;
+      }
+    }
+    REXLOG_INFO("AI spike: MEASURE first half: AI driven mean {:.0f} m", ai ? driven / ai : 0.0);
+  }
   if (g_clock - m.start < window) {
     return;
   }
@@ -1083,6 +1181,15 @@ void MeasureDriving(const uint8_t* base) {
               m.follow_samples > 0 ? m.follow_gap_sum / m.follow_samples : 0.0,
               m.ai_seconds > 0 ? 100.0 * m.close_follow_seconds / m.ai_seconds : 0.0,
               m.near_player_seconds, ai ? driven / ai : 0.0, least, most, player_driven);
+  std::string per_car;
+  for (const Entry& entry : g_roster) {
+    per_car += fmt::format(" #{}:{:.0f}", entry.index,
+                           entry.odometer - m.start_odometer[entry.index]);
+  }
+  REXLOG_INFO("AI spike: MEASURE driven per car:{}", per_car);
+  g_roster_mutex.unlock();
+  SkillPass(base, "at the end", false);
+  g_roster_mutex.lock();
 }
 
 void TestAggression(uint8_t* base, const GuestCall& call) {
@@ -1323,6 +1430,7 @@ void Tick(uint8_t* base, double step_seconds, const GuestCall& call) {
       const std::lock_guard lock(g_roster_mutex);
       g_measure = Measure{};
     }
+    g_skill_done = false;
     g_camera_stage = 0;
     g_camera_next = 0;
     g_race.active = true;
@@ -1337,6 +1445,7 @@ void Tick(uint8_t* base, double step_seconds, const GuestCall& call) {
     TrackCars(base);
     FlushContacts();
     TestAggression(base, call);
+    TestSkill(base);
     MeasureDriving(base);
     FindCamera(base);
   }

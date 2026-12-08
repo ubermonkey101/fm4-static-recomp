@@ -353,6 +353,31 @@ untested levers that would show are on the skill side (the meta config at `meta+
 and cornering scales, torque cheat and boost levels), which change pace: an aggrieved driver that
 visibly chases the player down, or a respectful one that backs off.
 
+**Pace (2026-12-08).** Each driver's skill is in its own copy of the race config
+(`CMetaAIDriver+0x4C` points to 1676 bytes; `sub_824577D8` writes the `AISkills` row from
++280, so BrakingMin is at +316 ... TorqueBoostCheatLevel at +356). Quick Race values differ per
+driver: braking and cornering 0.79-1.0, DistBehindForMaxPerf 1-15, NominalTorqueScale 1, the
+cheat and boost levels 0. `--fm4_ai_spike_skill=<offset>=<value>|*<factor>,...` changes them in
+every AI (offsets into the +280 block); the game never wrote them back.
+
+AI distance per car in the 60 s window (default runs: 2376-2431 m, mean about 2410):
+
+| Change | When | AI driven mean | Second half (after the change) |
+|--------|------|---:|---:|
+| none | | 2410 m | 1387 m |
+| braking and cornering x0.8 | before the start | 2307, 2287 m (-5%) | |
+| torque scale 1.3 | before the start | 2464, 2482 m (+2.5%) | |
+| torque scale 1.6 | 32 s in | 2443 m | 1400 m (no change) |
+| braking and cornering x0.7 | 32 s in | 2334 m | 1311 m (-5.5%) |
+| braking and cornering x1.15 | 32 s in | 2445 m | 1401 m (no change) |
+
+So **pace is the lever that shows**, with one limit that shapes phase 3: braking and cornering
+are read live but only **slow** a car (above about 1 the AI is already at the grip limit);
+torque speeds a car up but is read only at the start. Mid-race a grudge can make a driver back
+off, not chase harder. Untested: the torque boost fields (`DistBehindForTorqueBoost`,
+`FarBehindTorqueBoost`, `TorqueBoostCheatLevel`, all 0 or 1 here), which may be read live and
+could be the way to speed a driver up mid-race.
+
 Limits of this test: the scripted player hit a wall early (about 700 m driven against 2400 m), so
 the player was not among the AI and AI-player behaviour was not measured; and Quick Race AI is
 already at aggression 1, the top of the blend.
@@ -369,5 +394,6 @@ already at aggression 1, the top of the blend.
 | `fm4_ai_spike_fields` | "" | Extra fields to log, `<car\|vtable>:<off>[><off>]:<f\|f3\|w\|h\|b>:<label>,...` |
 | `fm4_ai_spike_poke` | "" | Writes `<vtable>:<off>=<float>\|<n>i` after `fm4_ai_spike_poke_after` s |
 | `fm4_ai_spike_aggression` | -1 | If >= 0, sets every AI's aggression and re-blends after `poke_after` s |
+| `fm4_ai_spike_skill` | "" | `<offset>=<value>\|*<factor>,...` into every AI's skill config (AISkills block, config+280) after `poke_after` s; logs the fields then and at the measurement's end |
 | `fm4_ai_spike_measure` | 0 | If > 0, measures the AI's driving for that many seconds from set-off and logs a `MEASURE` summary |
 | `fm4_ai_spike_camera_at` | 0 | If > 0, searches memory for the camera that many seconds into a race and logs what fits |
