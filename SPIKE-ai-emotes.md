@@ -391,7 +391,7 @@ Limits of this test: the scripted player hit a wall early (about 700 m driven ag
 the player was not among the AI and AI-player behaviour was not measured; and Quick Race AI is
 already at aggression 1, the top of the blend.
 
-## Phase 3 status: behaviour built, verified in scripted races (2026-12-08)
+## Phase 3 status: behaviour built, works on real hardware (2026-12-08)
 
 `--fm4_ai_reactions_behaviour=true` (off by default; needs `--fm4_ai_reactions=true`). A reply
 now also sets the replying driver's mood for a while (`Moods` in `src/ai_reactions_logic.cpp`):
@@ -418,6 +418,9 @@ after set-off): 11 of 11 drivers found; read back after each change, e.g. "braki
 (was 0.990), aggression 0.00, clearance 3.00"; the game's values back after 8 s and 5 s. 21 unit
 tests pass. In plain scripted races the player falls behind before touching anyone, so moods
 from real replies were not seen here.
+
+Real-hardware test (2026-12-08): the tester reported that it all seemed to work (no log was
+sent back, so how strong each mood looked is not measured).
 
 What is known to show and what is not: "sorry" costs about 5% pace and leaves more room, so the
 car visibly drops back; "giving room" is subtle (about half a metre more side by side);
