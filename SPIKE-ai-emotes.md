@@ -1,0 +1,219 @@
+# Spike: AI drivers that react to the player (emotes and behaviour)
+
+Research spike, 2026-12-07, branch `spike/ai-emotes`. Investigation and logging only: nothing
+here builds the feature. Every address is **Rev 1** (the title update this port runs).
+
+The spike code is `src/ai_spike.cpp` (+ two hooks in `src/game_hooks.cpp`), all behind
+`--fm4_ai_spike_log=true` and off by default. Evidence comes from three scripted Quick Races
+(default car and track: Bernese Alps, 12 cars) driven by `tools/race.ps1`; logs and memory dumps
+are in `.local/spike/run{1,2,3}-runtime.log` and `run{1,2,3}.bin` (not committed).
+
+## Summary
+
+| # | Question | Result |
+|---|----------|--------|
+| 1 | Per-car state (position, speed, race position, names) | **PASS** for position, velocity, progress, human/AI; race position PASS (computed from progress); **names PARTIAL** (lookup path found, not read live yet) |
+| 2 | Player actions (hits, overtakes, off track) | **PASS** for contacts (who, how long, how hard) and overtakes; **off track PARTIAL** (wall contacts are seen; the game's off-track distance is not located) |
+| 3 | AI behaviour and whether changes stick mid-race | **PASS**: aggression and its 15 derived passing values live in the per-driver CPassingDriver; a mid-race write plus the game's own blend function sticks to the end of the race. The effect on driving was not measured yet |
+| 4 | Screen projection and emoji drawing | **Projection PARTIAL** (camera objects found, view/projection matrix not located yet). **Colour emoji glyphs FAIL**; an **image atlas works** with what the SDK already has, but needs an emoji image set (a new asset dependency: your call) |
+
+Nothing found blocks the feature. Phases 1 and 3 can be built on what is known now; phase 2 needs
+the camera matrix first.
+
+## 1. Per-car state: PASS (names PARTIAL)
+
+Object graph per car (all found by vtable scan of guest memory, 12 of each per race, player
+included):
+
+| Class | vtable | Notes |
+|-------|--------|-------|
+| `CCarDynamics` (physics) | `0x8200316C` | The car the physics substep hook already sees (`r30`). `+0x10` world position (float3, y up), `+0x20` 3x3 orientation (16-byte rows), `+0x50` world velocity m/s, `+0x60` angular velocity, `+0x960` collision interface (vt `0x820080B4`) |
+| `CAICar` | `0x82003010` | One per car, the player's too. `+0x818` -> dyn `+0x960` (so dyn = `[+0x818] - 0x960`). `+0x14` is 0 for the human car, 1 for AI. `+0x868` float lap fraction (0.000171 per metre = 5.84 km lap), `+0x86C` int waypoint index (~2 per metre), `+0x880` a copy |
+| `CPassingDriver` | `0x8218486C` | The AI's racing/overtaking brain, 816 bytes. `+0x1C` -> CAICar, `+0x4C` -> CMetaAIDriver. Tunables at `+0x2CC`.. (section 3) |
+| `CMetaAIDriver` | `0x821848DC` | 416 bytes. `+0x48` -> CPassingDriver, `+0x4C` -> its 1676-byte AI config copy (skills, temperament) |
+| `CAIDrivatar` | `0x82002DB4` | 12 of them, `+0x1C` -> CAICar |
+| `CHumanDriver` | `0x82002360` | 1, `+0x4` -> the player's CAICar |
+| `CCar` | `0x8200DCF4` | Car/model object; `CPlayer +0x98` -> CCar |
+| `CPlayer@Forza2` | `0x82006E34` | 12, driver identity (below) |
+| `CRaceFeatComponent` | `0x820031FC` | `+0x20` -> `CPassFeat` (`0x82001CD4`), `+0x88` -> the local CPlayer. The game's own "pass" feat tracking: a possible cheaper overtake source |
+| `CCrashRecoveryDriver` | `0x821847E0` | 12, the reset-to-track logic |
+
+Logged each second (run 3, `t=` race clock):
+
+```
+AI spike: roster #0 player: CAICar 41FD5320 CCarDynamics 40654BF0 CPassingDriver 41FD5CF0 CMetaAIDriver 2E305680 (vt 821848DC) aggression 1.00
+AI spike: t=18.1 player #0 (player) pos (-13.0,-7.2,-6.1) 4 km/h odometer 8 m aggression 1.00 blended[0] 3
+```
+
+- **Position, speed:** PASS, direct reads from CCarDynamics.
+- **Race position:** PASS by sorting `laps completed + CAICar+0x868`. The game's own standings
+  object was not found; sorting 12 floats per frame costs nothing.
+- **Names:** PARTIAL. `CPlayer` vtable slot 9 returns `*(*(CPlayer+0xA8)+0x10)`, the AIPlayers
+  row Id that `sub_8248EA48` feeds to `SELECT SkillModifier,AggroModifier FROM AIPlayers WHERE Id=%u`;
+  the gamedb `AIPlayers` table holds FirstName/LastName (and the car is the CCar at `CPlayer+0x98`).
+  Still to do: confirm live (the spike's `--fm4_ai_spike_fields=82006E34:A8>10:w:aiplayerid`
+  reads it) and match CPlayer to CAICar (via `CPlayer+0x98` CCar, the CCar-to-CAICar link is the
+  missing piece). Player list singleton word at `0x82DC3830`.
+
+## 2. Player actions: PASS (off track PARTIAL)
+
+**Contacts** come from the collision sound entry `CCollisionAudio` slot 7, `sub_82937278`
+(vtable `0x821561F8`), hooked as `Fm4AiSpikeCollisionAudio` (`fragments-rev1.toml`):
+`(this, a, b, matA, matB, r8, v9*, v10*, ...)`, where `a`/`b` are `CCarDynamics+0x960` of the two
+cars (`b = 0` for the world: walls, barriers), `r6/r7` the material pair (7/7 car on car) and
+`v9.x` the impact intensity (11 to 26 seen). It fires every frame during a scrape, so the spike
+merges a contact until 0.5 s of quiet:
+
+```
+run1: collision sound a=417C0960(vt 820080B4) b=406B6E20(vt 820080B4) r6=7 r7=7 ... v9=(26.21,...)   <- car on car
+run3: t=49.99 contact #0 (player) with world: 27.00 s, peak 16.3, 3060 sounds
+```
+
+It runs on a different thread than the main loop (the spike guards the roster with a mutex).
+"How hard" = peak `v9.x`; closing speed from the two velocities is a second measure. "Who hit
+whom" (the rammer vs the rammed) is not in the call; use relative velocity along the line between
+the cars (the one moving into the other).
+
+**Overtakes:** PASS. The spike compares each AI car's along-track offset to the player's, inside
+10 m sideways / 30 m along, held 0.5 s:
+
+```
+run3: t=32.38 overtake: #4 passed player (21 vs 44 km/h, 4.5 m apart sideways)
+```
+
+Weakness seen: it skips when the player is below 3 m/s (missed passes while stuck on a wall). The
+feature should instead order cars by race progress (section 1) and report swaps between
+neighbours; `CPassFeat` is the game's own version, worth reading in phase 1.
+
+**Off track:** PARTIAL. Wall and barrier hits are seen (contacts with `b = 0`). Grass/gravel is
+not: the game has an off-track distance (`HandOfGodReset OffTrackAmountMeters0/1` in the tunable
+loader `sub_823EE230`, `AutoSteer DistanceOffTrack`), but the field was not located. CAICar
+candidates around `+0xA80` and `+0xE68..+0xF08` differ between the AI and the player, but they look
+uninitialised for the human car rather than meaningful. Next step: read where the AutoSteer/HOG
+code reads its off-track input, or log the tyre surface type (the surface names are in the
+material table). The user's real-hardware run below will tell more.
+
+## 3. AI behaviour: PASS (change sticks; on-track effect not yet measured)
+
+**Where the AI settings come from** (gamedb tables, loaded at race setup `sub_823B8598` into a
+1676-byte config on its stack, then copied per driver):
+
+- `AISkills` -> `sub_824577D8`: OfflineTractionAssist `+56`, BrakingMin/Max `+36/+40`,
+  CorneringMin/Max `+44/+48`, DistBehindForMaxPerf `+52`, NominalTorqueScale `+68`,
+  NominalCheatLevel `+72`, DistBehindForTorqueBoost `+60`, TorqueBoostCheatLevel `+76`,
+  FarBehindTorqueBoost `+64`; rubber bands `sub_824575A0`, line choices `sub_82457088`.
+- `AITemperaments` -> `sub_82457BE0`: byte `+1628`, floats `+1636..+1672`
+  (Passing_AggressionLevel, StartPassAtImpactTime, TrailingDistance, CarClearance,
+  TrackEdgeClearance, Scripted/InteractionLine/LowRelVel probabilities).
+- `AIPlayers` HiredSkill/Aggro plus SkillModifier/AggroModifier per named driver;
+  `MPAIDifficultyMap`, `TrackSpecificAI`, `AIDiff`, `AIRubberbands`.
+
+**Per-driver objects:** factory `sub_82A9DE48` -> CMetaAIDriver ctor `sub_82A9D880` (makes the
+CPassingDriver, ctor `sub_82A97300`), CAIDrivatar ctor `sub_82AA5910`. `sub_82A98AD8` copies the
+config to `meta+0x4C`, MiscDriver_Pass to `meta+108`, and 40 bytes of temperament to the
+CPassingDriver:
+
+| CPassingDriver | Value |
+|-|-|
+| `+0x2CC` | aggression (0..1) |
+| `+0x2D0` | start pass at impact time |
+| `+0x2D4` | trailing distance |
+| `+0x2D8` / `+0x2DC` | car clearance / track edge clearance |
+| `+0x2E8` / `+0x2EC` / `+0x2F0` | scripted / interaction line / low relative velocity probabilities |
+| `+0x2F4..+0x32C` | 15 values blended by `sub_82A91C08`: `A[i]*aggr + B[i]*(1-aggr)`, A at `0x82D9B10C` (aggression 1), B at `0x82D9B144` (aggression 0) |
+
+`sub_82A9CC30` (called from the per-frame `sub_82A9DB80`) reads the aggression live and rewrites
+`blended[0]` each frame, which is why `blended[0]` drifts per car in the log.
+
+**Live test (run 3):** at t=40 the spike wrote aggression 0 into all 11 AI drivers and called
+`sub_82A91C08` on each through `CallGuest`:
+
+```
+AI spike: #1 aggression 1.00 -> 0.00; blended 1.5,0.75,1,0.1,3,0.0447,0.4,... -> 5,5,1,0.7,3.3,13.4,0.7,...
+```
+
+The new values held until the end of the race (nothing re-reads the config). **PASS for "a
+mid-race change takes effect and is not cached at race start"**, for the passing/temperament
+side. Not yet measured: whether the cars drive differently (needs a race where the player is
+among the AI), and the skill side (braking/cornering scales in the meta config: probably read
+live through `meta+0x4C`, untested).
+
+**Quick Race default:** every AI used temperament row 1 (aggression 1.0), so "make a driver
+aggressive" has no room upward there; "give way" (lower aggression, bigger car clearance) does.
+Career races may use other rows.
+
+**Project Forza Plus 4** (guide/project-forza-plus-internals.md) changes difficulty only through
+data: "Harder AI" copies of the mode databases in `gamedb.slt` that differ in the AI driver
+skill rows, plus AI upgrades in `GameTunableSettings.ini`. It does nothing at run time, so it
+neither helps nor conflicts; a per-driver run-time change stacks on whatever database is loaded.
+
+## 4. Display: projection PARTIAL, emoji via image atlas
+
+**Projection:** the camera objects exist (`CCamBumperHigh 0x82004B7C`, `CCamDriver 0x82004D0C`,
+`CCamHood 0x82004E44`; also in the class list `CCamCockpit 0x820581AC`, `CCamFollow 0x82057F4C`,
+`CPresentationCamera 0x8214C904`) and the shaders take `g_ViewMatrix` / `g_ProjectionMatrix` /
+`ViewProj` / `CameraPos`. A search of the dumped camera objects for an orthonormal 4x4 whose
+position is near the player found nothing: the view matrix lives elsewhere (render view object,
+or built per frame). Ways to get it in phase 2, cheapest first:
+
+1. The head-motion mod already hooks the camera layer evaluator (`sub_82345D10`) and its output
+   transform; reuse that hook for the active camera's world transform, plus the FOV (`CameraFov`,
+   `FOVScale` tunables) for the projection.
+2. Read the vertex shader constants the game uploads for `g_ViewMatrix` (host side, in the GPU
+   command processor) for the main scene pass.
+
+Once known, `src/tonemap_debug.cpp`'s ImGui path draws over the frame; projecting 12 points
+per frame is trivial.
+
+**Emoji:** colour emoji glyphs **FAIL**: the prebuilt SDK's ImGui 1.92.5 rasterises with
+stb_truetype (no FreeType, so no colour fonts) and is built with 16-bit `ImWchar` (no
+`IMGUI_USE_WCHAR32`, so no code points above U+FFFF, where nearly all emoji are). Changing either
+means rebuilding the SDK. **Image atlas works** with what is there: `rex::ui::DecodeImageRGBA`
+(PNG via stb) plus `ImmediateDrawer::CreateTexture(w, h, filter, repeat, rgba)` from
+`ReXApp::immediate_drawer()`, drawn with `ImDrawList::AddImage`. (Assumed: `ImTextureID` is the
+`ImmediateTexture*`, as in Xenia's ImGui drawer; check in phase 1.)
+
+That needs a set of emoji images: **a new dependency, your decision**. Options:
+
+| Set | Licence | Note |
+|-----|---------|------|
+| Twemoji (jdecked/twemoji fork) | graphics CC-BY 4.0 | Flat, readable when small; attribution in THIRD_PARTY_NOTICES |
+| Noto Emoji (Google) | Apache 2.0 (images) | Rounder 3D-ish look; PNGs at 32-512 px |
+| OpenMoji | CC-BY-SA 4.0 | Outline style; share-alike applies to the images |
+| Draw our own ~12 faces | ours | No dependency; a few hours of work, plainer look |
+
+Only about 10 to 15 images are needed (angry, smug, scared, thumbs up, waving, crash, etc.), packed
+into one small PNG atlas in `assets/` (mods never ship game files; these are not game files).
+
+## Effort per phase
+
+| Phase | What | Estimate | Needs first |
+|-------|------|----------|-------------|
+| 1 | Corner feed: "😠 Hamilton: you rammed me", "👍 you passed cleanly" from contacts, overtakes (progress ordering), names; ImGui panel with the emoji atlas | 2-3 days | Names live check, emoji set decision, off-track field (or ship without off-track) |
+| 2 | Emotes floating over cars (world -> screen, fade, occlusion ignored or by distance) | 2-3 days | Camera matrix + FOV (section 4) |
+| 3 | Behaviour: per-driver grudge/respect state -> aggression, car clearance, trailing distance through `+0x2CC..` and `sub_82A91C08`; decay over time; optional skill nudges | 3-5 days | A measured run showing aggression 0 vs 1 changes driving near the player; check what `sub_82A9CC30` overrides each frame |
+
+Phase 3 risks: Quick Race AI is already at maximum aggression (no room up without editing the
+blend tables or writing the blended values directly); rubber banding may hide changes; the AI
+might "give way" in ways that look broken (braking on straights). Tune by logs.
+
+## Proposed plan (waiting for approval)
+
+1. Turn the spike into a mod module `src/ai_reactions.cpp` (logic in plain classes with unit
+   tests: contact merging, overtake by progress, grudge state), cvar `--fm4_ai_reactions`.
+2. Phase 1 with a chosen emoji set; real-hardware test of contacts, passes, names.
+3. Locate the camera matrix (reuse the head-motion camera hook), then phase 2.
+4. Measured aggression test, then phase 3 behind its own cvar.
+
+## Spike cvars (diagnostics only)
+
+| Cvar | Default | Use |
+|------|---------|-----|
+| `fm4_ai_spike_log` | false | Master switch: roster, per-second car lines, events |
+| `fm4_ai_spike_events` | true | Contacts and overtakes |
+| `fm4_ai_spike_raw_collisions` | false | Every collision sound call (very chatty) |
+| `fm4_ai_spike_period` | 1.0 | Seconds between car lines |
+| `fm4_ai_spike_dump` | "" | File for raw object dumps (`AISP` records) |
+| `fm4_ai_spike_fields` | "" | Extra fields to log, `<car\|vtable>:<off>[><off>]:<f\|f3\|w\|h\|b>:<label>,...` |
+| `fm4_ai_spike_poke` | "" | Writes `<vtable>:<off>=<float>\|<n>i` after `fm4_ai_spike_poke_after` s |
+| `fm4_ai_spike_aggression` | -1 | If >= 0, sets every AI's aggression and re-blends after `poke_after` s |
