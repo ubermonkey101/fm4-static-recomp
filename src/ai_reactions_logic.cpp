@@ -198,13 +198,23 @@ void Director::Reset(size_t car_count) {
   last_wall_laugh_ = -1e9;
 }
 
+int Director::Severity(const Contact& contact) const {
+  const int by_speed = contact.closing_speed >= options_.hard_closing     ? 2
+                       : contact.closing_speed >= options_.medium_closing ? 1
+                                                                          : 0;
+  const int by_impact = contact.peak_intensity >= options_.hard_intensity     ? 2
+                        : contact.peak_intensity >= options_.medium_intensity ? 1
+                                                                              : 0;
+  return std::max(by_speed, by_impact);
+}
+
 std::optional<Reaction> Director::Reply(double time, int car, const RaceOrder& order, Emoji emoji,
-                                        std::string text, std::string why) {
+                                        std::string text, std::string why, bool priority) {
   if (car <= 0 || size_t(car) >= cars_.size()) {
     return std::nullopt;
   }
   CarMemory& memory = cars_[car];
-  if (time - memory.last_reply < options_.car_cooldown) {
+  if (time - memory.last_reply < (priority ? options_.priority_gap : options_.car_cooldown)) {
     return std::nullopt;
   }
   memory.last_reply = time;
@@ -259,43 +269,46 @@ std::optional<Reaction> Director::OnContact(const Contact& contact, const RaceOr
   }
   const int ai = contact.b;
   CarMemory& memory = cars_[ai];
-  const float closing = contact.closing_speed;
-  const std::string detail = std::format("closing {:.1f} m/s, peak {:.1f}, {:.2f} s", closing,
-                                         contact.peak_intensity, contact.end - contact.start);
+  const int severity = Severity(contact);
+  const std::string detail =
+      std::format("{}, closing {:.1f} m/s, peak {:.1f}, {:.2f} s",
+                  severity == 2 ? "hard" : severity == 1 ? "medium" : "light", contact.closing_speed,
+                  contact.peak_intensity, contact.end - contact.start);
   if (contact.aggressor == ai) {
-    if (closing >= options_.hard_closing) {
+    if (severity == 2) {
       return Reply(time, ai, order, Emoji::kCollision, "Sorry, my bad!",
-                   "AI hit the player hard, " + detail);
+                   "AI hit the player, " + detail, true);
     }
     static constexpr std::array<std::string_view, 2> kOops = {"Oops!", "Didn't see you there."};
     return Reply(time, ai, order,
                  memory.replies % 2 ? Emoji::kSweatSmile : Emoji::kGrimacing,
                  Pick(kOops, memory.replies), "AI touched the player, " + detail);
   }
-  if (contact.aggressor != 0 || closing < options_.medium_closing) {
-    // A brush with no one to blame.
-    if (closing < 0.5f && contact.aggressor != 0) {
+  if (contact.aggressor != 0 || severity == 0) {
+    // A brush, or no one to blame.
+    if (severity == 0 && contact.closing_speed < 0.5f && contact.aggressor != 0) {
       return std::nullopt;
     }
     static constexpr std::array<std::string_view, 2> kEasy = {"Easy there...", "Hey!"};
     return Reply(time, ai, order, Emoji::kUnamused, Pick(kEasy, memory.replies),
-                 "light contact, " + detail);
+                 "contact, " + detail);
   }
   ++memory.grudge;
   memory.last_player_hit = time;
-  if (closing >= options_.hard_closing) {
+  if (severity == 2) {
     if (memory.grudge >= 3) {
       return Reply(time, ai, order, Emoji::kRage,
                    std::format("That's {} times now!", memory.grudge),
-                   std::format("player rammed it again (grudge {}), {}", memory.grudge, detail));
+                   std::format("player rammed it again (grudge {}), {}", memory.grudge, detail),
+                   true);
     }
     static constexpr std::array<std::string_view, 2> kHard = {"Seriously?!", "What was that?!"};
     return Reply(time, ai, order, Emoji::kCursing, Pick(kHard, memory.replies),
-                 std::format("player rammed it (grudge {}), {}", memory.grudge, detail));
+                 std::format("player rammed it (grudge {}), {}", memory.grudge, detail), true);
   }
   if (memory.grudge >= 2) {
     return Reply(time, ai, order, Emoji::kTriumph, "Again?!",
-                 std::format("player hit it again (grudge {}), {}", memory.grudge, detail));
+                 std::format("player hit it again (grudge {}), {}", memory.grudge, detail), true);
   }
   static constexpr std::array<std::string_view, 2> kWatch = {"Watch it!", "Mind the paint!"};
   return Reply(time, ai, order, Emoji::kAngry, Pick(kWatch, memory.replies),
@@ -313,7 +326,8 @@ std::optional<Reaction> Director::OnOvertake(const Overtake& overtake, const Rac
       ++memory.grudge;
       return Reply(overtake.time, ai, order, Emoji::kRage, "Dirty pass!",
                    std::format("player passed it right after hitting it (grudge {})",
-                               memory.grudge));
+                               memory.grudge),
+                   true);
     }
     if (memory.grudge > 0) {
       return Reply(overtake.time, ai, order, Emoji::kTriumph, "I'll get you back.",

@@ -80,6 +80,9 @@ struct Race {
   std::vector<uint32_t> ai_cars;   // CAICar, the player's first
   std::vector<uint32_t> dynamics;  // their CCarDynamics
   std::vector<CarState> cars;
+  // The cars a frame earlier: a contact is judged by how they moved into it, before the
+  // collision pushed them apart.
+  std::vector<CarState> previous_cars;
   RaceOrder order;
   Director director;
   ContactMerger merger;
@@ -145,6 +148,7 @@ void StartRace(std::vector<uint32_t> ai_cars, std::vector<uint32_t> dynamics) {
   g_race.ai_cars = std::move(ai_cars);
   g_race.dynamics = std::move(dynamics);
   g_race.cars.assign(g_race.ai_cars.size(), CarState{});
+  g_race.previous_cars.clear();
   g_race.racing = false;
   g_race.order.Reset(g_race.ai_cars.size());
   g_race.director.Reset(g_race.ai_cars.size());
@@ -179,6 +183,7 @@ void StopRace(const char* why) {
 }
 
 bool ReadCars(const uint8_t* base) {
+  g_race.previous_cars = g_race.cars;
   for (size_t i = 0; i < g_race.ai_cars.size(); ++i) {
     const uint32_t car = g_race.ai_cars[i];
     const uint32_t dynamics = g_race.dynamics[i];
@@ -348,9 +353,10 @@ void Tick(const uint8_t* base, double step_seconds) {
   }
   for (ContactSample& sample : samples) {
     if (sample.a >= 0 && sample.b >= 0) {
-      const auto [aggressor, closing] =
-          BlameContact(sample.a, g_race.cars[size_t(sample.a)], sample.b,
-                       g_race.cars[size_t(sample.b)]);
+      const std::vector<CarState>& before =
+          g_race.previous_cars.size() == g_race.cars.size() ? g_race.previous_cars : g_race.cars;
+      const auto [aggressor, closing] = BlameContact(sample.a, before[size_t(sample.a)], sample.b,
+                                                     before[size_t(sample.b)]);
       sample.aggressor = aggressor;
       sample.closing_speed = closing;
     }

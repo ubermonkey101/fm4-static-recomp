@@ -188,13 +188,14 @@ TEST_CASE("A hard wall hit makes the nearest AI laugh, sometimes", "[ai_reaction
   order.Update(0.0, cars);
   Director director;
   director.Reset(3);
-  auto reply = director.OnContact({0, -1, 5.0, 5.5, 18.0f, 30, -1, 0.0f}, order, cars);
+  auto reply = director.OnContact({0, -1, 5.0, 5.5, 40.0f, 30, -1, 0.0f}, order, cars);
   REQUIRE(reply);
   REQUIRE(reply->car == 2);
   REQUIRE(reply->emoji == Emoji::kJoy);
   // Not again so soon, and not for a soft touch.
-  REQUIRE_FALSE(director.OnContact({0, -1, 10.0, 10.5, 18.0f, 30, -1, 0.0f}, order, cars));
-  REQUIRE_FALSE(director.OnContact({0, -1, 40.0, 40.5, 12.0f, 30, -1, 0.0f}, order, cars));
+  REQUIRE_FALSE(director.OnContact({0, -1, 10.0, 10.5, 40.0f, 30, -1, 0.0f}, order, cars));
+  // Scraping along a wall.
+  REQUIRE_FALSE(director.OnContact({0, -1, 40.0, 40.5, 16.0f, 300, -1, 0.0f}, order, cars));
 }
 
 TEST_CASE("The feed keeps the newest lines and fades them", "[ai_reactions]") {
@@ -221,4 +222,37 @@ TEST_CASE("Every emoji has an image name", "[ai_reactions]") {
   for (size_t i = 0; i < size_t(Emoji::kCount); ++i) {
     REQUIRE(EmojiCodePoint(Emoji(i)).size() >= 5);
   }
+}
+
+TEST_CASE("A short hard tap counts by its impact once the cars have parted", "[ai_reactions]") {
+  RaceOrder order;
+  const auto cars = TwoCars(0.0f, 5.0f);
+  order.Update(0.0, cars);
+  Director director;
+  // One frame, no closing speed left, a strong impact.
+  auto reply = director.OnContact({0, 1, 1.0, 1.0, 60.0f, 1, 0, 0.0f}, order, cars);
+  REQUIRE(reply);
+  REQUIRE(reply->emoji == Emoji::kCursing);
+  REQUIRE(director.Grudge(1) == 1);
+  // A medium one.
+  reply = director.OnContact({0, 1, 10.0, 10.0, 30.0f, 1, 0, 0.0f}, order, cars);
+  REQUIRE(reply);
+  REQUIRE(reply->emoji == Emoji::kTriumph);  // the second hit: "Again?!"
+  REQUIRE(director.Grudge(1) == 2);
+}
+
+TEST_CASE("A dirty pass is said even right after another reply", "[ai_reactions]") {
+  RaceOrder order;
+  const auto cars = TwoCars(0.0f, 5.0f);
+  order.Update(0.0, cars);
+  Director director;
+  auto reply = director.OnContact({0, 1, 10.0, 10.0, 30.0f, 3, 0, 1.0f}, order, cars);
+  REQUIRE(reply);
+  REQUIRE(reply->emoji == Emoji::kAngry);
+  // A clean pass this soon would wait; a dirty one does not.
+  reply = director.OnOvertake({11.5, 0, 1}, order);
+  REQUIRE(reply);
+  REQUIRE(reply->emoji == Emoji::kRage);
+  // Still at most one line a second.
+  REQUIRE_FALSE(director.OnContact({0, 1, 12.0, 12.0, 80.0f, 1, 0, 0.0f}, order, cars));
 }

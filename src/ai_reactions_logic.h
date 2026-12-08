@@ -167,15 +167,20 @@ struct Reaction {
 class Director {
  public:
   struct Options {
-    // A car replies at most this often (it still remembers what happened).
+    // A car replies at most this often (it still remembers what happened)...
     double car_cooldown = 3.0;
-    // Closing speeds (m/s) for a light and a hard hit.
+    // ...except for what matters most (a hard hit, a dirty pass, a third strike).
+    double priority_gap = 1.0;
+    // A hit is medium or hard by closing speed (m/s) or by the sound's impact strength,
+    // whichever says more: after a short tap the cars have already parted when it is seen.
     float medium_closing = 2.0f;
     float hard_closing = 5.0f;
+    float medium_intensity = 25.0f;
+    float hard_intensity = 50.0f;
     // A pass this soon after the player hit that car is a dirty pass.
     double dirty_pass_window = 5.0;
     // A wall hit this strong makes the nearest AI car laugh, if one is this close (metres).
-    float wall_laugh_intensity = 15.0f;
+    float wall_laugh_intensity = 30.0f;  // scraping along a wall is about 16
     float wall_laugh_distance = 60.0f;
     double wall_laugh_cooldown = 20.0;
   };
@@ -201,8 +206,10 @@ class Director {
     uint32_t replies = 0;
   };
 
+  // 0 light, 1 medium, 2 hard.
+  int Severity(const Contact& contact) const;
   std::optional<Reaction> Reply(double time, int car, const RaceOrder& order, Emoji emoji,
-                                std::string text, std::string why);
+                                std::string text, std::string why, bool priority = false);
 
   Options options_;
   std::vector<CarMemory> cars_;

@@ -208,7 +208,7 @@ might "give way" in ways that look broken (braking on straights). Tune by logs.
 3. Locate the camera matrix (reuse the head-motion camera hook), then phase 2.
 4. Measured aggression test, then phase 3 behind its own cvar.
 
-## Phase 1 status: built, scripted races pass, waiting for a real-hardware test
+## Phase 1 status: works on real hardware (2026-12-07)
 
 `--fm4_ai_reactions=true` (off by default; Rev 1). `--fm4_ai_reactions_log=true` adds a line per
 car per second.
@@ -222,22 +222,29 @@ car per second.
 
 How it decides (all in `Director`, `src/ai_reactions_logic.cpp`):
 
-- **Contacts** with the player are merged until 0.5 s of quiet. The car moving more into the other
-  is to blame; the closing speed along the line between them grades it (2 and 5 m/s).
+- **Contacts** with the player are merged until 0.5 s of quiet. The car moving more into the other,
+  a frame before the contact, is to blame. A hit is medium or hard by closing speed (2 and 5 m/s)
+  or by the sound's impact strength (25 and 50), whichever says more.
   Player rams an AI: 😒 light, 😠 medium, 🤬 hard, 😤 "Again?!", 😡 "That's 3 times now!"; each
   medium or hard ram adds a grudge. AI hits the player: 😬/😅 "Oops!", 💥 "Sorry, my bad!".
 - **Passes** come from the race order (laps + `CAICar+0x868`), counted once the player sets off
   (3 m/s); a swap must hold 0.75 s within 30 m. Player passes cleanly: 👍/👏; within 5 s of hitting
   that car: 😡 "Dirty pass!" (grudge); holding a grudge: 😤 "I'll get you back.". AI passes the
   player: 👋 "See ya!", or 😏 "Payback!" with a grudge.
-- **Wall hits** (impact 15 or more): the nearest AI car within 60 m laughs 😂, once per 20 s.
-- Each car replies at most every 3 s; the feed keeps 4 lines for 6 s, at the left, 30% down.
+- **Wall hits** (impact 30 or more; scraping along a wall is about 16): the nearest AI car within
+  60 m laughs 😂, once per 20 s.
+- Each car replies at most every 3 s, but hard hits, a third strike and dirty passes only wait
+  1 s; the feed keeps 4 lines for 6 s, at the left, 30% down.
 
 Verified (scripted Quick Races, `.local/spike/p1run*`): 12 cars found; contacts, passes and
 replies logged (`P2 (#1) unamused "Easy there..."`, `P11 (#9) grimacing "Oops!"`,
 `P9 (#10) wave "See ya!"`, `P11 (#2) joy "Ouch!"`); the overlay drew the line with its emoji and
 removed itself after 6 s; 11 unit tests pass (compiled against a scratch Catch2 stand-in: the
 prebuilt SDK has no Catch2, so `fm4_unit_tests` cannot be configured here).
+
+Real-hardware test (2026-12-07): every reaction kind fired as intended. It showed a dirty pass
+lost to the 3 s cooldown and short taps graded by a closing speed already gone (the cars had
+parted); fixed with priority replies, impact grading and blame from the frame before.
 
 Fixed on the way: the first overlay kept a font added in `OnCreateDialogs`, which the ImGui
 drawer's own font setup later freed (crash in `ImFontCalcTextSizeEx`); the feed now uses ImGui's
