@@ -49,7 +49,8 @@ public static class Mods
     [
         new("ai_reactions", "AI REACTIONS",
             "AI drivers answer your rams and passes with an emoji line, remember you between races and " +
-            "hold grudges, rivalries and a reputation. ] in a race shows every driver's state.",
+            "hold grudges, rivalries and a reputation. ] in a race shows every driver's state; the debug " +
+            "overlay (F3) has the behaviour sliders.",
             "fm4_ai_reactions",
             [
                 ModSetting.Toggle("overhead", "EMOJI OVER THE CAR",
@@ -82,14 +83,13 @@ public static class Mods
                     "fm4_ai_steering_max", 3, Low: 0, High: 6, Step: 0.5, Unit: " m", Format: "0.0"),
             ]),
         new("head_motion", "HEAD MOTION",
-            "The cockpit camera's motion as tuned in the head motion window (backslash, a tab per view, saved).",
+            "The cockpit camera's motion as tuned in its section of the debug overlay (F3, a tab per view, saved).",
             "fm4_head_motion"),
         new("hud_toggle", "HUD TOGGLE",
             "Lap time and position starts hidden while driving; the right stick's click (or F8) shows and hides it.",
             "fm4_hud_timers_toggle"),
         new("tonemap_controls", "TONEMAP CONTROLS",
-            "EXPOSURE and CONTRAST at the end of the game's GRAPHICS page (F6), the tonemap window (F9) and " +
-            "F10 to compare with the game's own tonemap.",
+            "EXPOSURE and CONTRAST at the end of the game's GRAPHICS page (F6).",
             "fm4_tonemap_controls"),
     ];
 

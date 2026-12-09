@@ -2418,6 +2418,8 @@ void ToggleDebug() {
   }
 }
 
+bool DebugOn() { return g_debug.load(); }
+
 std::optional<DebugShown> VisibleDebug() {
   const std::lock_guard lock(g_feed_mutex);
   return g_debug_view;

@@ -50,9 +50,9 @@ set(FM4_HOST_SOURCES
     src/ai_drama.cpp
     src/ai_lines.cpp
     src/tonemap_adjust.cpp
-    src/tonemap_debug.cpp
     src/head_motion.cpp
     src/head_motion_debug.cpp
+    src/mod_debug_menu.cpp
     src/hud_toggle.cpp
     src/hud_mod_events.cpp
     src/car_dirt.cpp
@@ -135,6 +135,13 @@ string(APPEND _fm4_lines "}  // namespace fm4_static_recomp::aireactions
 ")
 file(CONFIGURE OUTPUT "${FM4_GENERATED_INCLUDE}/fm4_ai_lines.h" CONTENT "${_fm4_lines}" @ONLY)
 
+# Deprecated: the tonemap debug window (F9) and F10's compare with the game's tonemap. Left out
+# of the game unless asked for; EXPOSURE and CONTRAST on the GRAPHICS page do not need it.
+option(FM4_TONEMAP_DEBUG "Build the deprecated tonemap debug window (F9, F10)" OFF)
+if(FM4_TONEMAP_DEBUG)
+    list(APPEND FM4_HOST_SOURCES src/tonemap_debug.cpp)
+endif()
+
 if(NOT FM4_TESTS_ONLY)
 if(WIN32)
     add_executable(fm4_static_recomp WIN32
@@ -154,6 +161,7 @@ else()
     target_include_directories(fm4_static_recomp PRIVATE "${FM4_GENERATED_INCLUDE}")
     target_link_libraries(fm4_static_recomp PRIVATE rex::gpu-fh1)
 endif()
+target_compile_definitions(fm4_static_recomp PRIVATE FM4_TONEMAP_DEBUG=$<BOOL:${FM4_TONEMAP_DEBUG}>)
 
 endif() # NOT FM4_TESTS_ONLY
 

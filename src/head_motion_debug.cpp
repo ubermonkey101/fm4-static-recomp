@@ -21,7 +21,6 @@
 #include <rex/memory.h>
 #include <rex/system/kernel_state.h>
 #include <rex/system/xmemory.h>
-#include <rex/ui/imgui_dialog.h>
 
 #include "config/host_config.h"
 #include "head_motion.h"
@@ -550,25 +549,19 @@ void OnCameraPhysicsSummed(uint32_t sums) {
 
 namespace {
 
-class HeadMotionDialog final : public rex::ui::ImGuiDialog {
+// The head motion section of the F3 overlay (mod_debug_menu.h): every view's intensities, as the
+// window behind the backslash key had them.
+class HeadMotionPanel final {
  public:
-  explicit HeadMotionDialog(rex::ui::ImGuiDrawer* drawer) : ImGuiDialog(drawer) {
+  // The section came on screen: start from the settings as they are now.
+  void Reload() {
     const std::lock_guard lock(g_mutex);
     settings_ = g_settings;
     global_ = g_global_enabled;
-    REXLOG_INFO("Head motion window opened");
+    REXLOG_INFO("Head motion section opened");
   }
-  ~HeadMotionDialog() override { REXLOG_INFO("Head motion window closed"); }
 
- protected:
-  void OnDraw(ImGuiIO& io) override {
-    (void)io;
-    ImGui::SetNextWindowSize(ImVec2(580, 860), ImGuiCond_FirstUseEver);
-    ImGui::SetNextWindowPos(ImVec2(40, 40), ImGuiCond_FirstUseEver);
-    if (!ImGui::Begin("Head motion (\\ key)")) {
-      ImGui::End();
-      return;
-    }
+  void Draw() {
     const ViewSettings before = settings_;
     const bool global_before = global_;
     ImGui::Checkbox("Head motion mod on (all views; off: the game's own cameras)", &global_);
@@ -601,7 +594,6 @@ class HeadMotionDialog final : public rex::ui::ImGuiDialog {
     }
     ImGui::Separator();
     ImGui::TextDisabled(saved ? "Saved." : "Saving...");
-    ImGui::End();
   }
 
  private:
@@ -851,10 +843,17 @@ class HeadMotionDialog final : public rex::ui::ImGuiDialog {
   bool global_ = true;
 };
 
+// UI thread only. Kept for the whole run: between openings it holds nothing the globals it
+// saves to do not, and Reload takes them again.
+HeadMotionPanel& Panel() {
+  static HeadMotionPanel panel;
+  return panel;
+}
+
 }  // namespace
 
-std::unique_ptr<rex::ui::ImGuiDialog> CreateHeadMotionDialog(rex::ui::ImGuiDrawer* drawer) {
-  return std::make_unique<HeadMotionDialog>(drawer);
-}
+void ReloadDebugSection() { Panel().Reload(); }
+
+void DrawDebugSection() { Panel().Draw(); }
 
 }  // namespace fm4_static_recomp::headmotion

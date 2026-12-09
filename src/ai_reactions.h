@@ -77,7 +77,7 @@ struct FloatingEmote {
 std::vector<FloatingEmote> FloatingEmotes();
 // The overlay's drawing time, for the log's perf lines.
 void NoteOverlayDraw(double milliseconds);
-// The debug view's behaviour sliders (any thread).
+// The behaviour intensity sliders, in the F3 overlay's AI section (any thread).
 Intensity GetIntensity();
 void SetIntensity(const Intensity& intensity);
 // The reputation meter, when it is on screen.
@@ -88,8 +88,13 @@ struct ReputationShown {
 };
 std::optional<ReputationShown> VisibleReputation();
 
-// The debug view (the "]" key): every AI driver's state, as a table and a tag over each car.
+// The debug view (the "]" key, or its box in the F3 overlay's AI section): every AI driver's
+// state, as a table and a tag over each car.
 void ToggleDebug();
+bool DebugOn();
+// The AI section of the F3 overlay (mod_debug_menu.h), UI thread: the debug view's switch and
+// the behaviour intensity sliders.
+void DrawDebugSection();
 struct DebugShown {
   std::string header;
   std::vector<DebugCar> cars;                     // in race order

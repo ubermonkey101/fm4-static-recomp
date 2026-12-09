@@ -4,21 +4,15 @@
 
 #include <cstdint>
 #include <filesystem>
-#include <memory>
-
-namespace rex::ui {
-class ImGuiDialog;
-class ImGuiDrawer;
-}  // namespace rex::ui
 
 // The head motion mod in the game (Rev 1): finds every camera view's motion layers after the
 // game parses Media\Camera\CameraPhysics.xml (FollowCam, FollowCam2, DriverCam, Hood, BumperHigh),
 // keeps them as the file made them, and
-// writes them back as the head motion window's (backslash key) intensities make them, live. Logs
+// writes them back as the head motion section's (F3 overlay) intensities make them, live. Logs
 // "Head motion" lines.
 namespace fm4_static_recomp::headmotion {
 
-// Where the window saves every view's settings (head_motion.ini beside graphics.toml); loads them.
+// Where the section saves every view's settings (head_motion.ini beside graphics.toml); loads them.
 void SetSettingsPath(const std::filesystem::path& path);
 // Reads the game's own camera layers (Media\Camera: the CameraPhysics.xml the installer kept as
 // .head-motion-original, else CameraPhysics.xml; and CameraPhysicsSansEffects.xml): what a view
@@ -41,6 +35,9 @@ void Tick();
 // correction, from the car body's attitude.
 void OnCameraPhysicsSummed(uint32_t sums);
 
-std::unique_ptr<rex::ui::ImGuiDialog> CreateHeadMotionDialog(rex::ui::ImGuiDrawer* drawer);
+// The head motion section of the F3 overlay (mod_debug_menu.h), UI thread: Reload when it comes
+// on screen, Draw inside the overlay's window.
+void ReloadDebugSection();
+void DrawDebugSection();
 
 }  // namespace fm4_static_recomp::headmotion

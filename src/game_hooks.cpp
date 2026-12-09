@@ -52,7 +52,9 @@
 #include "input/prompt_strings.h"
 #include "quick_race_laps.h"
 #include "tonemap_adjust.h"
-#include "tonemap_debug.h"
+#if FM4_TONEMAP_DEBUG
+#include "tonemap_debug.h"  // deprecated: built only with -DFM4_TONEMAP_DEBUG=ON
+#endif
 #include "head_motion_debug.h"
 #include "scripted_input.h"
 #include "shadow_map.h"
@@ -1684,11 +1686,18 @@ void Fm4TonemapConstants(PPCContext& ctx, uint8_t* base, PPCRegister& r4) {
                                       fm4_static_recomp::kContrastLimitPercent);
   LogTonemapSettings(exposure_offset, contrast);
   TonemapBlock adjusted = game;
-  const bool changed = !fm4_static_recomp::tonemapdebug::ComparingWithGame() &&
+#if FM4_TONEMAP_DEBUG
+  const bool comparing = fm4_static_recomp::tonemapdebug::ComparingWithGame();
+#else
+  const bool comparing = false;
+#endif
+  const bool changed = !comparing &&
                        fm4_static_recomp::AdjustTonemapBlock(adjusted, exposure_offset, contrast,
                                                              TonemapOverrides());
   LogTonemapBlock(uint32_t(ctx.lr), game, adjusted, exposure_offset, contrast);
+#if FM4_TONEMAP_DEBUG
   fm4_static_recomp::tonemapdebug::NoteTonemapBlock(uint32_t(ctx.lr), game, adjusted);
+#endif
   if (!changed) {
     return;
   }

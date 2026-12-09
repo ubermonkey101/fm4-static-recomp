@@ -53,8 +53,11 @@
 #include "scripted_input.h"
 #include "shader_cache/cache_writer.h"
 #include "shader_cache/disc_shaders.h"
-#include "tonemap_debug.h"
+#if FM4_TONEMAP_DEBUG
+#include "tonemap_debug.h"  // deprecated: built only with -DFM4_TONEMAP_DEBUG=ON
+#endif
 #include "head_motion_debug.h"
+#include "mod_debug_menu.h"
 #include "tool_mode.h"
 #include "ui/controls_page.h"
 #include "ui/gameplay_page.h"
@@ -71,6 +74,7 @@ REXCVAR_DECLARE(std::string, fm4_shader_list_dir);
 REXCVAR_DECLARE(std::string, fm4_export_ui_fonts);
 REXCVAR_DECLARE(bool, fm4_show_fps);
 REXCVAR_DECLARE(bool, controller_vibration);
+REXCVAR_DECLARE(bool, fm4_head_motion);
 
 // Alt+Enter, ahead of the GRAPHICS page and the keyboard driver: Enter alone is START and the
 // menus' A. Upstream's SDK has no such key today; if a merge brings one, keep only one.
@@ -355,7 +359,9 @@ class Fm4App final : public rex::ReXApp {
         OpenGraphicsPage();
       }
     });
-    // The tonemap debug window (Rev 1 hooks): F9 opens and closes it, also mid-race.
+#if FM4_TONEMAP_DEBUG
+    // Deprecated, and built only with -DFM4_TONEMAP_DEBUG=ON: the tonemap debug window (F9) and
+    // F10 to compare with the game's tonemap. EXPOSURE and CONTRAST on the GRAPHICS page stay.
     rex::ui::RegisterBind("bind_tonemap_debug", "F9", "Toggle the tonemap debug window", [this] {
       if (tonemap_dialog_) {
         tonemap_dialog_.reset();
@@ -364,49 +370,28 @@ class Fm4App final : public rex::ReXApp {
       }
       UpdateDebugWindowCursor();
     });
-    // F10 flips between the tonemap as adjusted and the game's own, to compare.
     rex::ui::RegisterBind("bind_tonemap_compare", "F10", "Compare the tonemap with the game's",
                           [] { fm4_static_recomp::tonemapdebug::ToggleCompareWithGame(); });
-    // The head motion window (Rev 1 hooks): backslash opens and closes it, also mid-race. Two
-    // binds, as '\' is a different key on US layouts (Backslash, VK_OEM_5, beside Enter) and on
-    // UK and European ones (VK_OEM_102, beside Left Shift); --bind_head_motion=<key> and
-    // --bind_head_motion_alt=<key> pick others.
-    const auto toggle_head_motion = [this] {
-      if (head_motion_dialog_) {
-        head_motion_dialog_.reset();
-      } else if (imgui_drawer()) {
-        head_motion_dialog_ = fm4_static_recomp::headmotion::CreateHeadMotionDialog(imgui_drawer());
-      }
-      UpdateDebugWindowCursor();
-    };
-    rex::ui::RegisterBind("bind_head_motion", "Backslash", "Toggle the head motion window",
-                          toggle_head_motion);
-    // The runtime's own name for the key beside Left Shift (VK_OEM_102), if it has one: without
-    // one there is no second bind (two binds on one key would open and close the window at once).
-    const std::string second_key = rex::ui::VirtualKeyToString(rex::ui::VirtualKey::kOem102);
-    head_motion_second_bind_ = !second_key.empty() && second_key != "Backslash";
-    if (head_motion_second_bind_) {
-      rex::ui::RegisterBind("bind_head_motion_alt", second_key,
-                            "Toggle the head motion window (second key)", toggle_head_motion);
-    }
-    for (const char* const bind : {"bind_head_motion", "bind_head_motion_alt"}) {
-      if (std::string_view(bind) == "bind_head_motion_alt" && !head_motion_second_bind_) {
-        REXLOG_INFO("Head motion: no second key (the runtime has no name for VK_OEM_102)");
-        continue;
-      }
-      const std::string key = rex::cvar::GetFlagByName(bind);
-      if (rex::ui::ParseVirtualKey(key) == rex::ui::VirtualKey::kNone) {
-        REXLOG_WARN("Head motion: {} '{}' is not a key the runtime knows", bind, key);
-      } else {
-        REXLOG_INFO("Head motion: {} is {}", bind, key);
-      }
-    }
+#endif
+    // The mods' debug sections live in the SDK's debug overlay (F3), one per mod that is on:
+    // they replace the head motion window (backslash) and the AI behaviour intensity window.
+    namespace moddebug = fm4_static_recomp::moddebug;
+    moddebug::AddSection("AI reactions", [] { return fm4_static_recomp::aireactions::Enabled(); },
+                         [] { fm4_static_recomp::aireactions::DrawDebugSection(); });
+    moddebug::AddSection("Head motion", [] { return REXCVAR_GET(fm4_head_motion); },
+                         [] { fm4_static_recomp::headmotion::DrawDebugSection(); },
+                         [] { fm4_static_recomp::headmotion::ReloadDebugSection(); });
+    moddebug::Install(imgui_drawer(), [this](bool) { UpdateDebugWindowCursor(); });
   }
 
-  // A debug window (tonemap, head motion) is clicked with the mouse: while one is open the
-  // cursor shows and mouse look is off, as for the runtime's own dialogs.
+  // The mods' sections in the F3 overlay (and the deprecated tonemap window) are clicked with
+  // the mouse: while they are on screen the cursor shows and mouse look is off, as for the
+  // runtime's own dialogs.
   void UpdateDebugWindowCursor() {
-    const bool open = tonemap_dialog_ || head_motion_dialog_;
+    bool open = fm4_static_recomp::moddebug::Visible();
+#if FM4_TONEMAP_DEBUG
+    open = open || tonemap_dialog_;
+#endif
     rex::input::mnk::SetHostDialogOpen(open);
     REXLOG_INFO("Debug window {}: cursor {}", open ? "open" : "closed",
                 open ? "shown" : "back to the game's");
@@ -417,14 +402,12 @@ class Fm4App final : public rex::ReXApp {
     reactions_overlay_.reset();
     rex::ui::UnregisterBind("bind_toggle_fullscreen");
     rex::ui::UnregisterBind("bind_game_menu");
+#if FM4_TONEMAP_DEBUG
     rex::ui::UnregisterBind("bind_tonemap_debug");
     rex::ui::UnregisterBind("bind_tonemap_compare");
     tonemap_dialog_.reset();
-    rex::ui::UnregisterBind("bind_head_motion");
-    if (head_motion_second_bind_) {
-      rex::ui::UnregisterBind("bind_head_motion_alt");
-    }
-    head_motion_dialog_.reset();
+#endif
+    fm4_static_recomp::moddebug::Uninstall();
     rex::ui::UnregisterBind("bind_hud_timers_toggle");
     fm4_static_recomp::ShutdownCustomMusic();
     fm4_static_recomp::SetInputTick(nullptr);
@@ -481,6 +464,13 @@ class Fm4App final : public rex::ReXApp {
     // Never call the input system while holding controls_mutex_: it runs the keyboard filter
     // under its own device lock.
     fm4_static_recomp::SetInputTick([this, input_system] {
+      // F3 closed with no other dialog left: ImGui stopped drawing, so the mods' sections could
+      // not say they left the screen; give the cursor back to the game.
+      if (fm4_static_recomp::moddebug::ExpireIfNotDrawn()) {
+        if (rex::ui::Window* const window = this->window()) {
+          window->app_context().CallInUIThreadDeferred([this] { UpdateDebugWindowCursor(); });
+        }
+      }
       const input::InputContext context = input::CurrentInputContext();
       rex::input::mnk::SetMouseLookActive(context == input::InputContext::kDriving);
       // The keyboard is a synthetic device; a pad that has not moved never takes over.
@@ -734,7 +724,7 @@ class Fm4App final : public rex::ReXApp {
   std::unique_ptr<FullscreenToggle> fullscreen_toggle_;
   std::unique_ptr<AiDebugToggle> ai_debug_toggle_;
   std::unique_ptr<rex::ui::ImGuiDialog> reactions_overlay_;
+#if FM4_TONEMAP_DEBUG
   std::unique_ptr<rex::ui::ImGuiDialog> tonemap_dialog_;
-  std::unique_ptr<rex::ui::ImGuiDialog> head_motion_dialog_;
-  bool head_motion_second_bind_ = false;
+#endif
 };

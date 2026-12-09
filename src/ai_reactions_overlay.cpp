@@ -186,49 +186,10 @@ class ReactionsOverlay final : public rex::ui::ImGuiDialog {
     DrawFeed(io, font, draw);
     DrawReputation(io, font, draw);
     DrawDebug(io, font, draw);
-    DrawIntensity();
-  }
-
-  // With the debug view: a window of sliders, each multiplying one AI behaviour.
-  void DrawIntensity() {
-    if (!VisibleDebug()) {
-      return;
-    }
-    ImGui::SetNextWindowPos(ImVec2(GetIO().DisplaySize.x - 420.0f, 40.0f), ImGuiCond_FirstUseEver);
-    ImGui::SetNextWindowSize(ImVec2(380.0f, 0.0f), ImGuiCond_FirstUseEver);
-    ImGui::SetNextWindowBgAlpha(0.8f);
-    if (!ImGui::Begin("AI behaviour intensity")) {
-      ImGui::End();
-      return;
-    }
-    // While a slider is held, its value here; applied (and logged) when it is let go.
-    Intensity intensity = editing_ ? *editing_ : GetIntensity();
-    bool released = false, held = false;
-    ImGui::TextUnformatted("x0 = off, x1 = normal, x3 = triple");
-    for (const IntensitySlider& slider : kIntensitySliders) {
-      ImGui::SetNextItemWidth(200.0f);
-      ImGui::SliderFloat(slider.label, &(intensity.*slider.field), 0.0f, 3.0f, "x%.2f");
-      released |= ImGui::IsItemDeactivatedAfterEdit();
-      held |= ImGui::IsItemActive();
-    }
-    if (ImGui::Button("Reset all to x1")) {
-      intensity = Intensity{};
-      released = true;
-    }
-    ImGui::End();
-    if (released) {
-      editing_.reset();
-      SetIntensity(intensity);
-    } else if (held) {
-      editing_ = intensity;
-    } else {
-      editing_.reset();
-    }
   }
 
  private:
   // One face at one pixel size, and its texture.
-  std::optional<Intensity> editing_;
   bool pacing_ = false;
   std::string saved_presentation_;
   uint64_t last_frames_ = 0, window_frames_ = 0;
@@ -762,6 +723,39 @@ std::unique_ptr<rex::ui::ImGuiDialog> CreateOverlay(rex::ui::ImGuiDrawer* imgui_
                                                     rex::ui::ImmediateDrawer* immediate_drawer,
                                                     const std::filesystem::path& fonts_zip) {
   return std::make_unique<ReactionsOverlay>(imgui_drawer, immediate_drawer, fonts_zip);
+}
+
+// The AI section of the F3 overlay (mod_debug_menu.h), UI thread: the debug view's switch and
+// the behaviour sliders, each multiplying one AI behaviour (before, a window beside the debug
+// view). A slider's value is applied, and logged, when it is let go.
+void DrawDebugSection() {
+  static std::optional<Intensity> editing;
+  bool debug = DebugOn();
+  if (ImGui::Checkbox("Debug view (every driver's state; also the ] key)", &debug)) {
+    ToggleDebug();
+  }
+  ImGui::SeparatorText("Behaviour intensity");
+  Intensity intensity = editing ? *editing : GetIntensity();
+  bool released = false, held = false;
+  ImGui::TextUnformatted("x0 = off, x1 = normal, x3 = triple");
+  for (const IntensitySlider& slider : kIntensitySliders) {
+    ImGui::SetNextItemWidth(200.0f);
+    ImGui::SliderFloat(slider.label, &(intensity.*slider.field), 0.0f, 3.0f, "x%.2f");
+    released |= ImGui::IsItemDeactivatedAfterEdit();
+    held |= ImGui::IsItemActive();
+  }
+  if (ImGui::Button("Reset all to x1")) {
+    intensity = Intensity{};
+    released = true;
+  }
+  if (released) {
+    editing.reset();
+    SetIntensity(intensity);
+  } else if (held) {
+    editing = intensity;
+  } else {
+    editing.reset();
+  }
 }
 
 }  // namespace fm4_static_recomp::aireactions
