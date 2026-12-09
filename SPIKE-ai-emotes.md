@@ -622,3 +622,22 @@ moving to the outside to let the player by) can build on it.
 - Not yet checked: larger offsets, the track edge (the offset is not clamped to the road), and
   how it fights the AI's own avoidance when the player is alongside.
 - The hook is Rev 1 only (`config/rexglue/analysis/fragments-rev1.toml`).
+
+## E6: blocking and letting by, checked in scripted races (2026-12-09)
+
+Built on R3b (`src/ai_steering.cpp`, wired in `src/ai_reactions.cpp`). Scripted Quick Race, Bernese
+Alps, 150 s each, reactions on. `fm4_ai_steering_test` forces every chased AI car to block or
+move aside.
+
+| Race | Moves | Cancels | Furthest (mean / max) | Speed while offset | Wall and car contacts |
+|---|---:|---:|---|---|---:|
+| Steering off | - | - | - | - | 7 |
+| Natural moods | 40 blocks | 0 | 1.43 / 2.60 m | 132 km/h, 0 of 194 under 60 | 6 |
+| Forced block | 40 blocks | 0 | 1.56 / 2.70 m | 123 km/h, 3 of 265 under 60 | 4 |
+| Forced aside | 70 aside | 2 (slow, both at the start) | 2.24 / 2.50 m | 115 km/h, 8 of 279 under 60 | 3 |
+
+- All 11 AI drivers' followers were found, and the hook moved 21,000–33,000 targets per race.
+- Moving across added no wall or car contacts.
+- Blocks stay under the 3 m limit because the offset shrinks in corners and holds once the chaser
+  is alongside.
+- Not checked yet: blocking and moving aside against a human player.

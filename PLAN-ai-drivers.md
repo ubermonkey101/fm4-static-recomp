@@ -395,7 +395,7 @@ If R3 fails, stop and report: blocking stays aggression-only, and letting by sta
   - **E5:** 143 Twemoji v17.0.3 images are built in. Grey copies are made when they are drawn.
   - 53 unit tests pass. Not yet checked in a race.
   - **Still to do:**
-    - E6 (steering): R3 failed for the line index; R3b passed (see below).
+    - E6 (steering): done (see below).
     - The wish list's separate head-motion sliders for forward and back movement.
 - **R3 (2026-12-08): FAIL for the line index.**
   - The AI's per-car line (follower `+760`) steers at once.
@@ -408,3 +408,11 @@ If R3 fails, stop and report: blocking stays aggression-only, and letting by sta
   - ±4 m moved the chosen cars 4.5 m from their line at racing speed; the controls did not move.
   - E6 can use it: move across to block, move to the outside to let the player by.
   - Still to check: the track edge, larger offsets, and the AI's own avoidance alongside the player.
+- **E6 done (2026-12-09).**
+  - Defending drivers move across to the chaser's side (up to 3 m for the bravest, x1.5 for rivals),
+    faster when it closes or gets near, holding once it is alongside.
+  - Backing down ("letby" lines with the player) and blue-flag yields move 2.5 m away from the chaser.
+  - The offset shrinks in corners; a wall hit or slowing under 43 km/h off the line cancels a move.
+  - `fm4_ai_steering` (Mods page: AI BLOCKING AND LETTING BY), `fm4_ai_steering_max`, and
+    `fm4_ai_steering_test` for scripted checks. Log lines start `AI steering:`; `]` shows `<1.2m`/`>1.2m`.
+  - Scripted races: 40 to 70 moves each, no extra contacts (SPIKE-ai-emotes.md, E6). Not yet raced by hand.
