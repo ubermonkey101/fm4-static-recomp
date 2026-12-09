@@ -60,6 +60,21 @@ REXCVAR_DEFINE_DOUBLE(fm4_ai_spike_aggression, -1.0, "Forza Motorsport 4",
                       "Diagnostics (AI reactions spike): from fm4_ai_spike_poke_after seconds into "
                       "a race, every AI driver's passing aggression (0 to 1) is set to this and "
                       "the game's own blend (sub_82A91C08) runs again; -1 leaves it");
+REXCVAR_DEFINE_DOUBLE(fm4_ai_spike_torque_call, 0.0, "Forza Motorsport 4",
+                      "AI spike: if > 0, after fm4_ai_spike_poke_after s (with fm4_ai_spike_skill) "
+                      "call the meta driver's torque setter sub_82A91A70 on every AI with this "
+                      "factor (torque = NominalTorqueScale x factor)");
+REXCVAR_DEFINE_STRING(fm4_ai_spike_only, "", "Forza Motorsport 4",
+                      "AI spike: 'odd' or 'even' applies fm4_ai_spike_skill, the re-apply and the "
+                      "torque call only to AI cars with that roster index (the rest are the "
+                      "control group); empty: every AI");
+REXCVAR_DEFINE_BOOL(fm4_ai_spike_reapply, false, "Forza Motorsport 4",
+                    "AI spike: after fm4_ai_spike_skill is applied, call the meta driver's "
+                    "config apply sub_82A94F78(meta, 0) on every AI, which the game runs only at "
+                    "set-up (torque scale, cheat level, traction assist)");
+REXCVAR_DEFINE_BOOL(fm4_ai_spike_names, false, "Forza Motorsport 4",
+                    "AI spike: at the start, search guest memory for each car's driver name "
+                    "(slow: seconds per car, holds up the pre-race scene)");
 REXCVAR_DEFINE_DOUBLE(fm4_ai_spike_measure, 0.0, "Forza Motorsport 4",
                       "AI spike: if > 0, measures how the AI drives for that many seconds from "
                       "when the player sets off (contacts, passes, side by side, gaps) and logs "
@@ -67,7 +82,8 @@ REXCVAR_DEFINE_DOUBLE(fm4_ai_spike_measure, 0.0, "Forza Motorsport 4",
 REXCVAR_DEFINE_STRING(fm4_ai_spike_skill, "", "Forza Motorsport 4",
                       "AI spike: '<offset>=<value>|*<factor>,...' into every AI driver's skill "
                       "config (CMetaAIDriver+0x4C -> 1676 bytes; decimal offsets into its AISkills "
-                      "block at +280, e.g. 68 is NominalTorqueScale) after fm4_ai_spike_poke_after s; logs the skill "
+                      "block at +280, e.g. 68 is NominalTorqueScale; b<offset>=<n> writes a byte) after "
+                      "fm4_ai_spike_poke_after s; logs the skill "
                       "fields then and when the measurement ends");
 REXCVAR_DEFINE_DOUBLE(fm4_ai_spike_camera_at, 0.0, "Forza Motorsport 4",
                       "Diagnostics (AI reactions spike): this many seconds into a race, search "
@@ -1178,22 +1194,48 @@ uint32_t SkillConfig(const uint8_t* base, const Entry& entry) {
 std::string SkillText(const uint8_t* base, uint32_t config) {
   std::string text;
   for (const auto& [offset, name] : kSkillFields) {
+    if (offset == 72 || offset == 76) {  // integers (sub_82A94F78 loads them with lwz)
+      text += fmt::format(" {}={}", name, int32_t(Word(base, config + kSkillBlock + offset)));
+      continue;
+    }
     text += fmt::format(" {}={:.4g}", name, Float(base, config + kSkillBlock + offset));
   }
+  // The gates of the live torque path in the meta driver's frame (sub_82A94F78 and
+  // sub_82A91A70): config+0 must not be -1 and the byte at +361 must be set.
+  uint32_t first;
+  std::memcpy(&first, base + config, 4);
+  text += fmt::format(" [+0]={} [+360]={} [+361]={}", int32_t(std::byteswap(first)),
+                      base[config + 360], base[config + 361]);
   return text;
 }
+
+bool Chosen(const Entry& entry);
 
 // Logs every AI's skill fields (`why` says when); first == true applies fm4_ai_spike_skill.
 void SkillPass(uint8_t* base, const char* why, bool apply) {
   const std::string text = REXCVAR_GET(fm4_ai_spike_skill);
   std::vector<std::tuple<uint32_t, bool, float>> changes;  // offset, factor?, value
+  std::vector<std::pair<uint32_t, uint8_t>> bytes;         // offset, value
+  std::vector<std::pair<uint32_t, int32_t>> ints;          // offset, value
   for (std::string_view item : Split(text, ',')) {
     const size_t equals = item.find('=');
     if (equals == std::string_view::npos) {
       continue;
     }
-    const std::string offset(item.substr(0, equals));
+    std::string offset(item.substr(0, equals));
     std::string value(item.substr(equals + 1));
+    // b<offset>=<value>: one byte instead of a float; i<offset>=<value>: a 32-bit integer
+    // (the cheat levels are integers).
+    if (!offset.empty() && offset[0] == 'b') {
+      offset.erase(0, 1);
+      bytes.emplace_back(uint32_t(std::stoul(offset)), uint8_t(std::stoul(value)));
+      continue;
+    }
+    if (!offset.empty() && offset[0] == 'i') {
+      offset.erase(0, 1);
+      ints.emplace_back(uint32_t(std::stoul(offset)), int32_t(std::stol(value)));
+      continue;
+    }
     const bool factor = !value.empty() && value[0] == '*';
     if (factor) {
       value.erase(0, 1);
@@ -1211,18 +1253,77 @@ void SkillPass(uint8_t* base, const char* why, bool apply) {
       continue;
     }
     const std::string before = SkillText(base, config);
-    if (apply) {
+    if (apply && Chosen(entry)) {
       for (const auto& [offset, factor, value] : changes) {
         const float now = Float(base, config + kSkillBlock + offset);
         const float next = factor ? now * value : value;
         const uint32_t word = std::byteswap(std::bit_cast<uint32_t>(next));
         std::memcpy(base + config + kSkillBlock + offset, &word, 4);
       }
+      for (const auto& [offset, value] : bytes) {
+        base[config + kSkillBlock + offset] = value;
+      }
+      for (const auto& [offset, value] : ints) {
+        const uint32_t word = std::byteswap(uint32_t(value));
+        std::memcpy(base + config + kSkillBlock + offset, &word, 4);
+      }
       REXLOG_INFO("AI spike: #{} skill {:08X} {}:{} ->{}", entry.index, config, why, before,
                   SkillText(base, config));
     } else {
-      REXLOG_INFO("AI spike: #{} skill {:08X} {}:{}", entry.index, config, why, before);
+      // What sub_82AA0C50 made of the cheat level in the drivatar (meta+80).
+      const uint32_t drivatar = Word(base, entry.meta + 80);
+      std::string cheat;
+      if (drivatar >= 0x10000 && Readable(base, drivatar, 704) == 704) {
+        cheat = fmt::format("; drivatar {:08X} level {} [+700] {:.4g} [+132] {:.4g} [+140] {:.4g}",
+                            drivatar, int32_t(Word(base, drivatar + 696)),
+                            Float(base, drivatar + 700), Float(base, drivatar + 132),
+                            Float(base, drivatar + 140));
+      }
+      REXLOG_INFO("AI spike: #{} skill {:08X} {}:{}{}", entry.index, config, why, before, cheat);
     }
+  }
+}
+
+// The meta driver's torque setter: (meta, f1 = factor) sets the car's torque to
+// NominalTorqueScale x factor when that changed (meta+208 keeps the last).
+constexpr uint32_t kSetTorque = 0x82A91A70;
+
+constexpr uint32_t kApplyConfig = 0x82A94F78;
+
+// fm4_ai_spike_only: whether a change goes to this car.
+bool Chosen(const Entry& entry) {
+  const std::string only = REXCVAR_GET(fm4_ai_spike_only);
+  return only.empty() || (only == "odd") == (entry.index % 2 == 1);
+}
+
+void CallTorque(uint8_t* base, const GuestCall& call) {
+  if (REXCVAR_GET(fm4_ai_spike_reapply)) {
+    const std::lock_guard lock(g_roster_mutex);
+    for (const Entry& entry : g_roster) {
+      if (entry.human || entry.meta < 0x10000 || !Chosen(entry)) {
+        continue;
+      }
+      const float torque = Float(base, entry.meta + 208);
+      call(kApplyConfig, entry.meta, 0.0);
+      const uint32_t drivatar = Word(base, entry.meta + 80);
+      REXLOG_INFO("AI spike: #{} config applied again: torque {:.3f} -> {:.3f}, cheat level {}",
+                  entry.index, torque, Float(base, entry.meta + 208),
+                  drivatar >= 0x10000 ? int32_t(Word(base, drivatar + 696)) : -1);
+    }
+  }
+  const double factor = REXCVAR_GET(fm4_ai_spike_torque_call);
+  if (factor <= 0) {
+    return;
+  }
+  const std::lock_guard lock(g_roster_mutex);
+  for (const Entry& entry : g_roster) {
+    if (entry.human || entry.meta < 0x10000 || !Chosen(entry)) {
+      continue;
+    }
+    const float before = Float(base, entry.meta + 208);
+    call(kSetTorque, entry.meta, factor);
+    REXLOG_INFO("AI spike: #{} torque {:.3f} -> {:.3f} (factor {:.2f})", entry.index, before,
+                Float(base, entry.meta + 208), factor);
   }
 }
 
@@ -1416,7 +1517,7 @@ void TestAggression(uint8_t* base, const GuestCall& call) {
     const std::string blended_before = Blended(base, entry.passing);
     const uint32_t word = std::byteswap(std::bit_cast<uint32_t>(float(value)));
     std::memcpy(base + entry.passing + kPassingAggression, &word, 4);
-    call(kAggressionBlend, entry.passing);
+    call(kAggressionBlend, entry.passing, 0.0);
     REXLOG_INFO("AI spike: #{} aggression {:.2f} -> {:.2f}; blended {} -> {}", entry.index, before,
                 value, blended_before, Blended(base, entry.passing));
   }
@@ -1653,7 +1754,22 @@ void Tick(uint8_t* base, double step_seconds, const GuestCall& call) {
     TrackCars(base);
     FlushContacts();
     TestAggression(base, call);
+    const bool skill_was_done = g_skill_done;
     TestSkill(base);
+    if (!skill_was_done && g_skill_done) {
+      CallTorque(base, call);
+      if (g_measure.running) {
+        // Each car's distance so far, to compare its pace before and after the change.
+        std::string list;
+        const std::lock_guard lock(g_roster_mutex);
+        for (const Entry& entry : g_roster) {
+          list += fmt::format(" #{}:{:.0f}", entry.index,
+                              entry.odometer - g_measure.start_odometer[entry.index]);
+        }
+        REXLOG_INFO("AI spike: MEASURE at the change ({:.1f} s in):{}", g_clock - g_measure.start,
+                    list);
+      }
+    }
     MeasureDriving(base);
     FindCamera(base);
   }
@@ -1672,7 +1788,9 @@ void Tick(uint8_t* base, double step_seconds, const GuestCall& call) {
     LogInstances(base, cars);
     BuildRoster(base, cars);
     LogDriverNames(base);
-    LogCarNames(base);
+    if (REXCVAR_GET(fm4_ai_spike_names)) {
+      LogCarNames(base);
+    }
   }
   for (uint32_t car : cars) {
     DumpObject(base, 1, Word(base, car), car, 0x4000);

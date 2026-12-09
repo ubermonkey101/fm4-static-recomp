@@ -321,7 +321,7 @@ std::u16string ReadElementText(const uint8_t* base, uint32_t element) {
 // Calls a guest function from a hook on a copy of the live context, below the
 // hooked frame's stack, leaving the hooked code's registers as they were.
 uint32_t CallGuest(PPCContext& ctx, uint8_t* base, uint32_t stack, uint32_t address,
-                   std::initializer_list<uint32_t> args) {
+                   std::initializer_list<uint32_t> args, double f1 = 0.0) {
   PPCFunc* const function = rex::runtime::ResolveIndirectFunction(address);
   if (!function) {
     return 0;
@@ -337,6 +337,7 @@ uint32_t CallGuest(PPCContext& ctx, uint8_t* base, uint32_t stack, uint32_t addr
   for (uint32_t arg : args) {
     registers[index++]->u64 = arg;
   }
+  nested.f1.f64 = f1;
   function(nested, base);
   ctx.fpscr.csr = saved_csr;
   ctx.fpscr.setcsr(saved_csr);
@@ -757,12 +758,14 @@ void ApplyPixelShaderConstantOverride() {
 void Fm4MainLoopStep(PPCContext& ctx, uint8_t* base, PPCRegister& r1, PPCRegister& r30,
                      PPCRegister& f31) {
   FM4_HOOK_CENSUS();
-  fm4_static_recomp::aispike::Tick(base, f31.f64, [&](uint32_t address, uint32_t argument) {
-    return CallGuest(ctx, base, r1.u32, address, {argument});
-  });
-  fm4_static_recomp::aireactions::Tick(base, f31.f64, [&](uint32_t address, uint32_t argument) {
-    return CallGuest(ctx, base, r1.u32, address, {argument});
-  });
+  fm4_static_recomp::aispike::Tick(
+      base, f31.f64, [&](uint32_t address, uint32_t argument, double f1) {
+        return CallGuest(ctx, base, r1.u32, address, {argument, 0}, f1);
+      });
+  fm4_static_recomp::aireactions::Tick(
+      base, f31.f64, [&](uint32_t address, uint32_t argument, double f1) {
+        return CallGuest(ctx, base, r1.u32, address, {argument, 0}, f1);
+      });
   g_showroom_pending_ms.fetch_add(r30.u32, std::memory_order_relaxed);
   g_ui_pending_ms.fetch_add(r30.u32, std::memory_order_relaxed);
   if (!g_car_stepped.exchange(false, std::memory_order_relaxed) &&

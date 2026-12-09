@@ -516,7 +516,7 @@ void ApplySettings(uint8_t* base, const GuestCall& call, size_t car,
   StoreFloat(base, driver.passing + kPassingClearance,
              settings.clearance.value_or(driver.clearance));
   if (reblend && call) {
-    call(kAggressionBlend, driver.passing);
+    call(kAggressionBlend, driver.passing, 0.0);
   }
   driver.applied = settings;
 }

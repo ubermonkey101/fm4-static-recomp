@@ -483,3 +483,58 @@ later. 24 unit tests pass.
 | `fm4_ai_spike_skill` | "" | `<offset>=<value>\|*<factor>,...` into every AI's skill config (AISkills block, config+280) after `poke_after` s; logs the fields then and at the measurement's end |
 | `fm4_ai_spike_measure` | 0 | If > 0, measures the AI's driving for that many seconds from set-off and logs a `MEASURE` summary |
 | `fm4_ai_spike_camera_at` | 0 | If > 0, searches memory for the camera that many seconds into a race and logs what fits |
+
+## R1: speeding up a driver (2026-12-08): PASS with torque, called directly
+
+**How the skill config reaches the car.** `sub_82A94F78(meta, 0)` applies the meta driver's
+config. The game calls it only at set-up: from the CMetaAIDriver constructor, the config copy
+`sub_82A98AD8`, and a few set-up paths. It is not per-frame code, which is why changing the
+config mid-race did nothing.
+
+- **Gates:** it runs only if config+0 is not -1 and the byte at config+361 is set. In Quick
+  Race, +0 is 2 and +361 is 1.
+- **Traction assist:** `sub_82AA05E8(meta+64, OfflineTractionAssist)`.
+- **The catch-up boost:**
+  - It runs only if DistBehindForTorqueBoost (config+340) is above a constant, apparently 0.
+  - Behind its target, a car gets a torque factor of FarBehindTorqueBoost (+344) when far back,
+    or a blend between that and 1 when closer.
+  - The target comes from `sub_82A90EB0`: the leading car of type 0 or 2 in the same group,
+    in practice the player.
+  - **Setting DistBehindForTorqueBoost to 0 turns the boost off.** The mod's fired-up mood did
+    exactly that.
+- **Torque:** `sub_82A91A70(meta, f1 = factor)` sets the car's torque to NominalTorqueScale
+  (+348) × factor. It skips the call when the result equals meta+208, the last value set, and
+  writes through `car[2072]` (vtable +84).
+- **Cheat level:** `sub_82AA0C50(drivatar = meta+80, level)`. The level is an integer, loaded
+  with `lwz` from NominalCheatLevel (+352) or TorqueBoostCheatLevel (+356). The earlier tests
+  wrote floats there.
+  - It sets drivatar+696 = level and +700 = 0.1 × level.
+  - It sets +132 = 1 + 0.025 × level and +140 = 1 + 0.05 × level.
+  - +132 and +140 are the cornering and braking skill: a driver read +132 = 0.9475, its
+    CorneringMin. So a cheat level only raises skill above 1, which does nothing (the AI is at
+    the grip limit).
+  - The game also resets them later.
+
+**Measured.** 60 s scripted Quick Races, with the change 32–38 s after set-off. Each car's pace
+after the change is divided by its pace before. The spike gained `i<offset>=` and `b<offset>=`
+writes, `--fm4_ai_spike_reapply` (calls `sub_82A94F78(meta, 0)` again),
+`--fm4_ai_spike_torque_call=<factor>` (calls `sub_82A91A70`) and
+`--fm4_ai_spike_only=odd|even` (a control group in the same race). The slow name search is
+now behind `--fm4_ai_spike_names`, because it held up the pre-race scene.
+
+| Change (odd cars / even cars) | Changed against control | Effect |
+|---|---:|---:|
+| Torque 2.0, re-applied: odd / even | +8.7% / -0.1% | **+4.3%** (odd cars' own gain +4.4%) |
+| Torque 1.3, re-applied: odd / even | +6.4% / -2.9% | **+1.8%** (odd cars' own gain +4.7%) |
+| Cheat level 1, 3, 6, config only (never applied) | no change | none |
+| Cheat level 3, re-applied (level took, multipliers 1.075 and 1.15) | no change | none |
+| Cheat level 10 with torque 1.5, re-applied | ratio 1.32 against 1.29–1.31 | small, with the level reset later |
+| Torque 1.3, config only | 2387 m against 2410 m | none |
+
+The odd cars gain about 4.5% on their own between the halves, the same in both pairs. That is
+grid order, which is why each change was run on both halves.
+
+**What works:** call `sub_82A91A70(meta, factor)`. Torque 2.0 gives about +4% pace on this
+track, a power-limited gain (corners stay at the grip limit), so it shows most on straights and
+out of slow corners. To speed a driver up for a while, call it with the factor and later call it
+again with the factor it had (meta+208 / NominalTorqueScale).

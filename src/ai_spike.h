@@ -17,7 +17,8 @@ void NoteCar(uint32_t car);
 void NoteCollisionAudio(const uint8_t* base, uint32_t r1, const uint32_t (&args)[7]);
 
 // Calls a guest function with one argument on the game thread (from the main loop hook).
-using GuestCall = std::function<uint32_t(uint32_t address, uint32_t argument)>;
+// Calls a guest function with r3 = `argument`, r4 = 0 and f1 = `f1`.
+using GuestCall = std::function<uint32_t(uint32_t address, uint32_t argument, double f1)>;
 
 // Once per main loop iteration, on the game thread.
 void Tick(uint8_t* base, double step_seconds, const GuestCall& call);

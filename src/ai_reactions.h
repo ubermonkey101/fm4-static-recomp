@@ -36,7 +36,8 @@ void NoteCar(uint32_t dynamics);
 void NoteCollision(uint32_t a, uint32_t b, float intensity);
 // Once per main loop iteration on the game thread. `call` runs a guest function with one
 // argument (the phase 3 behaviour re-blends a driver's passing values with it).
-using GuestCall = std::function<uint32_t(uint32_t address, uint32_t argument)>;
+// Calls a guest function with r3 = `argument`, r4 = 0 and f1 = `f1`.
+using GuestCall = std::function<uint32_t(uint32_t address, uint32_t argument, double f1)>;
 void Tick(uint8_t* base, double step_seconds, const GuestCall& call);
 
 // Where the drivers' memory between races and the player's reputation are kept
