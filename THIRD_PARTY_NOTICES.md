@@ -345,10 +345,10 @@ SOFTWARE.
 
 ## Twemoji
 
-The AI reactions mod (`src/ai_reactions*`) draws 143 emoji images from Twemoji v17.0.3
-(https://github.com/jdecked/twemoji), unmodified 72x72 PNGs in `assets/twemoji`, built into
+The AI drivers mod (`mods/ai-drivers`) draws 143 emoji images from Twemoji v17.0.3
+(https://github.com/jdecked/twemoji), unmodified 72x72 PNGs in `mods/ai-drivers/assets/twemoji`, built into
 the game executable. The game shows them as they are, and in greyscale (converted when drawn)
 for reactions between AI drivers. Copyright 2019 Twitter, Inc and other contributors; copyright 2024 onwards
 Twemoji contributors. The graphics are licensed under CC-BY 4.0
 (https://creativecommons.org/licenses/by/4.0/); the full licence text is
-`assets/twemoji/LICENSE-GRAPHICS.txt`.
+`mods/ai-drivers/assets/twemoji/LICENSE-GRAPHICS.txt`.

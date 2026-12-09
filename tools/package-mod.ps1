@@ -54,10 +54,11 @@ function Get-NormalizedSha256Bytes([byte[]]$Bytes) {
     -join ($hash | ForEach-Object { $_.ToString('x2') })
 }
 
-# The changed files the launcher's source payload holds (tools/package-source.ps1).
-$changed = @(Invoke-Git @('diff', '--name-status', $BaseCommit, 'HEAD') | ForEach-Object {
+# The changed files the launcher's source payload holds (tools/package-source.ps1), and the AI
+# drivers mod's code and assets (mods/ai-drivers), which CMakeLists.txt builds from there.
+$changed = @(Invoke-Git @('diff', '--name-status', '--no-renames', $BaseCommit, 'HEAD') | ForEach-Object {
     $status, $path = $_ -split "`t", 2
-    if ($path -match '^(src/|config/rexglue/|CMakeLists\.txt$)') {
+    if ($path -match '^(src/|config/rexglue/|CMakeLists\.txt$|mods/ai-drivers/(src|assets)/)') {
         if ($status -notin 'A', 'M') { throw "Only added and changed files can be packed: $status $path" }
         [pscustomobject]@{ Status = $status; Path = $path }
     }

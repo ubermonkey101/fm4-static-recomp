@@ -239,12 +239,13 @@ public class LaunchArgumentsTests
     {
         var (layout, profile, settings, temp) = Setup();
         using var _ = temp;
-        var steering = Mods.All.Single(m => m.Key == "ai_steering");
-        settings.SetModValue(steering, steering.Options[0], 5);
-        settings.ModsOn["ai_steering"] = false;
+        var ai = Mods.All.Single(m => m.Key == "ai_reactions");
+        settings.SetModValue(ai, ai.Options.Single(s => s.Key == "steering_max"), 5);
+        settings.SetModValue(ai, ai.Options.Single(s => s.Key == "steering"), 0);
+        settings.ModsOn["ai_reactions"] = false;
         var args = LaunchArguments.ForPlay(layout, "0.3.3", profile, settings, new WindowsPlatform());
-        Assert.Contains("--fm4_ai_steering=false", args);
-        Assert.DoesNotContain(args, a => a.StartsWith("--fm4_ai_steering_max="));
+        Assert.Contains("--fm4_ai_reactions=false", args);
+        Assert.DoesNotContain(args, a => a.StartsWith("--fm4_ai_steering"));
     }
 
     [Fact]
@@ -257,8 +258,7 @@ public class LaunchArgumentsTests
             "mod_ai_steering_max = lots\nmod_ai_reactions_quiet_seconds = 99\nmod_ai_reactions_radio = maybe\n");
         settings = LauncherSettings.Load(layout.LauncherToml);
         var reactions = Mods.All.Single(m => m.Key == "ai_reactions");
-        var steering = Mods.All.Single(m => m.Key == "ai_steering");
-        Assert.Equal(3, settings.ModValue(steering, steering.Options[0]));
+        Assert.Equal(3, settings.ModValue(reactions, reactions.Options.Single(s => s.Key == "steering_max")));
         Assert.Equal(30, settings.ModValue(reactions, reactions.Options.Single(s => s.Key == "quiet_seconds")));
         Assert.Equal(1, settings.ModValue(reactions, reactions.Options.Single(s => s.Key == "radio")));
     }

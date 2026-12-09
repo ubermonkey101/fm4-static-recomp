@@ -47,14 +47,28 @@ public static class Mods
 {
     public static readonly IReadOnlyList<ModInfo> All =
     [
-        new("ai_reactions", "AI REACTIONS",
-            "AI drivers answer your rams and passes with an emoji line, remember you between races and " +
-            "hold grudges, rivalries and a reputation. ] in a race shows every driver's state; the debug " +
-            "overlay (F3) has the behaviour sliders.",
+        // The AI drivers mod (mods/ai-drivers): one switch for all of it. Its key stays
+        // "ai_reactions" so a choice saved before the parts were merged still holds.
+        new("ai_reactions", "AI DRIVERS",
+            "AI drivers react to you with lines over their cars, remember you between career races " +
+            "(grudges, rivalries, your reputation), and change how they drive: moods, stress and " +
+            "mistakes, defending, blocking and letting by, rivals. ] in a race shows every driver's " +
+            "state; the debug overlay (F3) has the behaviour sliders. Off: the game's own AI.",
             "fm4_ai_reactions",
             [
-                ModSetting.Toggle("overhead", "EMOJI OVER THE CAR",
-                    "Each reply's emoji also shows over the car that said it.", "fm4_ai_reactions_overhead"),
+                ModSetting.Toggle("behaviour", "DRIVING CHANGES",
+                    "Moods, nerves, stress, defending, giving places back, blue flags, the pack and rivals " +
+                    "change the AI's pace, aggression, room and torque. Off: reactions only.",
+                    "fm4_ai_reactions_behaviour"),
+                ModSetting.Toggle("steering", "BLOCKING AND LETTING BY",
+                    "With driving changes on: a defending driver moves across to block the car behind, and one " +
+                    "backing down or being lapped moves to the other side to let it by.",
+                    "fm4_ai_steering"),
+                new("steering_max", "HOW FAR A BLOCKER MOVES",
+                    "How far across the bravest blocking driver moves; rivals of the player move half as far again.",
+                    "fm4_ai_steering_max", 3, Low: 0, High: 6, Step: 0.5, Unit: " m", Format: "0.0"),
+                ModSetting.Toggle("overhead", "SPEECH BUBBLES OVER THE CARS",
+                    "Each reply also shows in a bubble over the car that said it.", "fm4_ai_reactions_overhead"),
                 ModSetting.Toggle("field", "MOMENTS BETWEEN AI DRIVERS",
                     "Big moments between AI drivers near you (a hard hit, a payback pass), at most one every 30 s.",
                     "fm4_ai_reactions_field"),
@@ -68,19 +82,6 @@ public static class Mods
                     "The chance a reply still shows in the quiet time; with two shown, this squared, and so on. " +
                     "Hard hits, dirty passes and a third strike always show.",
                     "fm4_ai_reactions_repeat_chance", 0.35, Low: 0, High: 1, Step: 0.05, Format: "0.00"),
-            ]),
-        new("ai_behaviour", "AI DRIVING CHANGES",
-            "With AI reactions on: moods, nerves, fatigue, defending, giving places back, blue flags and the " +
-            "pack change how the AI drives (pace, aggression, room and torque). Off: reactions only.",
-            "fm4_ai_reactions_behaviour"),
-        new("ai_steering", "AI BLOCKING AND LETTING BY",
-            "With AI driving changes on: a defending driver moves across to block the car behind, and one " +
-            "backing down or being lapped moves to the other side to let it by.",
-            "fm4_ai_steering",
-            [
-                new("max", "HOW FAR A BLOCKER MOVES",
-                    "How far across the bravest blocking driver moves; rivals of the player move half as far again.",
-                    "fm4_ai_steering_max", 3, Low: 0, High: 6, Step: 0.5, Unit: " m", Format: "0.0"),
             ]),
         new("head_motion", "HEAD MOTION",
             "The cockpit camera's motion as tuned in its section of the debug overlay (F3, a tab per view, saved).",
