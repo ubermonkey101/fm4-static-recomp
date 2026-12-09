@@ -345,7 +345,7 @@ SOFTWARE.
 
 ## Twemoji
 
-The AI reactions mod (`src/ai_reactions*`) draws 13 emoji images from Twemoji
+The AI reactions mod (`src/ai_reactions*`) draws 20 emoji images from Twemoji
 (https://github.com/jdecked/twemoji), unmodified 72x72 PNGs in `assets/twemoji`, built into
 the game executable. Copyright 2019 Twitter, Inc and other contributors; copyright 2024 onwards
 Twemoji contributors. The graphics are licensed under CC-BY 4.0

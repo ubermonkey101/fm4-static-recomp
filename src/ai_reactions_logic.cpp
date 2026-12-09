@@ -30,6 +30,13 @@ constexpr std::array<EmojiInfo, size_t(Emoji::kCount)> kEmoji = {{
     {"1f44b", "wave"},
     {"1f602", "joy"},
     {"1f4a5", "collision"},
+    {"1f937", "shrug"},
+    {"1f630", "anxious"},
+    {"1f64f", "pray"},
+    {"1f6e1", "shield"},
+    {"1f4fb", "radio"},
+    {"1f60e", "cool"},
+    {"1f91d", "handshake"},
 }};
 
 Vec3 Sub(const Vec3& a, const Vec3& b) { return {a.x - b.x, a.y - b.y, a.z - b.z}; }
@@ -578,7 +585,7 @@ std::optional<Reaction> Director::OnContact(const Contact& contact, const RaceOr
                   contact.peak_intensity, contact.end - contact.start, contact.shared);
   if (severity >= 1 && contact.shared >= options_.incident_share) {
     // Both drove into it: no one's fault, no grudge.
-    return Reply(time, ai, order, Cause::kRacingIncident, Emoji::kGrimacing,
+    return Reply(time, ai, order, Cause::kRacingIncident, Emoji::kShrug,
                  Say(memory, Cause::kRacingIncident, kIncident), "racing incident, " + detail);
   }
   if (contact.aggressor == ai) {

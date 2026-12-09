@@ -47,6 +47,13 @@ enum class Emoji : uint8_t {
   kWave,        // 1f44b
   kJoy,         // 1f602
   kCollision,   // 1f4a5
+  kShrug,       // 1f937: a racing incident
+  kAnxious,     // 1f630: fear
+  kPray,        // 1f64f: thanks
+  kShield,      // 1f6e1: defending
+  kRadio,       // 1f4fb: radio chatter
+  kCool,        // 1f60e: focus
+  kHandshake,   // 1f91d: a fair fight
   kCount,
 };
 

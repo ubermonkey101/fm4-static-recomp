@@ -128,18 +128,18 @@ Each step:
 Driving changes stay behind `fm4_ai_reactions_behaviour`. Personalities, words and reputation
 come with `fm4_ai_reactions`.
 
-## Decisions needed
+## Emoji
 
-- **New emoji** mean downloading more Twemoji PNGs (CC-BY 4.0, like the current 13). Candidates:
-  - 🤷 racing incident
-  - 😰 fear
-  - 🙏 thanks / give-back
-  - 🛡️ defending
-  - 📻 radio
-  - 😎 focus
-  - 🤝 fair fight
+Seven more Twemoji images were added on 2026-12-08, downloaded from jdecked/twemoji, the same
+source and licence as the first 13:
 
-  Until then, existing emoji stand in.
+- 🤷 racing incident (in use)
+- 😰 fear
+- 🙏 thanks / give-back
+- 🛡️ defending
+- 📻 radio
+- 😎 focus
+- 🤝 fair fight
 
 ## Progress
 
