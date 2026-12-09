@@ -166,6 +166,12 @@ REXCVAR_DEFINE_STRING(fm4_race_msaa, "2x", "Forza Motorsport 4",
     .allowed({"4x", "2x", "off"});
 REXCVAR_DEFINE_BOOL(fm4_crowds_every_race, false, "Forza Motorsport 4",
                     "Crowds in every race, where the game leaves them out (1- and 16-car races)");
+REXCVAR_DEFINE_BOOL(fm4_tonemap_controls, true, "Forza Motorsport 4",
+                    "Tonemap controls mod: the exposure and contrast offsets and the tonemap "
+                    "overrides apply; false leaves the game's own tonemap");
+REXCVAR_DEFINE_BOOL(fm4_head_motion, true, "Forza Motorsport 4",
+                    "Head motion mod: the cockpit camera's motion layers use the head motion "
+                    "window's settings (backslash); false leaves the game's own camera motion");
 REXCVAR_DEFINE_INT32(fm4_exposure_offset, 0, "Forza Motorsport 4",
                      "Exposure offset in tenths of a stop, -30 to 30 (10: one stop brighter), "
                      "added to the game's auto-exposure in its own tonemap; Rev 1. Applies at "
@@ -1653,7 +1659,7 @@ thread_local TonemapBlock g_tonemap_saved{};
 void Fm4TonemapConstants(PPCContext& ctx, uint8_t* base, PPCRegister& r4) {
   FM4_HOOK_CENSUS();
   g_tonemap_block = 0;
-  if (!r4.u32) {
+  if (!r4.u32 || !REXCVAR_GET(fm4_tonemap_controls)) {
     return;
   }
   uint8_t* const guest = base + r4.u32;
@@ -1692,16 +1698,25 @@ void Fm4TonemapConstantsDone(PPCRegister& r31) {
 // (r31), then parses each section it finds (r3 = the section's layer vector, r7 = its index).
 void Fm4CameraPhysicsFile(PPCRegister& r31) {
   FM4_HOOK_CENSUS();
+  if (!REXCVAR_GET(fm4_head_motion)) {
+    return;
+  }
   fm4_static_recomp::headmotion::NoteCameraPhysicsFile(r31.u32);
 }
 
 void Fm4CameraPhysicsSection(PPCRegister& r3, PPCRegister& r7) {
   FM4_HOOK_CENSUS();
+  if (!REXCVAR_GET(fm4_head_motion)) {
+    return;
+  }
   fm4_static_recomp::headmotion::NoteCameraPhysicsSection(r3.u32, r7.u32);
 }
 
 void Fm4CameraPhysicsSectionDone() {
   FM4_HOOK_CENSUS();
+  if (!REXCVAR_GET(fm4_head_motion)) {
+    return;
+  }
   fm4_static_recomp::headmotion::NoteCameraPhysicsSectionDone();
 }
 
@@ -1709,6 +1724,9 @@ void Fm4CameraPhysicsSectionDone() {
 // layer vector, the sums after it) and is about to clamp them.
 void Fm4CameraPhysicsSummed(PPCRegister& r31) {
   FM4_HOOK_CENSUS();
+  if (!REXCVAR_GET(fm4_head_motion)) {
+    return;
+  }
   fm4_static_recomp::headmotion::OnCameraPhysicsSummed(r31.u32);
 }
 

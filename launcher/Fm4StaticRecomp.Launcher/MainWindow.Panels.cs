@@ -11,7 +11,7 @@ namespace Fm4StaticRecomp.Launcher;
 // closes it.
 public partial class MainWindow
 {
-    private enum Panel { None, Content, Graphics, Settings, Controls }
+    private enum Panel { None, Content, Graphics, Settings, Controls, Mods }
 
     private Panel _panel = Panel.None;
 
@@ -23,10 +23,11 @@ public partial class MainWindow
         ContentPanel.IsVisible = panel == Panel.Content;
         SettingsPanel.IsVisible = IsSettings(panel);
         ControlsPanel.IsVisible = panel == Panel.Controls;
+        ModsPanel.IsVisible = panel == Panel.Mods;
         if (panel != Panel.Controls) EndControlsCapture();
         foreach (var (button, owner) in new (Button, Panel)[]
                      { (ContentButton, Panel.Content), (GraphicsButton, Panel.Graphics), (SettingsButton, Panel.Settings),
-                       (ControlsButton, Panel.Controls) })
+                       (ControlsButton, Panel.Controls), (ModsButton, Panel.Mods) })
             button.Classes.Set("selected", owner == panel);
     }
 
@@ -50,6 +51,7 @@ public partial class MainWindow
             LoadContentPanel();
         }
         else if (panel == Panel.Controls) LoadControlsPanel();
+        else if (panel == Panel.Mods) LoadModsPanel();
         else if (fromSettings) BuildSettingsPanel(_settingsStatus?.Text ?? "");
         else LoadSettingsPanel();
     }
@@ -59,6 +61,7 @@ public partial class MainWindow
         Panel.Content => ContentPanel,
         Panel.Graphics or Panel.Settings => SettingsPanel,
         Panel.Controls => ControlsPanel,
+        Panel.Mods => ModsPanel,
         _ => null,
     };
 
@@ -66,6 +69,7 @@ public partial class MainWindow
     private void GraphicsButton_Click(object? sender, RoutedEventArgs e) => OpenPanel(Panel.Graphics);
     private void SettingsButton_Click(object? sender, RoutedEventArgs e) => OpenPanel(Panel.Settings);
     private void ControlsButton_Click(object? sender, RoutedEventArgs e) => OpenPanel(Panel.Controls);
+    private void ModsButton_Click(object? sender, RoutedEventArgs e) => OpenPanel(Panel.Mods);
 
     /// <summary>--snapshot FILE [STATE] [WIDTHxHEIGHT]: render the window to a PNG and exit, to
     /// check a layout without clicking. STATE is setup, building, ready, content, graphics, settings, controls,
@@ -109,7 +113,7 @@ public partial class MainWindow
             case "playing":
                 ShowMode(Mode.Playing);
                 break;
-            case "content" or "graphics" or "settings" or "controls":
+            case "content" or "graphics" or "settings" or "controls" or "mods":
                 ShowMode(Mode.Ready);
                 var panel = Enum.Parse<Panel>(state, ignoreCase: true);
                 OpenPanel(panel);

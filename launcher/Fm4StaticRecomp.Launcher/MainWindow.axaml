@@ -173,6 +173,8 @@
                             ToolTip.Tip="Language, launch options and advanced options."/>
                     <Button x:Name="ControlsButton" Classes="quiet nav" Content="CONTROLS" Click="ControlsButton_Click"
                             ToolTip.Tip="The keyboard's keys and how fast they ramp."/>
+                    <Button x:Name="ModsButton" Classes="quiet nav" Content="MODS" Click="ModsButton_Click"
+                            ToolTip.Tip="The mods built into this game: AI reactions, head motion, the HUD toggle and tonemap controls."/>
                 </WrapPanel>
 
                 <TextBlock x:Name="StatusText" Margin="0,12,0,0" FontSize="15" TextWrapping="Wrap"
@@ -236,6 +238,10 @@
 
                 <Border x:Name="ControlsPanel" Classes="strip" IsVisible="False">
                     <StackPanel x:Name="ControlsBody" Spacing="10"/>
+                </Border>
+
+                <Border x:Name="ModsPanel" Classes="strip" IsVisible="False">
+                    <StackPanel x:Name="ModsBody" Spacing="10"/>
                 </Border>
 
                 <!-- Progress and the log. -->

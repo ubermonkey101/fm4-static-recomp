@@ -40,7 +40,13 @@ public sealed class LauncherSettings
         Language = (GameLanguages.Find(_file.Get("language")) ?? GameLanguages.Default).Code;
         CommandLineOptions = _file.Get("command_line_options")?.Trim() ?? "";
         SavesFolder = _file.Get("saves_folder");
+        foreach (var mod in Mods.All) ModsOn[mod.Key] = _file.Get(Mods.SettingKey(mod)) != "false";
     }
+
+    // Every mod in Mods.All, by key: on unless switched off.
+    public Dictionary<string, bool> ModsOn { get; } = new();
+
+    public bool ModOn(ModInfo mod) => !ModsOn.TryGetValue(mod.Key, out var on) || on;
 
     public string? ActiveProfile { get; set; }
     public string? ActiveVersion { get; set; }
@@ -104,6 +110,7 @@ public sealed class LauncherSettings
         Text("language", Language);
         Text("command_line_options", CommandLineOptions.Length > 0 ? CommandLineOptions : null);
         Text("saves_folder", SavesFolder);
+        foreach (var mod in Mods.All) Flag(Mods.SettingKey(mod), ModOn(mod));
         _file.Save(_path);
     }
 }

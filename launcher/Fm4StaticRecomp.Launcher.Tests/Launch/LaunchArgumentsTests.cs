@@ -145,6 +145,35 @@ public class LaunchArgumentsTests
     }
 
     [Fact]
+    public void Mods_are_on_by_default_and_pass_nothing()
+    {
+        var (layout, profile, settings, temp) = Setup();
+        using var _ = temp;
+        Assert.All(Mods.All, mod => Assert.True(settings.ModOn(mod)));
+        var args = LaunchArguments.ForPlay(layout, "0.3.3", profile, settings, new WindowsPlatform());
+        Assert.All(Mods.All, mod => Assert.DoesNotContain(args, a => a.StartsWith($"--{mod.Option}=")));
+    }
+
+    [Fact]
+    public void A_mod_switched_off_is_saved_and_passed_as_false()
+    {
+        var (layout, profile, settings, temp) = Setup();
+        using var _ = temp;
+        Directory.CreateDirectory(Path.GetDirectoryName(layout.LauncherToml)!);
+        settings.ModsOn["head_motion"] = false;
+        settings.Save();
+        Assert.Contains("mod_head_motion = false", File.ReadAllText(layout.LauncherToml));
+        Assert.Contains("mod_ai_reactions = true", File.ReadAllText(layout.LauncherToml));
+        settings = LauncherSettings.Load(layout.LauncherToml);
+        var args = LaunchArguments.ForPlay(layout, "0.3.3", profile, settings, new WindowsPlatform());
+        Assert.Contains("--fm4_head_motion=false", args);
+        Assert.DoesNotContain(args, a => a.StartsWith("--fm4_ai_reactions="));
+        settings.CommandLineOptions = "--fm4_head_motion=true";
+        args = LaunchArguments.ForPlay(layout, "0.3.3", profile, settings, new WindowsPlatform());
+        Assert.Equal(["--fm4_head_motion=true"], args.Where(a => a.StartsWith("--fm4_head_motion")));
+    }
+
+    [Fact]
     public void Command_line_options_replace_the_window_settings()
     {
         var (layout, profile, settings, temp) = Setup();
