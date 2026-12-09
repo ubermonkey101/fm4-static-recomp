@@ -16,15 +16,13 @@
 #include <rex/filesystem.h>
 #include <rex/logging.h>
 
-REXCVAR_DEFINE_STRING(fm4_menu_music_folder, "", "Forza Motorsport 4",
-                      "Shuffled menu MP3/WAV folder; empty uses the original soundtrack (restart required)");
 REXCVAR_DEFINE_STRING(fm4_race_music_folder, "", "Forza Motorsport 4",
                       "Shuffled race MP3/WAV folder; empty uses the original soundtrack (restart required)");
 REXCVAR_DEFINE_BOOL(fm4_custom_race_music, true, "Forza Motorsport 4",
                     "Play the race music folder; false keeps the original race soundtrack (restart required)");
-REXCVAR_DEFINE_STRING(fm4_custom_music_mode, "replace", "Forza Motorsport 4",
-                      "replace: only the custom folders play; add: each song is picked from the custom folder "
-                      "or the original soundtrack, half and half (restart required)");
+REXCVAR_DEFINE_BOOL(fm4_custom_music_add, false, "Forza Motorsport 4",
+                    "false: races play only the race music folder; true: each race song comes from the folder "
+                    "or the original soundtrack, half and half (restart required)");
 
 namespace fm4_static_recomp {
 namespace {
@@ -121,13 +119,9 @@ void StartVoice(Voice& voice, size_t domain) {
 void InitializeCustomMusic() {
   const std::lock_guard lock(g_music_mutex);
   g_random.seed(std::random_device{}());
-  const std::string mode = REXCVAR_GET(fm4_custom_music_mode);
-  g_add_mode = mode == "add";
-  if (!g_add_mode && mode != "replace") {
-    REXLOG_WARN("Custom music: unknown mode '{}'; replacing the original soundtrack", mode);
-  }
-  const std::array<std::string, 2> folders{REXCVAR_GET(fm4_menu_music_folder),
-                                          REXCVAR_GET(fm4_race_music_folder)};
+  g_add_mode = REXCVAR_GET(fm4_custom_music_add);
+  // The menus always keep FM4's own music: only races take a custom folder.
+  const std::array<std::string, 2> folders{std::string{}, REXCVAR_GET(fm4_race_music_folder)};
   for (size_t i = 0; i < folders.size(); ++i) {
     if (folders[i].empty()) continue;
     if (i == 1 && !REXCVAR_GET(fm4_custom_race_music)) {

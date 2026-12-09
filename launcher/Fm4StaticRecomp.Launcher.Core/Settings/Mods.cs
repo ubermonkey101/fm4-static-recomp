@@ -90,9 +90,14 @@ public static class Mods
             "fm4_hud_timers_toggle"),
         new("fh2_music", "FORZA HORIZON 2 RADIO",
             "Races play the three FH2 radio stations, copied from your own FH2 disc by the mod's Install-Mod.ps1 " +
-            "into the RACE MUSIC FOLDER. SETTINGS -> CUSTOM SOUNDTRACK chooses whether they replace FM4's songs " +
-            "or join them. Off: races play FM4's own music; the songs stay installed.",
-            "fm4_custom_race_music"),
+            "into the RACE MUSIC FOLDER. The menus always keep FM4's own music. Off: races play FM4's own music " +
+            "too; the songs stay installed.",
+            "fm4_custom_race_music",
+            [
+                ModSetting.Toggle("mix", "MIX WITH FM4'S RACE MUSIC",
+                    "Off: races play only FH2 songs. On: each new race song comes from FH2 or from FM4's own " +
+                    "soundtrack, half and half.", "fm4_custom_music_add", on: false),
+            ]),
         new("tonemap_controls", "TONEMAP CONTROLS",
             "EXPOSURE and CONTRAST at the end of the game's GRAPHICS page (F6).",
             "fm4_tonemap_controls"),

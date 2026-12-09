@@ -101,5 +101,5 @@ Write-ModLog ''
 Write-ModLog 'Installed. Start the launcher and press PLAY.'
 Write-ModLog '  Racing: the three FH2 radio stations (Horizon Pulse, Horizon Bass Arena, Horizon XS), 64 songs, shuffled.'
 Write-ModLog '  Menus: FM4''s own music, as before.'
-Write-ModLog '  SETTINGS -> CUSTOM SOUNDTRACK -> RACE MUSIC: REPLACE ORIGINAL (default) or ADD TO ORIGINAL mixes FH2 with FM4''s songs.'
+Write-ModLog '  MODS -> FORZA HORIZON 2 RADIO -> MIX WITH FM4''S RACE MUSIC: off (default) plays only FH2, on mixes in FM4''s songs.'
 Write-ModLog "  The game's log (data\logs\runtime.log) names each song it picks: 'Custom race music selected'."

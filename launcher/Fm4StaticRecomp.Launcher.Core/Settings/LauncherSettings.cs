@@ -26,7 +26,6 @@ public sealed class LauncherSettings
         LightMusicFilter = _file.Get("music_filter") == "light";
         MenuMusicFolder = _file.Get("menu_music_folder");
         RaceMusicFolder = _file.Get("race_music_folder");
-        AddCustomMusic = _file.Get("custom_music_mode") == "add";
         AsyncReadbacks = _file.Get("async_readbacks") != "false";
         PresentViaDxgi = _file.Get("present_via_dxgi") == "true";
         Compat = _file.Get("compat") == "true";
@@ -92,8 +91,6 @@ public sealed class LauncherSettings
     public bool LightMusicFilter { get; set; }
     public string? MenuMusicFolder { get; set; }
     public string? RaceMusicFolder { get; set; }
-    // False: the race folder replaces the original soundtrack. True: its songs join the original ones.
-    public bool AddCustomMusic { get; set; }
     public bool AsyncReadbacks { get; set; }
     public bool PresentViaDxgi { get; set; }
     public bool Compat { get; set; }
@@ -131,7 +128,6 @@ public sealed class LauncherSettings
         Text("music_filter", LightMusicFilter ? "light" : "default");
         Text("menu_music_folder", MenuMusicFolder);
         Text("race_music_folder", RaceMusicFolder);
-        Text("custom_music_mode", AddCustomMusic ? "add" : "replace");
         Flag("async_readbacks", AsyncReadbacks);
         Flag("present_via_dxgi", PresentViaDxgi);
         Flag("compat", Compat);

@@ -13,12 +13,12 @@ RadioSystem.xml gives. Your disc is only read. It is never changed.
 What you get
 - RACE MUSIC: the three FH2 radio stations, 64 songs, one folder per station:
     Horizon Pulse (22), Horizon Bass Arena (22), Horizon XS (20).
-- The menus keep FM4's own music.
-- In the launcher, SETTINGS -> CUSTOM SOUNDTRACK -> RACE MUSIC chooses how the songs play:
-    REPLACE ORIGINAL (the default): races play only the FH2 radio.
-    ADD TO ORIGINAL: each new race song comes from FH2 or from FM4's own soundtrack, half and half.
-- The launcher's MODS page lists FORZA HORIZON 2 RADIO. Switching it off makes races play FM4's
-  own music again and keeps the songs installed.
+- The menus always keep FM4's own music.
+- The launcher's MODS page lists FORZA HORIZON 2 RADIO. Its MIX WITH FM4'S RACE MUSIC toggle:
+    off (the default): races play only the FH2 radio.
+    on: each new race song comes from FH2 or from FM4's own soundtrack, half and half.
+  Switching the mod itself off makes races play FM4's own music again and keeps the songs
+  installed.
 - FM4 shuffles each set and controls the fades and volume as it does for its own soundtrack.
   The MUSIC ON CRASH option applies to these songs too.
   MUSIC FILTER does not apply, because FM4 never filters custom music.
@@ -57,6 +57,6 @@ ORIGINAL MUSIC in the launcher also turns the mod off without deleting anything.
 Logs
 - data\logs\fh2-music.log: what the installer did.
 - data\logs\runtime.log: the game's log. Lines starting "Custom race music" name each song as it
-  is chosen. With ADD TO ORIGINAL, "next song from" says whether FH2 or FM4 plays next.
+  is chosen. With MIX on, "next song from" says whether FH2 or FM4 plays next.
 
 maintainer\Update-Manifest.ps1 regenerates manifest.json from a disc. Players never need it.

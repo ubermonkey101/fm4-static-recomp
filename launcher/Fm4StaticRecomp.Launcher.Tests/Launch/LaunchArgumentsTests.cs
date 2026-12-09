@@ -32,23 +32,26 @@ public class LaunchArgumentsTests
         var args = LaunchArguments.ForPlay(layout, version, profile, settings, new WindowsPlatform());
         Assert.DoesNotContain(args, a => a.StartsWith("--fm4_menu_music_folder"));
         Assert.Equal(supported, args.Contains("--fm4_race_music_folder=D:/Музыка/Races"));
-        Assert.DoesNotContain(args, a => a.StartsWith("--fm4_custom_music_mode"));
+        Assert.DoesNotContain(args, a => a.StartsWith("--fm4_custom_music_add"));
     }
 
-    [Theory]
-    [InlineData(false, null)]
-    [InlineData(true, "--fm4_custom_music_mode=add")]
-    public void Add_mode_is_forwarded_with_a_race_music_folder(bool add, string? expected)
+    [Fact]
+    public void Fh2_radio_plays_alone_by_default_and_its_mix_setting_is_passed_when_on()
     {
         var (layout, profile, settings, temp) = Setup();
         using var _ = temp;
-        settings.AddCustomMusic = add;
-        var withoutFolder = LaunchArguments.ForPlay(layout, "0.3.3", profile, settings, new WindowsPlatform());
-        Assert.DoesNotContain(withoutFolder, a => a.StartsWith("--fm4_custom_music_mode"));
-        settings.RaceMusicFolder = @"D:\Music\Races";
-        var args = LaunchArguments.ForPlay(layout, "0.3.3", profile, settings, new WindowsPlatform());
-        Assert.Equal(expected is null ? Array.Empty<string>() : new[] { expected },
-            args.Where(a => a.StartsWith("--fm4_custom_music_mode")).ToArray());
+        Directory.CreateDirectory(Path.GetDirectoryName(layout.LauncherToml)!);
+        var fh2 = Mods.All.Single(m => m.Key == "fh2_music");
+        var mix = fh2.Options.Single(s => s.Key == "mix");
+        Assert.Equal(0, settings.ModValue(fh2, mix));
+        Assert.DoesNotContain(LaunchArguments.ForPlay(layout, "0.3.3", profile, settings, new WindowsPlatform()),
+            a => a.StartsWith("--fm4_custom_music_add"));
+        settings.SetModValue(fh2, mix, 1);
+        settings.Save();
+        Assert.Contains("mod_fh2_music_mix = true", File.ReadAllText(layout.LauncherToml));
+        settings = LauncherSettings.Load(layout.LauncherToml);
+        Assert.Contains("--fm4_custom_music_add=true",
+            LaunchArguments.ForPlay(layout, "0.3.3", profile, settings, new WindowsPlatform()));
     }
 
     [Fact]

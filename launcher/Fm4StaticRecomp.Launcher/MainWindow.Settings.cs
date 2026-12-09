@@ -32,7 +32,6 @@ public partial class MainWindow
     private string _commandLineOptions = "";
     private string? _savesFolder, _savesNote;
     private string? _raceMusicFolder;
-    private bool _addCustomMusic;
     private string _pfp4Mode = DefaultMode;
     private bool _pfp4HarderAi;
     private Button? _saveSettingsButton, _restoreSettingsButton;
@@ -70,7 +69,7 @@ public partial class MainWindow
         _audioPopFix = settings.AudioPopFix;
         _audioCompatibility = settings.AudioCompatibility;
         (_keepMusicOnCrash, _lightMusicFilter) = (settings.KeepMusicOnCrash, settings.LightMusicFilter);
-        (_raceMusicFolder, _addCustomMusic) = (settings.RaceMusicFolder, settings.AddCustomMusic);
+        _raceMusicFolder = settings.RaceMusicFolder;
         _vibrationStrength = settings.VibrationStrength;
         _commandLineOptions = settings.CommandLineOptions;
         (_savesFolder, _savesNote) = (settings.SavesFolder, null);
@@ -154,7 +153,7 @@ public partial class MainWindow
                || _audioPopFix != settings.AudioPopFix
                || _audioCompatibility != settings.AudioCompatibility
                || (_keepMusicOnCrash, _lightMusicFilter) != (settings.KeepMusicOnCrash, settings.LightMusicFilter)
-               || (_raceMusicFolder, _addCustomMusic) != (settings.RaceMusicFolder, settings.AddCustomMusic)
+               || _raceMusicFolder != settings.RaceMusicFolder
                || _vibrationStrength != settings.VibrationStrength
                || !string.Equals(_savesFolder, settings.SavesFolder, StringComparison.OrdinalIgnoreCase)
                || (Pfp4Install && (_pfp4Mode != (host.Setup.Pfp4Mode ?? DefaultMode) || _pfp4HarderAi != host.Setup.Pfp4HarderAi));
@@ -262,11 +261,9 @@ public partial class MainWindow
         SettingsBody.Children.Add(Header("CUSTOM SOUNDTRACK"));
         SettingsBody.Children.Add(Help("Choose a folder of MP3 or WAV files, including subfolders, for the races. Tracks play in "
             + "shuffled order. New races and restarts choose a fresh track. The game's music volume still applies. The menus "
-            + "always play the original soundtrack. SAVE and restart the game to apply."));
+            + "always play the original soundtrack. MODS -> FORZA HORIZON 2 RADIO chooses whether races play only this folder "
+            + "or mix it with the original songs. SAVE and restart the game to apply."));
         SettingsBody.Children.Add(MusicFolderRow("RACE MUSIC FOLDER", _raceMusicFolder, value => _raceMusicFolder = value));
-        SettingsBody.Children.Add(ChoiceRow("RACE MUSIC", ["REPLACE ORIGINAL", "ADD TO ORIGINAL"], _addCustomMusic,
-            "REPLACE ORIGINAL plays only your folder in races. ADD TO ORIGINAL mixes your songs with the game's own: each new "
-            + "song comes from either, half and half. Requires game restart.", v => _addCustomMusic = v));
 
         SettingsBody.Children.Add(Header("ADVANCED"));
         SettingsBody.Children.Add(Help("These are the recommended defaults. Don't change them unless you're sure what a setting does."));
@@ -577,7 +574,7 @@ public partial class MainWindow
             settings.AudioPopFix = _audioPopFix;
             settings.AudioCompatibility = _audioCompatibility;
             (settings.KeepMusicOnCrash, settings.LightMusicFilter) = (_keepMusicOnCrash, _lightMusicFilter);
-            (settings.RaceMusicFolder, settings.AddCustomMusic) = (_raceMusicFolder, _addCustomMusic);
+            settings.RaceMusicFolder = _raceMusicFolder;
             settings.VibrationStrength = _vibrationStrength;
             settings.CommandLineOptions = _commandLineOptions.Trim();
             settings.Save();
