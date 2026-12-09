@@ -18,7 +18,9 @@
 #include <utility>
 #include <vector>
 
+#include <thread>
 #include <imgui.h>
+#include <rex/cvar.h>
 #include <rex/logging.h>
 #include <rex/ui/image_decode.h>
 #include <rex/ui/imgui_dialog.h>
@@ -31,6 +33,10 @@
 #include "ui/hostui/ui_archive.h"
 #include "ui/hostui/ui_fonts.h"
 #include "ui/hostui/vector_font.h"
+
+REXCVAR_DEFINE_BOOL(fm4_ai_overlay_pacing, true, "Forza Motorsport 4",
+                    "AI reactions: while the reactions or the debug view are on screen, present "
+                    "each game frame once (no extra paints at the display's rate)");
 
 namespace fm4_static_recomp::aireactions {
 namespace {
@@ -73,23 +79,91 @@ const GameFonts& LoadGameFonts(const std::filesystem::path& fonts_zip) {
   return fonts;
 }
 
+// While any dialog is up, the presenter paints on the UI thread at the display's rate on top of
+// the game's frames: more presents than game frames, unevenly spaced (a frame counter reads high,
+// the picture stutters). While the overlay is up, the game's own "present each frame once" mode
+// is on, and each paint waits for a new game frame.
+constexpr const char* kSourcePresentation = "pinyon_shift_fh1_source_presentation";
+
 class ReactionsOverlay final : public rex::ui::ImGuiDialog {
  public:
   ReactionsOverlay(rex::ui::ImGuiDrawer* imgui_drawer, rex::ui::ImmediateDrawer* immediate_drawer,
                    const std::filesystem::path& fonts_zip)
       : ImGuiDialog(imgui_drawer), drawer_(immediate_drawer) {
+    pacing_ = REXCVAR_GET(fm4_ai_overlay_pacing);
+    if (pacing_) {
+      saved_presentation_ = rex::cvar::GetFlagByName(kSourcePresentation);
+      if (!rex::cvar::SetFlagByName(kSourcePresentation, "true")) {
+        REXLOG_WARN("AI reactions: cannot set {}", kSourcePresentation);
+      }
+    }
+    last_frames_ = GuestFrames();
+    window_start_ = std::chrono::steady_clock::now();
+    window_frames_ = last_frames_;
     if (!immediate_drawer) {
       return;
     }
     fonts_ = &LoadGameFonts(fonts_zip);
-    REXLOG_INFO("AI reactions: overlay shown ({} emoji images built in)",
-                std::size(twemoji::kImages));
+    REXLOG_INFO("AI reactions: overlay shown ({} emoji images built in); paints {}",
+                std::size(twemoji::kImages),
+                pacing_ ? std::format("paced to game frames ({} was {})", kSourcePresentation,
+                                      saved_presentation_)
+                        : "not paced (fm4_ai_overlay_pacing=false)");
   }
 
-  ~ReactionsOverlay() override { REXLOG_INFO("AI reactions: overlay hidden"); }
+  ~ReactionsOverlay() override {
+    LogPaints(true);
+    if (pacing_) {
+      rex::cvar::SetFlagByName(kSourcePresentation,
+                               saved_presentation_.empty() ? "false" : saved_presentation_);
+    }
+    REXLOG_INFO("AI reactions: overlay hidden");
+  }
 
  protected:
+  // Waits (at most 40 ms: pauses and loading still repaint) until a game frame has been
+  // presented since the last paint, so each paint shows a new frame.
+  void Pace() {
+    using Clock = std::chrono::steady_clock;
+    const auto start = Clock::now();
+    uint64_t frames = GuestFrames();
+    if (pacing_ && frames == last_frames_) {
+      const auto deadline = start + std::chrono::milliseconds(40);
+      while (frames == last_frames_ && Clock::now() < deadline) {
+        std::this_thread::sleep_for(std::chrono::microseconds(250));
+        frames = GuestFrames();
+      }
+      ++waits_;
+      if (frames == last_frames_) {
+        ++timeouts_;
+      }
+      wait_ms_ += std::chrono::duration<double, std::milli>(Clock::now() - start).count();
+    }
+    last_frames_ = frames;
+    ++paints_;
+    LogPaints(false);
+  }
+
+  // Every 5 s, and when hidden: paints against game frames.
+  void LogPaints(bool hiding) {
+    const auto now = std::chrono::steady_clock::now();
+    const uint64_t frames = GuestFrames();
+    const double seconds = std::chrono::duration<double>(now - window_start_).count();
+    if (seconds >= 5.0 || (hiding && seconds >= 0.5)) {
+      REXLOG_INFO("AI overlay: {:.1f} paints/s for {:.1f} game frames/s over {:.1f} s ({}; "
+                  "{} waited {:.1f} ms mean, {} with no new frame; {}={})",
+                  paints_ / seconds, double(frames - window_frames_) / seconds, seconds,
+                  pacing_ ? "paced" : "not paced", waits_, waits_ ? wait_ms_ / waits_ : 0.0,
+                  timeouts_, kSourcePresentation, rex::cvar::GetFlagByName(kSourcePresentation));
+      window_start_ = now;
+      window_frames_ = frames;
+      paints_ = waits_ = timeouts_ = 0;
+      wait_ms_ = 0;
+    }
+  }
+
   void OnDraw(ImGuiIO& io) override {
+    Pace();
     if (io.DisplaySize.y <= 0.0f) {
       return;
     }
@@ -155,6 +229,12 @@ class ReactionsOverlay final : public rex::ui::ImGuiDialog {
  private:
   // One face at one pixel size, and its texture.
   std::optional<Intensity> editing_;
+  bool pacing_ = false;
+  std::string saved_presentation_;
+  uint64_t last_frames_ = 0, window_frames_ = 0;
+  std::chrono::steady_clock::time_point window_start_;
+  uint64_t paints_ = 0, waits_ = 0, timeouts_ = 0;
+  double wait_ms_ = 0;
 
   struct Text {
     std::unique_ptr<GlyphAtlas> atlas;

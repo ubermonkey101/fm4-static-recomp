@@ -292,6 +292,8 @@ class Fm4App final : public rex::ReXApp {
     });
     // The AI reactions feed: on screen only while it has lines, so the UI thread does not
     // present on its own the rest of the time (CreateAchievementNotificationDialog).
+    fm4_static_recomp::aireactions::SetGuestFrameCounter(
+        [] { return guest_frame_count_.load(std::memory_order_relaxed); });
     fm4_static_recomp::aireactions::SetOverlayHost([this](bool show) {
       if (rex::ui::Window* const window = this->window()) {
         window->app_context().CallInUIThreadDeferred([this, show] {

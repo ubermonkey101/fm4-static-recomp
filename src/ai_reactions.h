@@ -53,6 +53,9 @@ void SetMemoryFile(const std::filesystem::path& path);
 // The app shows the overlay when this is called with true and removes it with false, so the
 // UI thread presents on its own only while lines are on screen. Called on the game thread.
 void SetOverlayHost(std::function<void(bool show)> host);
+// How many game frames have been presented so far (the overlay paces its paints by it).
+void SetGuestFrameCounter(std::function<uint64_t()> counter);
+uint64_t GuestFrames();
 // The lines to draw now.
 std::vector<FeedLine> VisibleLines();
 // What to draw over the cars now, the furthest first.

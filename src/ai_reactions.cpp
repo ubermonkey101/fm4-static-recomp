@@ -2391,6 +2391,21 @@ void SetOverlayHost(std::function<void(bool show)> host) {
 
 void SetMemoryFile(const std::filesystem::path& path) { g_memory_path = path; }
 
+namespace {
+std::mutex g_frame_counter_mutex;
+std::function<uint64_t()> g_frame_counter;
+}  // namespace
+
+void SetGuestFrameCounter(std::function<uint64_t()> counter) {
+  const std::lock_guard lock(g_frame_counter_mutex);
+  g_frame_counter = std::move(counter);
+}
+
+uint64_t GuestFrames() {
+  const std::lock_guard lock(g_frame_counter_mutex);
+  return g_frame_counter ? g_frame_counter() : 0;
+}
+
 void ToggleDebug() {
   if (!Enabled()) {
     return;
