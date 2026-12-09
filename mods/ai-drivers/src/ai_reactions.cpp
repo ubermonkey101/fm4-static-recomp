@@ -69,6 +69,10 @@ REXCVAR_DEFINE_STRING(fm4_ai_reactions_behaviour_test, "", "Forza Motorsport 4",
 REXCVAR_DEFINE_DOUBLE(fm4_ai_reactions_quiet_seconds, 8.0, "Forza Motorsport 4",
                       "AI reactions: for this long after a reply is shown, the next is less "
                       "likely to be (see fm4_ai_reactions_repeat_chance)");
+REXCVAR_DEFINE_DOUBLE(fm4_ai_reactions_spacing, 2.5, "Forza Motorsport 4",
+                      "AI reactions mod: seconds between the replies shown to the player, at "
+                      "least, however many drivers are near; replies to the player's contact "
+                      "and crashes are always shown");
 REXCVAR_DEFINE_DOUBLE(fm4_ai_reactions_repeat_chance, 0.35, "Forza Motorsport 4",
                       "AI reactions: the chance a reply is shown with one shown in the last "
                       "fm4_ai_reactions_quiet_seconds; with two, this squared, and so on. The "
@@ -212,6 +216,13 @@ struct Race {
   Charge charge;
   RaceRivals rivals;
   std::vector<DriveSettings> rival_settings;   // by car: a rival's boost and aggression
+  RaceFriends friends;
+  std::vector<float> tone;              // by car: clean racing with the player (+) or dirty (-)
+  std::vector<char> bonded;             // by car: friend-or-rival already decided this race
+  std::vector<double> next_compliment;  // by car: a friend's next compliment
+  std::vector<double> yield_until;      // by car: a friend's let-by decision holds until then
+  std::vector<char> yielding;           // by car: a friend letting the player by now
+  std::mt19937 bond_rng{std::random_device{}()};
   Steering steering;
   Mistakes mistakes;
   CornerLearning learning;
@@ -288,8 +299,14 @@ const Personality& PersonalityOfCar(int car) {
                                                                : plain;
 }
 
+bool FriendOfPlayer(int car) { return car > 0 && g_race.friends.Is(car); }
+
+// A friend moving over for the player now.
+bool FriendYielding(size_t car) { return car < g_race.yielding.size() && g_race.yielding[car]; }
+
 bool RivalOfPlayer(int car) {
-  return car > 0 && (g_race.rivals.Is(car) || g_race.director.Rival(size_t(car)));
+  return car > 0 && !FriendOfPlayer(car) &&
+         (g_race.rivals.Is(car) || g_race.director.Rival(size_t(car)));
 }
 
 // --- The camera (SPIKE-ai-emotes.md, phase 2) ---
@@ -677,26 +694,29 @@ void UpdateMoods(uint8_t* base, const GuestCall& call) {
         Scaled(car < g_race.pack.size() ? g_race.pack[car] : DriveSettings{}, k.pack);
     DriveSettings own = Combine(g_race.drivers[car]->base, pack);
     // Corners learned from the player: a little more pace.
-    const float learned = g_race.learning.Gain(car);
+    // All artificial boosts (learning, the rubber band, shaking off stress, charging, a rival's
+    // threat) scale with one debug multiplier on top of their own.
+    const float boost = std::max(0.0f, k.boosts);
+    const float learned = g_race.learning.Gain(car) * boost;
     own.pace *= 1.0f + learned;
     if (sloppy) {
       own = Combine(own, SloppySettings());
     }
     const DriveSettings band =
-        Scaled(car < g_race.band.size() ? g_race.band[car] : DriveSettings{}, k.band);
+        Scaled(car < g_race.band.size() ? g_race.band[car] : DriveSettings{}, k.band * boost);
     own = Combine(own, band);
     const bool shook = g_race.stress.Boosted(car, g_clock);
     if (shook) {
-      own = Combine(own, ShakeItOffSettings());
+      own = Combine(own, Scaled(ShakeItOffSettings(), boost));
     }
     const bool rival = g_race.rivals.Is(int(car));
     const bool charging = g_race.charge.Active(car, g_clock);
     if (charging) {
-      own = Combine(own, Scaled(ChargeSettings(rival), k.charge));
+      own = Combine(own, Scaled(ChargeSettings(rival), k.charge * boost));
     }
     const DriveSettings threat =
         rival && car < g_race.rival_settings.size()
-            ? Scaled(g_race.rival_settings[car], k.rivals)
+            ? Scaled(g_race.rival_settings[car], k.rivals * boost)
             : DriveSettings{};
     own = Combine(own, threat);
     // Later ones win: defending gives way to nerves, nerves to a blue flag, all to the mood.
@@ -720,6 +740,11 @@ void UpdateMoods(uint8_t* base, const GuestCall& call) {
       // A rival of the player's: every change stronger.
       settings = Magnify(settings, 1.0f + 0.5f * k.rivals);
     }
+    // A friend moving over for the player.
+    const bool yielding = FriendYielding(car);
+    if (yielding) {
+      settings = Combine(settings, FriendYieldSettings());
+    }
     // A braking point taken too early: a moment of lower pace.
     const bool early = g_race.mistakes.Early(car, g_clock);
     if (early) {
@@ -728,10 +753,11 @@ void UpdateMoods(uint8_t* base, const GuestCall& call) {
     if (settings == g_race.drivers[car]->applied) {
       continue;
     }
-    REXLOG_INFO("AI reactions: t={:.2f} P{} (#{}) {}, {}{}{}{}{}{}{}{}{}{}{}{}{}: pace x{:.2f}, "
+    REXLOG_INFO("AI reactions: t={:.2f} P{} (#{}) {}, {}{}{}{}{}{}{}{}{}{}{}{}{}{}: pace x{:.2f}, "
                 "aggression {}, clearance {}, torque x{:.2f}",
                 g_clock - g_race.started, g_race.order.Position(car), car, MoodName(mood),
                 NerveName(nerve),
+                yielding ? ", a friend letting the player by" : "",
                 early ? ", braked too early" : "",
                 learned > 0 ? std::format(", learned +{:.1f}%", learned * 100) : std::string(),
                 threat == DriveSettings{}
@@ -877,6 +903,15 @@ void RememberDriver(size_t car, const std::string& name) {
     REXLOG_INFO("AI reactions: #{} {} is one of this race's rivals (from earlier races)", car,
                 name);
   }
+  if (g_paddock.Friend(*record) && g_race.friends.Add(int(car))) {
+    if (car < g_race.bonded.size()) {
+      g_race.bonded[car] = 1;
+      g_race.next_compliment[car] = g_clock + 25.0;
+    }
+    REXLOG_INFO("AI friends: #{} {} is one of this race's friends (from earlier races, "
+                "friendship {:.1f})",
+                car, name, record->friendship);
+  }
   REXLOG_INFO("AI reactions: #{} {} remembers the player: grudge {:.1f}, respect {:.1f}, "
               "rivalry {:.1f}{}{}, {} races (player ahead in {})",
               car, name, record->grudge, record->respect, record->rivalry,
@@ -931,7 +966,7 @@ void RecordRace() {
       results.push_back({g_race.names[i], g_race.director.GrudgeValue(i, g_clock),
                          g_race.director.Respect(i), g_race.director.Wrongs(i),
                          g_race.order.Position(0) < g_race.order.Position(i),
-                         g_race.rivals.Is(int(i))});
+                         g_race.rivals.Is(int(i)), g_race.friends.Is(int(i))});
     }
     g_paddock.Record(results);
     REXLOG_INFO("AI reactions: race recorded for {} drivers after {:.0f} s (player P{})",
@@ -1053,6 +1088,12 @@ void StartRace(std::vector<uint32_t> ai_cars, std::vector<uint32_t> dynamics) {
   g_race.charge.Reset(g_race.ai_cars.size());
   g_race.rivals.Reset();
   g_race.rival_settings.assign(g_race.ai_cars.size(), DriveSettings{});
+  g_race.friends.Reset();
+  g_race.tone.assign(g_race.ai_cars.size(), 0.0f);
+  g_race.bonded.assign(g_race.ai_cars.size(), 0);
+  g_race.next_compliment.assign(g_race.ai_cars.size(), 0.0);
+  g_race.yield_until.assign(g_race.ai_cars.size(), 0.0);
+  g_race.yielding.assign(g_race.ai_cars.size(), 0);
   g_race.mistakes.Reset(g_race.ai_cars.size());
   g_race.heading.assign(g_race.ai_cars.size(), 0.0f);
   g_race.yaw.assign(g_race.ai_cars.size(), 0.0f);
@@ -1189,6 +1230,10 @@ void React(std::optional<Reaction> reaction) {
     reaction->name = g_race.names[size_t(reaction->car)];
   }
   reaction->color = CarColor(reaction->car);
+  reaction->friendly = FriendOfPlayer(reaction->car);
+  if (reaction->friendly) {
+    reaction->rival = false;
+  }
   if (reaction->text.empty()) {
     reaction->text = "...";  // never an emoji on its own
   }
@@ -1196,9 +1241,13 @@ void React(std::optional<Reaction> reaction) {
   ShowGate::Options gate;
   gate.window = std::max(0.0, double(REXCVAR_GET(fm4_ai_reactions_quiet_seconds)));
   gate.chance_after = float(std::clamp(double(REXCVAR_GET(fm4_ai_reactions_repeat_chance)), 0.0, 1.0));
+  gate.spacing = std::max(0.0, double(REXCVAR_GET(fm4_ai_reactions_spacing)));
   g_gate.set_options(gate);
-  const float chance = g_gate.Chance(g_clock, reaction->priority);
-  const bool shown = g_gate.Admit(g_clock, reaction->priority);
+  // At most one player-facing reply every few seconds; the player's contact and crashes always.
+  const bool urgent = UrgentForPlayer(*reaction);
+  const bool facing = reaction->to_player;
+  const float chance = g_gate.Chance(g_clock, reaction->priority, facing, urgent);
+  const bool shown = g_gate.Admit(g_clock, reaction->priority, facing, urgent);
   REXLOG_INFO("AI reactions: t={:.2f} P{} (#{}{}) {}{} \"{}\": {}{}", g_clock - g_race.started,
               reaction->position, reaction->car,
               reaction->name.empty() ? "" : " " + reaction->name, reaction->EmojiCode(),
@@ -1270,7 +1319,19 @@ void UpdateFloating() {
           emote.text = bubble.text;
           emote.color = bubble.color;
           emote.rival = bubble.rival;
+          emote.friendly = bubble.friendly;
           floating.push_back(std::move(emote));
+        }
+      }
+      // This race's friends, marked all race.
+      for (const int car : g_race.friends.Cars()) {
+        if (const auto at = place(car)) {
+          FloatingEmote mark{false, Emoji::kAngry, g_race.order.Position(size_t(car)), *at};
+          mark.emoji_code = "1f91d";
+          mark.friend_marker = true;
+          mark.friendly = true;
+          mark.color = CarColor(car);
+          floating.push_back(std::move(mark));
         }
       }
       // This race's rivals, marked all race.
@@ -1336,6 +1397,7 @@ void UpdateDebug() {
       row.respect = g_race.director.Respect(car);
       row.rival = g_race.director.Rival(car);
       row.race_rival = g_race.rivals.Is(int(car));
+      row.race_friend = g_race.friends.Is(int(car));
       row.stress = g_race.stress.Level(car);
       row.charging = g_race.charge.Active(car, g_clock);
       row.steer_offset = g_race.steering.Offset(car);
@@ -1427,6 +1489,7 @@ void Gesture(int car, std::string_view situation, Emoji emoji, std::string_view 
     reaction.name = g_race.names[size_t(car)];
   }
   reaction.rival = RivalOfPlayer(car);
+  reaction.friendly = FriendOfPlayer(car);
   if (const auto line = LineFor(situation, PersonalityOfCar(car), reaction.rival)) {
     reaction.emoji_code = line->emoji;
     reaction.text = line->text;
@@ -1564,6 +1627,15 @@ void AddRaceRival(int car, std::string_view why) {
   if (car <= 0 || g_race.rivals.Is(car)) {
     return;
   }
+  if (FriendOfPlayer(car)) {
+    // Wronged this much, a friend turns.
+    g_race.friends.Remove(car);
+    if (size_t(car) < g_race.yielding.size()) {
+      g_race.yielding[size_t(car)] = 0;
+    }
+    REXLOG_INFO("AI friends: t={:.2f} {} is no longer the player's friend: {}",
+                g_clock - g_race.started, CarLabel(size_t(car)), why);
+  }
   if (g_race.rivals.Add(car)) {
     HandleRivalChange({car, -1, g_race.rivals.Points(car)}, why);
   } else if (const auto change = g_race.rivals.Note(car, 0.0f)) {
@@ -1571,14 +1643,106 @@ void AddRaceRival(int car, std::string_view why) {
   }
 }
 
-// Rivalry points for something that happened between `car` and the player.
-void NoteRivalry(int car, float points, std::string_view why) {
+// A driver becomes the player's friend: told, and shown.
+void MakeFriend(int car, float chance, std::string_view why) {
+  if (!g_race.friends.Add(car)) {
+    return;
+  }
+  const size_t index = size_t(car);
+  if (index < g_race.next_compliment.size()) {
+    g_race.next_compliment[index] = g_clock + 25.0;
+  }
+  REXLOG_INFO("AI friends: t={:.2f} P{} ({}) becomes the player's friend this race (a {}, "
+              "tone {:+.1f}, chance {:.0f}%): {}",
+              g_clock - g_race.started, g_race.order.Position(index), CarLabel(index),
+              TemperamentName(PersonalityOfCar(car).temperament),
+              index < g_race.tone.size() ? g_race.tone[index] : 0.0f, chance * 100, why);
+  React(g_race.director.Speak(g_clock, car, g_race.order, Cause::kNewFriend, Emoji::kThumbsUp,
+                              "I like your style.", std::format("new friend: {}", why), true,
+                              "friend.new"));
+}
+
+// Rivalry points for something that happened between `car` and the player; `tone` is how
+// clean it was (+1 a clean pass, -1 a dirty one). Once the racing between them is enough, the
+// driver becomes a rival or a friend, at random, the odds set by its temperament.
+void NoteRivalry(int car, float points, std::string_view why, float tone = 0.0f) {
   if (car <= 0 || points <= 0.0f) {
     return;
   }
-  const float k = std::max(0.0f, CurrentIntensity().rivals);
-  if (const auto change = g_race.rivals.Note(car, points * std::max(0.25f, k))) {
+  const size_t index = size_t(car);
+  if (index < g_race.tone.size()) {
+    g_race.tone[index] += tone;
+  }
+  if (FriendOfPlayer(car)) {
+    return;
+  }
+  const Intensity intensity = CurrentIntensity();
+  const float add = points * std::max(0.25f, std::max(0.0f, intensity.rivals));
+  if (!g_race.rivals.Is(car) && index < g_race.bonded.size() && !g_race.bonded[index] &&
+      g_race.rivals.Points(car) + add >= g_race.rivals.options().threshold) {
+    g_race.bonded[index] = 1;
+    const float chance = std::clamp(
+        FriendChance(PersonalityOfCar(car), g_race.tone[index], g_reputation.score()) *
+            std::max(0.0f, intensity.friends),
+        0.0f, 0.95f);
+    const float roll = std::uniform_real_distribution<float>(0.0f, 1.0f)(g_race.bond_rng);
+    REXLOG_INFO("AI friends: t={:.2f} {} has raced the player enough: friend chance {:.0f}%, "
+                "rolled {:.2f}: {}",
+                g_clock - g_race.started, CarLabel(index), chance * 100, roll,
+                roll < chance ? (g_race.friends.Full() ? "a friend, but two already: a rival"
+                                                       : "a friend")
+                              : "a rival");
+    if (roll < chance && !g_race.friends.Full()) {
+      MakeFriend(car, chance, why);
+      return;
+    }
+  }
+  if (const auto change = g_race.rivals.Note(car, add)) {
     HandleRivalChange(*change, why);
+  }
+}
+
+// Friends: compliments now and then, and moving over when the player closes in.
+void UpdateFriends() {
+  const Intensity intensity = CurrentIntensity();
+  for (const int car : g_race.friends.Cars()) {
+    const size_t index = size_t(car);
+    if (index >= g_race.yielding.size()) {
+      continue;
+    }
+    const Personality& personality = PersonalityOfCar(car);
+    // The player close behind: decide once per chase whether to let them by.
+    if (g_race.proximity.PressedBy(index) == 0) {
+      if (g_clock >= g_race.yield_until[index]) {
+        const float chance = std::clamp(
+            FriendYieldChance(personality) * std::max(0.0f, intensity.friends), 0.0f, 0.95f);
+        const bool yes =
+            std::uniform_real_distribution<float>(0.0f, 1.0f)(g_race.bond_rng) < chance;
+        g_race.yielding[index] = yes ? 1 : 0;
+        g_race.yield_until[index] = g_clock + FriendOptions{}.yield_seconds;
+        REXLOG_INFO("AI friends: t={:.2f} P{} ({}) with the player close behind: {} (chance "
+                    "{:.0f}%)",
+                    g_clock - g_race.started, g_race.order.Position(index), CarLabel(index),
+                    yes ? "moves over to let them by" : "races them", chance * 100);
+        if (yes) {
+          React(g_race.director.Speak(g_clock, car, g_race.order, Cause::kFriendLetBy,
+                                      Emoji::kPray, "Go on, friend.", "a friend lets the player by",
+                                      false, "friend.letby"));
+        }
+      }
+    } else if (g_clock >= g_race.yield_until[index] && g_race.yielding[index]) {
+      g_race.yielding[index] = 0;
+    }
+    // Now and then, near the player, a compliment.
+    if (g_clock >= g_race.next_compliment[index] && NearPlayer(car, 60.0f)) {
+      const FriendOptions options;
+      g_race.next_compliment[index] =
+          g_clock + std::uniform_real_distribution<double>(options.compliment_min,
+                                                           options.compliment_max)(g_race.bond_rng);
+      React(g_race.director.Speak(g_clock, car, g_race.order, Cause::kFriendCompliment,
+                                  Emoji::kThumbsUp, "Nice driving.", "a friend's compliment",
+                                  false, "friend.compliment"));
+    }
   }
 }
 
@@ -1645,6 +1809,9 @@ void UpdateDrama(double step_seconds, const std::vector<double>& progress) {
   g_race.band.assign(progress.size(), DriveSettings{});
   g_race.rival_settings.assign(progress.size(), DriveSettings{});
   g_race.rivals.Fade(step_seconds);
+  if (behaviour) {
+    UpdateFriends();
+  }
   const float close = g_race.rivals.options().close_metres;
   for (size_t car = 1; car < progress.size(); ++car) {
     const double gap = g_race.gaps.Gap(progress[0], progress[car]);
@@ -1936,6 +2103,10 @@ void UpdateSteering(const uint8_t* base, double step_seconds) {
       input.want = test == "block" ? SteerMove::kBlock
                    : test == "aside" ? SteerMove::kAside
                                      : SteerMove::kNone;
+    }
+    if (FriendYielding(car) && by == 0 && input.want != SteerMove::kAside &&
+        REXCVAR_GET(fm4_ai_steering_test).empty()) {
+      input.want = SteerMove::kAside;  // a friend moving over for the player
     }
     if (!moves) {
       input.want = SteerMove::kNone;  // blocking and letting by switched off: mistakes only
@@ -2326,7 +2497,7 @@ void TickRace(uint8_t* base, double step_seconds, const GuestCall& call) {
     CancelSteering(contact);
     if (contact.a == 0 || contact.b == 0) {
       NoteRivalry(contact.a == 0 ? contact.b : contact.a, g_race.rivals.options().contact,
-                  "contact with the player");
+                  "contact with the player", -0.5f);
     }
     React(g_race.director.OnContact(contact, g_race.order, g_race.cars));
   }
@@ -2343,7 +2514,16 @@ void TickRace(uint8_t* base, double step_seconds, const GuestCall& call) {
                                       reaction->cause == Cause::kGrudgePass);
       NoteRivalry(other,
                   dirty ? g_race.rivals.options().dirty_pass : g_race.rivals.options().clean_pass,
-                  dirty ? "a dirty pass with the player" : "a pass with the player");
+                  dirty ? "a dirty pass with the player" : "a pass with the player",
+                  dirty ? -1.0f : 1.0f);
+      // A friend passed cleanly by the player: a compliment instead.
+      if (!dirty && overtake.passer == 0 && FriendOfPlayer(other) && reaction) {
+        if (const auto line = LineFor("friend.pass", PersonalityOfCar(other), false, {})) {
+          reaction->text = line->text;
+          reaction->emoji_code = line->emoji;
+          reaction->why += " [friend.pass]";
+        }
+      }
     }
     React(std::move(reaction));
   }

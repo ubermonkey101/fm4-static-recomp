@@ -5,7 +5,15 @@ Everything the AI drivers do because of the player, as one mod: one switch on th
 
 - **Reactions:** AI drivers answer rams, passes and near misses with a line and an emoji, in the
   feed and in a speech bubble over the car (driver's name, words, trimmed in the car's colour;
-  rivals get a jagged frame and a RIVAL tab). Radio chatter and moments between AI drivers.
+  rivals get a jagged frame and a RIVAL tab). Radio chatter and moments between AI drivers. At most
+  one reply to the player every 2.5 s however many drivers are near (`--fm4_ai_reactions_spacing`);
+  replies to the player's contact and crashes always show.
+- **Rivals and friends:** a driver who races the player enough becomes a rival or a friend, at
+  random, the odds set by its temperament (gentlemen and rookies lean friend, hotheads and sulkers
+  rival), how clean the racing was and the player's reputation. At most two of each a race. A
+  friend compliments the player in its own voice, answers a clean pass with praise, and usually
+  moves over when the player closes in (green frame, handshake). Wronged enough, a friend turns
+  rival. Both carry over between career races.
 - **Memory (career only):** grudges, rivalries and the player's reputation carry between career
   races (`data/profiles/<profile>/ai-drivers.txt`). A Quick Race starts neutral and saves nothing.
 - **Driving changes** (`--fm4_ai_reactions_behaviour`): moods, nerves, stress and brake-point
@@ -14,7 +22,8 @@ Everything the AI drivers do because of the player, as one mod: one switch on th
 - **Blocking and letting by** (`--fm4_ai_steering`): defending drivers move across, scared or lapped
   ones move aside; rookies do it sloppily.
 - **Debug view** (`]` in a race): every driver's state, frozen while paused. The debug overlay
-  (F3) has the AI section's sliders that multiply each behaviour (x0 to x3).
+  (F3) has the AI section's sliders that multiply each behaviour (x0 to x3); **All boosts** scales
+  every artificial boost at once (corner learning, rubber band, shaking off stress, charging, rivals).
 
 ## Files
 
@@ -33,5 +42,5 @@ folder (`FM4_AI_DRIVERS`), and `tools/package-mod.ps1` packs its `src` and `asse
 
 ## Logs
 
-The game log's `AI reactions:`, `AI steering:`, `AI mistakes:`, `AI rivals:`, `AI learning:` and
+The game log's `AI reactions:`, `AI steering:`, `AI mistakes:`, `AI rivals:`, `AI friends:`, `AI learning:` and
 `AI overlay:` lines.

@@ -302,6 +302,7 @@ std::vector<ChargeEvent> Charge::Update(double time, int behind, double gap,
 DriveSettings ChargeSettings(bool rival) {
   DriveSettings settings;
   settings.torque = rival ? ChargeOptions{}.rival_torque : ChargeOptions{}.torque;
+  settings.pace = rival ? ChargeOptions{}.rival_pace : ChargeOptions{}.pace;
   return settings;
 }
 
@@ -309,13 +310,15 @@ DriveSettings ChargeSettings(bool rival) {
 
 DriveSettings RubberBand(int player_position, double gap, bool rival) {
   DriveSettings settings;
-  const auto share = [](double seconds) { return std::clamp((seconds - 1.0) / 9.0, 0.0, 1.0); };
+  const auto share = [](double seconds) { return std::clamp((seconds - 0.5) / 7.5, 0.0, 1.0); };
   if (player_position >= 1 && player_position <= 3 && gap > 0) {
-    // Steps of 0.1.
-    settings.torque = 1.0f + std::round(float(share(gap)) * 8.0f) / 10.0f;
+    // Steps of 0.1 torque and 0.01 pace.
+    const float k = float(share(gap));
+    settings.torque = 1.0f + std::round(k * 12.0f) / 10.0f;
+    settings.pace = 1.0f + std::round(k * 6.0f) / 100.0f;
   } else if (player_position > 3 && gap < 0 && !rival) {
-    // Steps of 0.02.
-    settings.pace = 1.0f - std::round(float(share(-gap)) * 5.0f) * 0.02f;
+    // Steps of 0.03.
+    settings.pace = 1.0f - std::round(float(share(-gap)) * 5.0f) * 0.03f;
   }
   return settings;
 }
@@ -378,6 +381,57 @@ void RaceRivals::Fade(double dt) {
 }
 
 bool RaceRivals::Is(int car) const {
+  return std::find(cars_.begin(), cars_.end(), car) != cars_.end();
+}
+
+float FriendChance(const Personality& personality, float tone, float reputation,
+                   const FriendOptions& options) {
+  float chance = 0.45f;
+  switch (personality.temperament) {
+    case Temperament::kGentleman: chance = 0.7f; break;
+    case Temperament::kRookie: chance = 0.6f; break;
+    case Temperament::kVeteran: chance = 0.5f; break;
+    case Temperament::kSulker: chance = 0.25f; break;
+    case Temperament::kHothead: chance = 0.2f; break;
+    default: break;
+  }
+  if (personality.plain) {
+    chance = 0.45f;
+  }
+  chance += std::clamp(tone, -5.0f, 5.0f) * options.tone_step;
+  chance += std::clamp(reputation, -100.0f, 100.0f) / 100.0f * options.reputation;
+  return std::clamp(chance, 0.05f, 0.95f);
+}
+
+float FriendYieldChance(const Personality& personality, const FriendOptions& options) {
+  float chance = options.yield_chance;
+  if (personality.temperament == Temperament::kGentleman) {
+    chance += 0.15f;
+  } else if (personality.temperament == Temperament::kHothead) {
+    chance -= 0.2f;
+  }
+  return std::clamp(chance, 0.0f, 0.95f);
+}
+
+DriveSettings FriendYieldSettings() {
+  DriveSettings settings;
+  settings.pace = 0.93f;
+  settings.aggression = 0.0f;
+  settings.clearance = 3.0f;
+  return settings;
+}
+
+bool RaceFriends::Add(int car) {
+  if (car <= 0 || Is(car) || Full()) {
+    return false;
+  }
+  cars_.push_back(car);
+  return true;
+}
+
+void RaceFriends::Remove(int car) { std::erase(cars_, car); }
+
+bool RaceFriends::Is(int car) const {
   return std::find(cars_.begin(), cars_.end(), car) != cars_.end();
 }
 

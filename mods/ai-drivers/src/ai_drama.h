@@ -151,8 +151,8 @@ struct LearningOptions {
   float faster = 1.03f;         // the player this much faster through the stretch
   double within = 6.0;          // seconds after the player went through
   float behind = 90.0f;         // metres behind the player at most
-  float step = 0.008f;          // pace gained per lesson, for an average learner
-  float most = 0.05f;           // pace gained at most in a race
+  float step = 0.016f;          // pace gained per lesson, for an average learner
+  float most = 0.09f;           // pace gained at most in a race
   double lesson_cooldown = 5.0; // per car: one lesson a corner
 };
 
@@ -218,10 +218,12 @@ struct ChargeOptions {
   double min_gap = 1.2;        // seconds of clear road behind the player
   double max_gap = 6.0;        // too far back to bother
   double check_seconds = 8.0;  // per car, between chances
-  double effect_seconds = 10.0;
+  double effect_seconds = 12.0;
   double cooldown = 30.0;
-  float torque = 1.3f;
-  float rival_torque = 1.6f;
+  float torque = 1.7f;
+  float rival_torque = 2.1f;
+  float pace = 1.05f;
+  float rival_pace = 1.08f;
 };
 
 struct ChargeEvent {
@@ -259,8 +261,9 @@ DriveSettings ChargeSettings(bool rival);
 
 // --- Rubber band ----------------------------------------------------------------------------
 
-// With the player in the top 3, the cars behind get torque by their gap (up to x1.8 at 10 s);
-// with the player further back, the cars ahead of them ease off (pace down to x0.9 at 10 s),
+// With the player in the top 3, the cars behind get torque and pace by their gap (from 0.5 s,
+// up to torque x2.2 and pace x1.06 at 8 s); with the player further back, the cars ahead of
+// them ease off (pace down to x0.85 at 8 s),
 // rivals excepted. Stepped so the settings do not change every frame. `gap`: seconds behind
 // the player (negative: ahead).
 DriveSettings RubberBand(int player_position, double gap, bool rival);
@@ -325,5 +328,39 @@ DriveSettings Magnify(const DriveSettings& settings, float k);
 // x1.9 at 8 s), and close to the player it races them hard (full aggression, little room).
 // `gap`: seconds behind the player (negative: ahead); `near`: within 30 m of the player.
 DriveSettings RivalSettings(double gap, bool near);
+
+// --- Friends: the opposite of rivals ---------------------------------------------------------
+// A driver whose racing with the player reaches the rivalry threshold becomes a rival or a
+// friend, at random, the odds set by its temperament, how the racing went and the player's
+// reputation. A friend compliments the player and is likely to let them by.
+struct FriendOptions {
+  float tone_step = 0.08f;   // per point of tone (clean +1, dirty -1) on the chance
+  float reputation = 0.2f;   // at reputation +100 (and -0.2 at -100)
+  float yield_chance = 0.75f;   // a friend lets the player by, per chase
+  double yield_seconds = 12.0;  // a chase's decision lasts this long
+  double compliment_min = 35.0, compliment_max = 70.0;  // seconds between compliments
+  float remembered = 4.5f;   // a friend from earlier races starts with this many points
+};
+// The chance a new bond is a friendship.
+float FriendChance(const Personality& personality, float tone, float reputation,
+                   const FriendOptions& options = {});
+// The chance a friend lets the player by when they close in.
+float FriendYieldChance(const Personality& personality, const FriendOptions& options = {});
+// A friend letting the player by: lifts and gives room.
+DriveSettings FriendYieldSettings();
+
+class RaceFriends {
+ public:
+  static constexpr size_t kMax = 2;
+  void Reset() { cars_.clear(); }
+  bool Add(int car);  // false when full or already one
+  void Remove(int car);
+  bool Is(int car) const;
+  bool Full() const { return cars_.size() >= kMax; }
+  const std::vector<int>& Cars() const { return cars_; }
+
+ private:
+  std::vector<int> cars_;
+};
 
 }  // namespace fm4_static_recomp::aireactions

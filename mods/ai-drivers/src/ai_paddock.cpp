@@ -153,6 +153,8 @@ Paddock Paddock::Parse(std::string_view text, Options options) {
           ParseNumber(value, record.respect);
         } else if (key == "rivalry") {
           ParseNumber(value, record.rivalry);
+        } else if (key == "friendship") {
+          ParseNumber(value, record.friendship);
         } else if (key == "races") {
           ParseNumber(value, record.races);
         } else if (key == "player_ahead") {
@@ -174,10 +176,10 @@ std::string Paddock::Serialize() const {
   out += std::format("\nreputation|{:.2f}\nraces|{}\n", reputation, races);
   for (const auto& [name, r] : drivers) {
     out += std::format(
-        "driver|{}|grudge={:.2f}|respect={:.2f}|rivalry={:.2f}|races={}|player_ahead={}|"
-        "player_behind={}|beaten_last={}\n",
-        Clean(name), r.grudge, r.respect, r.rivalry, r.races, r.player_ahead, r.player_behind,
-        r.beaten_last ? 1 : 0);
+        "driver|{}|grudge={:.2f}|respect={:.2f}|rivalry={:.2f}|friendship={:.2f}|races={}|"
+        "player_ahead={}|player_behind={}|beaten_last={}\n",
+        Clean(name), r.grudge, r.respect, r.rivalry, r.friendship, r.races, r.player_ahead,
+        r.player_behind, r.beaten_last ? 1 : 0);
   }
   return out;
 }
@@ -197,9 +199,16 @@ void Paddock::Record(const std::vector<Result>& results) {
     record.grudge = std::max(0.0f, result.grudge) * options_.grudge_carry;
     record.respect = std::max(0.0f, result.respect) * options_.respect_carry;
     record.rivalry = record.rivalry * options_.rivalry_carry + float(result.wrongs);
+    record.friendship *= options_.friendship_carry;
     if (result.race_rival) {
       // Still a rival next race.
       record.rivalry = std::max(record.rivalry, options_.rival_at + 0.5f);
+      record.friendship *= 0.5f;
+    }
+    if (result.race_friend) {
+      // Still a friend next race, unless wronged a lot since.
+      record.friendship = std::max(record.friendship, options_.friend_at + 0.5f);
+      record.rivalry *= 0.5f;
     }
     ++record.races;
     (result.player_ahead ? record.player_ahead : record.player_behind)++;

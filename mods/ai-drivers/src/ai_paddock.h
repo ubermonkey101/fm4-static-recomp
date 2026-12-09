@@ -73,6 +73,7 @@ struct DriverRecord {
   int player_ahead = 0;   // races the player finished ahead of them
   int player_behind = 0;  // races they finished ahead of the player
   bool beaten_last = false;  // the player finished ahead of them last race
+  float friendship = 0;  // a friend of the player's last race; fades each race
   bool operator==(const DriverRecord&) const = default;
 };
 
@@ -81,6 +82,8 @@ struct PaddockOptions {
   float respect_carry = 0.8f;
   float rivalry_carry = 0.7f;
   float rival_at = 2.0f;  // a rival from this rivalry on
+  float friendship_carry = 0.8f;
+  float friend_at = 2.0f;  // a friend from this friendship on (and above the rivalry)
 };
 
 class Paddock {
@@ -95,6 +98,7 @@ class Paddock {
     int wrongs = 0;     // rams and dirty passes by the player this race
     bool player_ahead = false;
     bool race_rival = false;  // a rival of the player's at the end of the race
+    bool race_friend = false;  // a friend of the player's at the end of the race
   };
 
   Paddock() : Paddock(Options{}) {}
@@ -105,7 +109,12 @@ class Paddock {
   std::string Serialize() const;
 
   const DriverRecord* Find(const std::string& name) const;
-  bool Rival(const DriverRecord& record) const { return record.rivalry >= options_.rival_at; }
+  bool Rival(const DriverRecord& record) const {
+    return record.rivalry >= options_.rival_at && !Friend(record);
+  }
+  bool Friend(const DriverRecord& record) const {
+    return record.friendship >= options_.friend_at && record.friendship > record.rivalry;
+  }
   // Records a race in which the player drove at least a while.
   void Record(const std::vector<Result>& results);
 

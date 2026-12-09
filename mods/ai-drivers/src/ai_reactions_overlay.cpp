@@ -352,6 +352,18 @@ class ReactionsOverlay final : public rex::ui::ImGuiDialog {
                       IM_COL32(10, 12, 16, 255), label.c_str());
         continue;
       }
+      if (emote.friend_marker) {
+        // A friend of the player's: a light badge with a handshake, ringed in green, high over
+        // the car.
+        const float r = std::max(9.0f, size * 0.22f);
+        const float cy = y - size * 0.95f;
+        draw->AddCircleFilled({x, cy}, r, IM_COL32(235, 250, 238, alpha(0.85f)), 24);
+        draw->AddCircle({x, cy}, r, IM_COL32(60, 190, 90, alpha(1.0f)), 24, 3.0f);
+        const float icon = r * 0.72f;
+        DrawImage(draw, emote.emoji_code, false, {x - icon, cy - icon}, {x + icon, cy + icon},
+                  alpha(1.0f));
+        continue;
+      }
       if (emote.rival_marker) {
         // A rival of the player's: a dark badge with a dagger, ringed in the car's colour and
         // white, high over the car.
@@ -422,6 +434,18 @@ class ReactionsOverlay final : public rex::ui::ImGuiDialog {
     draw->AddTriangleFilled({tail_x - 9.0f * scale, bottom - 1.0f}, {tail_x + 9.0f * scale, bottom - 1.0f},
                             {tail_x, bottom + 14.0f * scale}, trim);
     draw->AddRectFilled({left, top}, {left + box_w, bottom}, fill, rounding);
+    if (emote.friendly && !emote.rival && !grey) {
+      // A friend's: a soft green double frame and a handshake on the box's left corner.
+      draw->AddRect({left - 2.0f * scale, top - 2.0f * scale},
+                    {left + box_w + 2.0f * scale, bottom + 2.0f * scale},
+                    IM_COL32(60, 190, 90, alpha(0.95f)), rounding, 0, 2.5f * scale);
+      draw->AddRect({left + 2.0f * scale, top + 2.0f * scale},
+                    {left + box_w - 2.0f * scale, bottom - 2.0f * scale},
+                    IM_COL32(200, 245, 210, alpha(0.7f)), rounding * 0.8f, 0, 1.5f * scale);
+      const float badge = 22.0f * scale;
+      DrawImage(draw, "1f91d", false, {left - badge * 0.4f, top - badge * 0.6f},
+                {left + badge * 0.6f, top + badge * 0.4f}, alpha(1.0f));
+    }
     if (emote.rival && !grey) {
       // Jagged teeth all round, then a double frame: a rival's, whatever the colours.
       const float tooth = 6.0f * scale;
@@ -594,6 +618,13 @@ class ReactionsOverlay final : public rex::ui::ImGuiDialog {
       draw->AddRectFilled({x, y}, {x + pad + label_width + pad * 0.5f, y + row},
                           Rgb(car_color, alpha(0.92f)), 6.0f * scale,
                           ImDrawFlags_RoundCornersLeft);
+      if (line.friendly && !line.rival && !grey) {
+        // A friend's row: a green frame and a handshake after the words.
+        draw->AddRect({x - 2.0f * scale, y - 2.0f * scale}, {x + width + 2.0f * scale, y + row + 2.0f * scale},
+                      IM_COL32(60, 190, 90, alpha(0.95f)), 7.0f * scale, 0, 2.0f * scale);
+        DrawImage(draw, "1f91d", false, {x + width + 6.0f * scale, y + pad},
+                  {x + width + 6.0f * scale + icon, y + pad + icon}, alpha(1.0f));
+      }
       if (line.rival && !grey) {
         // A rival's row: a white double frame and a dagger after the words.
         draw->AddRect({x - 2.0f * scale, y - 2.0f * scale}, {x + width + 2.0f * scale, y + row + 2.0f * scale},

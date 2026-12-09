@@ -565,6 +565,9 @@ std::string_view SituationFor(Cause cause) {
     case Cause::kLetBy: return "letby";
     case Cause::kStressed: return "stress";
     case Cause::kLearned: return "learn";
+    case Cause::kNewFriend: return "friend.new";
+    case Cause::kFriendCompliment: return "friend.compliment";
+    case Cause::kFriendLetBy: return "friend.letby";
     default: return {};  // the field, the radio and gestures name their own
   }
 }
@@ -918,22 +921,48 @@ std::optional<Reaction> Director::OnNear(double time, const RaceOrder& order,
 
 ShowGate::ShowGate(Options options) : options_(options), random_(Seed(options.seed)) {}
 
-float ShowGate::Chance(double time, bool priority) {
+float ShowGate::Chance(double time, bool priority, bool facing, bool urgent) {
   std::erase_if(shown_, [&](double shown) { return time - shown >= options_.window; });
+  if (urgent) {
+    return 1.0f;
+  }
+  if (facing && time - last_facing_ < options_.spacing) {
+    return 0.0f;
+  }
   if (priority) {
     return options_.priority_chance;
   }
   return std::pow(options_.chance_after, float(shown_.size()));
 }
 
-bool ShowGate::Admit(double time, bool priority) {
-  const float chance = Chance(time, priority);
-  const bool shown =
-      chance >= 1.0f || std::uniform_real_distribution<float>(0.0f, 1.0f)(random_) < chance;
+bool ShowGate::Admit(double time, bool priority, bool facing, bool urgent) {
+  const float chance = Chance(time, priority, facing, urgent);
+  const bool shown = chance > 0.0f && (chance >= 1.0f ||
+                                       std::uniform_real_distribution<float>(0.0f, 1.0f)(random_) <
+                                           chance);
   if (shown) {
     shown_.push_back(time);
+    if (facing || urgent) {
+      last_facing_ = time;
+    }
   }
   return shown;
+}
+
+bool UrgentForPlayer(const Reaction& reaction) {
+  switch (reaction.cause) {
+    case Cause::kPlayerRammed:
+    case Cause::kAiTouchedPlayer:
+    case Cause::kAiHitPlayer:
+    case Cause::kDirtyPass:
+    case Cause::kWallLaugh:
+      return true;
+    case Cause::kContact:
+    case Cause::kRacingIncident:
+      return reaction.to_player;
+    default:
+      return false;
+  }
 }
 
 std::string DriverName(std::u16string_view raw) {
@@ -982,8 +1011,9 @@ std::string DebugRow(const DebugCar& car) {
                                 car.confidence);
   row += std::format(" | {:<9.9} {:<12.12} {:<12.12}", car.mood, car.nerve, car.craft);
   row += std::format(" | fat {:.2f}{}", car.fatigue, car.sloppy ? "!" : " ");
-  row += std::format(" | grd {} rsp {:.1f}{}{}{}", car.grudge, car.respect,
+  row += std::format(" | grd {} rsp {:.1f}{}{}{}{}", car.grudge, car.respect,
                      car.rival ? " RIVAL" : "", car.race_rival ? " R!" : "",
+                     car.race_friend ? " FRIEND" : "",
                      car.improved ? " +imp" : "");
   row += std::format(" | str {:.2f}{}{}{}", car.stress, car.boosted ? " shook" : "",
                      car.charging ? " CHARGE" : "",
@@ -1023,6 +1053,9 @@ std::string DebugTag(const DebugCar& car) {
   }
   if (car.rival || car.race_rival) {
     tag += " RIVAL";
+  }
+  if (car.race_friend) {
+    tag += " FRIEND";
   }
   if (car.stress >= 0.4f) {
     tag += std::format(" s{:.1f}", car.stress);
@@ -1070,7 +1103,7 @@ void Feed::Add(double now, const Reaction& reaction) {
   std::erase_if(lines_, [&](const Line& line) { return now - line.added >= options_.lifetime; });
   lines_.push_back({now, FeedLine{reaction.position, reaction.name, reaction.emoji, reaction.text,
                                   1.0f, std::string(reaction.EmojiCode()), reaction.to_player,
-                                  reaction.rival, reaction.color}});
+                                  reaction.rival, reaction.color, reaction.friendly}});
   while (lines_.size() > options_.max_lines) {
     lines_.erase(lines_.begin());
   }
@@ -1178,7 +1211,7 @@ void Bubbles::Add(double now, const Reaction& reaction) {
   });
   bubbles_[reaction.car] = {now,          reaction.emoji, std::string(reaction.EmojiCode()),
                             reaction.to_player, reaction.name, reaction.text,
-                            reaction.color, reaction.rival};
+                            reaction.color, reaction.rival, reaction.friendly};
 }
 
 std::vector<Bubble> Bubbles::Visible(double now) const {
@@ -1189,7 +1222,8 @@ std::vector<Bubble> Bubbles::Visible(double now) const {
       continue;
     }
     Bubble bubble{car,         entry.emoji, 1.0f,        1.0f,        entry.emoji_code,
-                  entry.to_player, entry.name, entry.text, entry.color, entry.rival};
+                  entry.to_player, entry.name, entry.text, entry.color, entry.rival,
+                  entry.friendly};
     const double in = options_.fade_in > 0 ? std::min(1.0, age / options_.fade_in) : 1.0;
     const double out =
         options_.fade_out > 0 ? std::min(1.0, (options_.lifetime - age) / options_.fade_out) : 1.0;

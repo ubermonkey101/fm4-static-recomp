@@ -208,6 +208,9 @@ enum class Cause : uint8_t {
   kMistake,          // a stressed driver gets a braking point wrong
   kLearned,          // took a corner faster after seeing the player do it
   kRivalTakeover,    // takes the rival spot from another driver
+  kNewFriend,        // becomes a friend of the player's in this race
+  kFriendCompliment, // a friend compliments the player
+  kFriendLetBy,      // a friend moves over for the player
 };
 
 // What the player did, for their reputation: every one, replied to or not.
@@ -255,6 +258,7 @@ struct Reaction {
   std::string why;  // for the log
   bool to_player = true;  // aimed at the player (in colour); else between others (grey, smaller)
   bool rival = false;     // said by a rival of the player's
+  bool friendly = false;  // said by a friend of the player's
   uint32_t color = 0;     // the car's colour, 0xRRGGBB; 0: not known
   // The code point to draw.
   std::string_view EmojiCode() const;
@@ -425,6 +429,9 @@ class ShowGate {
     double window = 8.0;
     float chance_after = 0.35f;
     float priority_chance = 1.0f;
+    // Player-facing replies: at most one in this many seconds, priority or not, unless urgent
+    // (the player's contact or crash, always shown).
+    double spacing = 2.5;
     uint32_t seed = 0;  // 0 seeds from the system
   };
 
@@ -432,17 +439,24 @@ class ShowGate {
   explicit ShowGate(Options options);
 
   void set_options(const Options& options) { options_ = options; }
-  void Reset() { shown_.clear(); }
-  // The chance a reply at `time` would be shown.
-  float Chance(double time, bool priority);
+  void Reset() {
+    shown_.clear();
+    last_facing_ = -1e9;
+  }
+  // The chance a reply at `time` would be shown. `facing`: said to the player; `urgent`: about
+  // the player's contact or crash, shown whatever else.
+  float Chance(double time, bool priority, bool facing = false, bool urgent = false);
   // Rolls for a reply at `time`; remembers it if shown.
-  bool Admit(double time, bool priority);
+  bool Admit(double time, bool priority, bool facing = false, bool urgent = false);
 
  private:
   Options options_;
   std::mt19937 random_;
   std::vector<double> shown_;
+  double last_facing_ = -1e9;
 };
+// A reply about the player's contact or crash: always shown.
+bool UrgentForPlayer(const Reaction& reaction);
 
 // --- The feed -------------------------------------------------------------------------------
 
@@ -457,6 +471,7 @@ struct FeedLine {
   bool to_player = true;   // false: between others, drawn grey and smaller
   bool rival = false;
   uint32_t color = 0;      // the car's colour, 0xRRGGBB; 0: not known
+  bool friendly = false;   // a friend of the player's
 };
 
 // One AI driver's state for the debug view (the "]" key).
@@ -475,6 +490,7 @@ struct DebugCar {
   float respect = 0;
   bool rival = false;
   bool race_rival = false;  // one of this race's (at most two) rivals
+  bool race_friend = false;  // one of this race's (at most two) friends
   float stress = 0;
   bool charging = false;
   float steer_offset = 0;  // E6: metres left (+) or right (-) of the line
@@ -595,6 +611,7 @@ struct Bubble {
   std::string text;      // the words, always with the emoji
   uint32_t color = 0;    // the car's colour, 0xRRGGBB; 0: not known
   bool rival = false;
+  bool friendly = false;
 };
 
 class Bubbles {
@@ -625,6 +642,7 @@ class Bubbles {
     std::string text;
     uint32_t color = 0;
     bool rival = false;
+    bool friendly = false;
   };
   std::map<int, Entry> bubbles_;  // by car
 };
@@ -662,6 +680,8 @@ struct Intensity {
   float rivals = 1;     // rivals' boosts and aggression
   float pack = 1;       // the pack's answer to the reputation
   float learning = 1;   // learning corners from the player
+  float friends = 1;    // the odds of a friend (not a rival), and of a friend letting the player by
+  float boosts = 1;     // all artificial boosts at once: learning, rubber band, shake-off, charging, rivals
   bool operator==(const Intensity&) const = default;
 };
 // Each slider: its label and its field.
@@ -676,7 +696,8 @@ inline constexpr IntensitySlider kIntensitySliders[] = {
     {"Stress build-up", &Intensity::stress}, {"Brake mistakes", &Intensity::mistakes},
     {"Charging", &Intensity::charge},       {"Rubber band", &Intensity::band},
     {"Rivals", &Intensity::rivals},         {"Pack", &Intensity::pack},
-    {"Corner learning", &Intensity::learning},
+    {"Corner learning", &Intensity::learning}, {"Friends", &Intensity::friends},
+    {"All boosts (x)", &Intensity::boosts},
 };
 
 struct DriveSettings {

@@ -73,6 +73,8 @@ struct FloatingEmote {
   std::string text;           // the words; a bubble always has some
   uint32_t color = 0;         // the car's colour, 0xRRGGBB
   bool rival = false;         // said by a rival: the bubble gets the rival's flare
+  bool friendly = false;      // said by a friend: the bubble gets the friend's look
+  bool friend_marker = false; // a friend of the player's this race: a small mark all race
 };
 std::vector<FloatingEmote> FloatingEmotes();
 // The overlay's drawing time, for the log's perf lines.

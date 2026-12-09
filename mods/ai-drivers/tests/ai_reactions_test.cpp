@@ -1261,16 +1261,19 @@ TEST_CASE("A driver with clear road behind the player may come for them", "[ai_r
   REQUIRE(Charge::Chance(PersonalityOf(Temperament::kVeteran), 0) >
           Charge::Chance(PersonalityOf(Temperament::kRookie), 0));
   REQUIRE(ChargeSettings(true).torque > ChargeSettings(false).torque);
+  REQUIRE(ChargeSettings(false).pace > 1.0f);
 }
 
 TEST_CASE("The rubber band pulls the field to the player", "[ai_reactions]") {
-  // Player in the top 3: cars behind get torque by their gap, in steps.
+  // Player in the top 3: cars behind get torque and pace by their gap, in steps.
   REQUIRE(RubberBand(1, 0.5, false) == DriveSettings{});
-  REQUIRE(RubberBand(2, 10.0, false).torque == 1.8f);
-  REQUIRE(RubberBand(3, 5.5, false).torque == 1.4f);
+  REQUIRE(std::abs(RubberBand(2, 10.0, false).torque - 2.2f) < 1e-5f);
+  REQUIRE(std::abs(RubberBand(2, 10.0, false).pace - 1.06f) < 1e-5f);
+  REQUIRE(std::abs(RubberBand(3, 5.5, false).torque - 1.8f) < 1e-5f);
+  REQUIRE(std::abs(RubberBand(3, 5.5, false).pace - 1.04f) < 1e-5f);
   REQUIRE(RubberBand(2, -5.0, false) == DriveSettings{});  // ahead of the player: nothing
   // Player further back: the cars ahead ease off, rivals do not.
-  REQUIRE(std::abs(RubberBand(6, -10.0, false).pace - 0.90f) < 1e-6f);
+  REQUIRE(std::abs(RubberBand(6, -10.0, false).pace - 0.85f) < 1e-5f);
   REQUIRE(RubberBand(6, -10.0, true) == DriveSettings{});
   REQUIRE(RubberBand(6, 4.0, false) == DriveSettings{});  // behind the player: nothing
   // Combined with a lock-in, the cap is 2.5.
@@ -1331,7 +1334,8 @@ TEST_CASE("The lines file reads cleanly and covers every voice", "[ai_reactions]
       "start.revenge", "rival.new", "field.hit", "field.payback", "radio.tyres", "radio.fuel",
       "radio.catching", "radio.hounded", "radio.tired", "radio.good", "radio.team", "radio.car",
       "radio.fans", "radio.banter", "radio.strategy", "radio.leading", "radio.last",
-      "radio.stressed", "radio.rival"};
+      "radio.stressed", "radio.rival", "friend.new", "friend.pass", "friend.compliment",
+      "friend.letby"};
   for (const char* situation : kSituations) {
     const std::string name = situation;
     REQUIRE(book.Find(name, Voice::kAny) != nullptr);
@@ -1668,4 +1672,75 @@ TEST_CASE("Every car has a colour, and its name reads on it", "[ai_reactions]") 
   REQUIRE(FallbackColor("", 3) != 0u);
   REQUIRE(DarkTextOn(0xFFFFFF));
   REQUIRE(!DarkTextOn(0x101010));
+}
+
+TEST_CASE("Friends: the odds follow temperament, the racing and the reputation", "[ai_reactions]") {
+  const Personality gentleman = PersonalityOf(Temperament::kGentleman);
+  const Personality hothead = PersonalityOf(Temperament::kHothead);
+  REQUIRE(FriendChance(gentleman, 0, 0) > FriendChance(hothead, 0, 0));
+  REQUIRE(FriendChance(gentleman, 3, 0) > FriendChance(gentleman, 0, 0));
+  REQUIRE(FriendChance(gentleman, -3, 0) < FriendChance(gentleman, 0, 0));
+  REQUIRE(FriendChance(hothead, 0, 100) > FriendChance(hothead, 0, -100));
+  REQUIRE(FriendChance(gentleman, 50, 100) <= 0.95f);
+  REQUIRE(FriendChance(hothead, -50, -100) >= 0.05f);
+  REQUIRE(FriendYieldChance(gentleman) > FriendYieldChance(hothead));
+  const DriveSettings yield = FriendYieldSettings();
+  REQUIRE(yield.pace < 1.0f);
+  REQUIRE(yield.clearance.has_value());
+
+  RaceFriends friends;
+  REQUIRE(friends.Add(3));
+  REQUIRE(!friends.Add(3));
+  REQUIRE(!friends.Add(0));  // never the player
+  REQUIRE(friends.Add(5));
+  REQUIRE(friends.Full());
+  REQUIRE(!friends.Add(7));
+  friends.Remove(3);
+  REQUIRE(!friends.Is(3));
+  REQUIRE(friends.Add(7));
+}
+
+TEST_CASE("Friends are remembered between races, and a friend is not a rival", "[ai_reactions]") {
+  Paddock paddock;
+  Paddock::Result ana{"Ana"};
+  ana.race_friend = true;
+  paddock.Record({ana});
+  const DriverRecord* record = paddock.Find("Ana");
+  REQUIRE(record);
+  REQUIRE(paddock.Friend(*record));
+  REQUIRE(!paddock.Rival(*record));
+  const Paddock loaded = Paddock::Parse(paddock.Serialize());
+  REQUIRE(std::abs(loaded.Find("Ana")->friendship - record->friendship) < 0.01f);
+  // Wronged a lot: the friendship gives way to a rivalry.
+  Paddock::Result wronged{"Ana"};
+  wronged.wrongs = 6;
+  paddock.Record({wronged});
+  REQUIRE(!paddock.Friend(*paddock.Find("Ana")));
+  REQUIRE(paddock.Rival(*paddock.Find("Ana")));
+}
+
+TEST_CASE("Player-facing replies are spaced out; contact and crashes always show", "[ai_reactions]") {
+  ShowGate::Options options;
+  options.spacing = 2.5;
+  options.seed = 7;
+  ShowGate gate(options);
+  REQUIRE(gate.Admit(0.0, false, true, false));
+  REQUIRE(gate.Chance(1.0, false, true, false) == 0.0f);  // too soon
+  REQUIRE(gate.Chance(1.0, true, true, false) == 0.0f);   // priority too, unless urgent
+  REQUIRE(gate.Chance(1.0, false, true, true) == 1.0f);   // the player's contact: always
+  REQUIRE(gate.Admit(1.0, false, true, true));
+  REQUIRE(gate.Chance(3.0, true, true, false) == 0.0f);   // spaced from the urgent one too
+  REQUIRE(gate.Chance(3.6, true, true, false) == 1.0f);
+  REQUIRE(gate.Chance(1.5, true, false, false) == 1.0f);  // between other drivers: not spaced
+
+  Reaction hit;
+  hit.cause = Cause::kAiHitPlayer;
+  REQUIRE(UrgentForPlayer(hit));
+  Reaction pass;
+  pass.cause = Cause::kCleanPass;
+  REQUIRE(!UrgentForPlayer(pass));
+  Reaction brush;
+  brush.cause = Cause::kContact;
+  brush.to_player = false;
+  REQUIRE(!UrgentForPlayer(brush));
 }

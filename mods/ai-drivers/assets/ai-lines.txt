@@ -1993,3 +1993,115 @@
 1f94a {name}'s soft. I'm not.
 [rival.takeover rookie]
 1f633 Wait, I'm the rival now? Oh no. Oh yes!
+
+# ===== Friends ==================================================================================
+# The opposite of a rival: a driver who took a liking to the player. {name}: the player.
+
+# Becomes a friend in this race.
+[friend.new any]
+1f91d Alright, I like your style.
+1f44d You race clean. Respect.
+1f60e Okay, you're one of the good ones.
+[friend.new hothead]
+1f525 Finally, someone who can actually drive!
+1f4aa You've got guts. I like that, damn it.
+[friend.new gentleman]
+1f3a9 A pleasure to share the road with you.
+1f91d Splendid racing. Truly.
+[friend.new rookie]
+1f929 Whoa, you're SO good! Can I follow you?
+1f60d Teach me everything!
+[friend.new veteran]
+1f474 Haven't seen driving like that in years.
+1f44c You'll do, kid. You'll do.
+[friend.new sulker]
+1f611 Fine. You're... not terrible.
+1f644 Ugh. I actually like you. Don't tell anyone.
+[friend.new pro]
+1f4cb Noted: clean lines, good judgement. Approved.
+1f9d0 Textbook racecraft. Impressive.
+[friend.new amateur]
+1f973 Best buds! We're best buds now, right?!
+1f929 Oh heck yes, a racing friend!
+
+# The player passed it cleanly: a compliment, not a complaint.
+[friend.pass any]
+1f44f Beautiful move!
+1f91d Clean as a whistle. Go get 'em.
+1f44d Nicely done, mate.
+[friend.pass hothead]
+1f525 Damn, that was slick! Go!
+1f4aa Hell of a move. Now go wreck the rest!
+[friend.pass gentleman]
+1f3a9 Masterfully done. After you.
+1f44f Bravo. A textbook pass.
+[friend.pass rookie]
+1f929 HOW did you do that?!
+1f631 Wow! Show me that again sometime!
+[friend.pass veteran]
+1f474 Now that's a proper overtake.
+1f44c Couldn't have done it better myself.
+[friend.pass sulker]
+1f611 Fine. That was good. Happy?
+1f644 Show-off. ...Nice one, though.
+[friend.pass pro]
+1f4cb Perfect braking point. Ten out of ten.
+1f9d0 Exemplary execution.
+[friend.pass amateur]
+1f973 Woooo! Go, buddy, go!
+1f929 That was SICK!
+
+# Now and then, near the player: a compliment in its own voice.
+[friend.compliment any]
+1f60e You make this look easy.
+1f44d Smooth driving out there.
+1f3c6 You've got this one. Bring it home.
+1f4af Lines like a damn surgeon.
+[friend.compliment hothead]
+1f525 You drive like hell! I mean that nicely!
+1f4aa Show these clowns how it's done!
+[friend.compliment gentleman]
+1f3a9 Your racecraft is a delight to watch.
+1f91d An honour to race beside you.
+[friend.compliment rookie]
+1f60d I'm taking notes on everything you do!
+1f929 You're my favourite driver, seriously!
+[friend.compliment veteran]
+1f474 Reminds me of the old days. Good days.
+1f44c Steady hands. That's what wins.
+[friend.compliment sulker]
+1f611 You're... decent. There, I said it.
+1f644 Stop being so good, it's annoying.
+[friend.compliment pro]
+1f4cb Your sector times are excellent.
+1f9d0 Consistent and precise. Well managed.
+[friend.compliment amateur]
+1f973 You're so freakin' good at this!
+1f929 Can I get your autograph after?!
+
+# The player close behind: moves over for them.
+[friend.letby any]
+1f6aa Go on, friend. Take it.
+1f44b All yours. Have fun up there.
+1f91d Door's open for you.
+[friend.letby hothead]
+1f525 Go! Give 'em hell!
+1f4aa Get through and show 'em, damn it!
+[friend.letby gentleman]
+1f3a9 After you, my friend.
+1f91d Please, the road is yours.
+[friend.letby rookie]
+1f60d Go go go! I'll watch and learn!
+1f929 Your turn! Take it!
+[friend.letby veteran]
+1f474 Go on. You've earned it.
+1f44c Off you pop. Good luck.
+[friend.letby sulker]
+1f611 Go. For you, I'll allow it.
+1f644 Just this once. Don't make it weird.
+[friend.letby pro]
+1f4cb Yielding to the faster car. Go.
+1f9d0 Making room. Proceed.
+[friend.letby amateur]
+1f973 Go buddy! I'm totally moving! Probably!
+1f631 Here, take the gap! Is that the gap?!
