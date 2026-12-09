@@ -1,0 +1,25 @@
+{
+  "about": "Spike preset: about 2.5x the game's G-force head motion plus sideways movement, strong enough that a change is unmistakable. Not the final tuning.",
+  "edit": [
+    {"layer": 0, "expect": ["Gs_Longitudinal", "CarSpaceXYZOffset"], "set": {"Param.z": -0.08},
+     "why": "accelerating: head back 8 cm at 1 g (game: 3 cm)"},
+    {"layer": 1, "expect": ["Gs_Longitudinal", "CarSpaceYPROffset"], "set": {"Param.y": -2.5},
+     "why": "accelerating: pitch 2.5 deg (game: 1.2)"},
+    {"layer": 2, "expect": ["Gs_Longitudinal", "CarSpaceXYZOffset"], "set": {"Param.y": 0.01, "Param.z": -0.08},
+     "why": "braking: head forward 8 cm and down 1 cm at 1 g (game: 3 cm, 0.5 cm)"},
+    {"layer": 3, "expect": ["Gs_Longitudinal", "CarSpaceYPROffset"], "set": {"Param.y": -2.5},
+     "why": "braking: pitch 2.5 deg (game: 1.0)"},
+    {"layer": 6, "expect": ["Gs_Lateral", "CarSpaceYPROffset"], "set": {"Param.x": 0.8, "Param.z": -3.0},
+     "why": "cornering one way: yaw 0.8 deg, roll 3 deg (game: 0.35, 1.3)"},
+    {"layer": 7, "expect": ["Gs_Lateral", "CarSpaceYPROffset"], "set": {"Param.x": 0.8, "Param.z": -3.0},
+     "why": "cornering the other way: the same"}
+  ],
+  "add": [
+    {"from": 6, "expect": ["Gs_Lateral", "CarSpaceYPROffset"],
+     "set": {"OutputType": "CarSpaceXYZOffset", "Param.x": 0.06, "Param.y": 0.0, "Param.z": 0.0},
+     "why": "cornering one way: head sideways 6 cm (game: none)"},
+    {"from": 7, "expect": ["Gs_Lateral", "CarSpaceYPROffset"],
+     "set": {"OutputType": "CarSpaceXYZOffset", "Param.x": 0.06, "Param.y": 0.0, "Param.z": 0.0},
+     "why": "cornering the other way: the same"}
+  ]
+}

@@ -46,6 +46,12 @@ set(FM4_HOST_SOURCES
     src/ai_pressure.cpp
     src/ai_racecraft.cpp
     src/ai_field.cpp
+    src/tonemap_adjust.cpp
+    src/tonemap_debug.cpp
+    src/head_motion.cpp
+    src/head_motion_debug.cpp
+    src/hud_toggle.cpp
+    src/hud_mod_events.cpp
     src/car_dirt.cpp
     src/code_image_check.cpp
     src/shadow_map.cpp
@@ -157,6 +163,13 @@ if(FM4_BUILD_TESTS)
         src/ai_pressure.cpp
         src/ai_racecraft.cpp
         src/ai_field.cpp
+        tests/tonemap_adjust_test.cpp
+        tests/hud_mod_events_test.cpp
+        tests/hud_toggle_test.cpp
+        tests/head_motion_test.cpp
+        src/head_motion.cpp
+        src/hud_toggle.cpp
+        src/hud_mod_events.cpp
         src/car_dirt.cpp
         src/audio_gain.cpp
         src/dlc_licenses.cpp
@@ -165,6 +178,7 @@ if(FM4_BUILD_TESTS)
         src/file_open_log.cpp
         src/mixer_options.cpp
         src/quick_race_laps.cpp
+        src/tonemap_adjust.cpp
         src/game_language.cpp
         src/string_log.cpp
         src/config/host_config.cpp

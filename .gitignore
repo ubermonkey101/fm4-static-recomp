@@ -6,6 +6,7 @@ config/rexglue/fm4_manifest.local.toml
 /game
 /user
 thirdparty/shiftglue-sdk/
+mods/head-motion/*.log
 
 # Generated launcher test reports.
 **/TestResults/

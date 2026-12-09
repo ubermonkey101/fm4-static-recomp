@@ -25,6 +25,7 @@
 #include <rex/system/gpu_plugin.h>
 #include <rex/system/xmemory.h>
 #include <rex/ui/flags.h>
+#include <rex/ui/imgui_dialog.h>
 #include <rex/ui/keybinds.h>
 #include <rex/ui/overlay/achievement_notification.h>
 #include <rex/ui/overlay/debug_overlay.h>
@@ -52,6 +53,8 @@
 #include "scripted_input.h"
 #include "shader_cache/cache_writer.h"
 #include "shader_cache/disc_shaders.h"
+#include "tonemap_debug.h"
+#include "head_motion_debug.h"
 #include "tool_mode.h"
 #include "ui/controls_page.h"
 #include "ui/gameplay_page.h"
@@ -147,6 +150,7 @@ class Fm4App final : public rex::ReXApp {
     // The AI drivers' memory of this player: beside the profile's user folder.
     fm4_static_recomp::aireactions::SetMemoryFile(paths.user_data_root.parent_path() /
                                                   "ai-drivers.txt");
+    fm4_static_recomp::headmotion::SetSettingsPath(config_root / "head_motion.ini");
   }
 
   void OnPreSetup(rex::RuntimeConfig& config) override {
@@ -243,6 +247,7 @@ class Fm4App final : public rex::ReXApp {
     }
     if (fm4_static_recomp::CurrentToolMode() == fm4_static_recomp::ToolMode::kNone) {
       fm4_static_recomp::InstallMixerOptions(paths.game_data_root);
+      fm4_static_recomp::headmotion::SetGameFolder(paths.game_data_root);
     }
     if (fm4_static_recomp::CurrentToolMode() == fm4_static_recomp::ToolMode::kShaderCache) {
       return RunShaderCacheTool();
@@ -333,6 +338,9 @@ class Fm4App final : public rex::ReXApp {
         window->SetFullscreen(!window->IsFullscreen());
       }
     });
+    // The HUD mod's Lap time and position toggle: F8 does what the right stick's click does.
+    rex::ui::RegisterBind("bind_hud_timers_toggle", "F8", "Show or hide Lap time and position",
+                          [] { fm4_static_recomp::PressHudTimersToggleKey(); });
     // The SDK's pad_chord_game_menu runs the bind of this name.
     rex::ui::RegisterBind("bind_game_menu", "F6", "Toggle the GRAPHICS page", [this] {
       // A START pressed before BACK has already closed the page by itself.
@@ -345,6 +353,61 @@ class Fm4App final : public rex::ReXApp {
         OpenGraphicsPage();
       }
     });
+    // The tonemap debug window (Rev 1 hooks): F9 opens and closes it, also mid-race.
+    rex::ui::RegisterBind("bind_tonemap_debug", "F9", "Toggle the tonemap debug window", [this] {
+      if (tonemap_dialog_) {
+        tonemap_dialog_.reset();
+      } else if (imgui_drawer()) {
+        tonemap_dialog_ = fm4_static_recomp::tonemapdebug::CreateTonemapDialog(imgui_drawer());
+      }
+      UpdateDebugWindowCursor();
+    });
+    // F10 flips between the tonemap as adjusted and the game's own, to compare.
+    rex::ui::RegisterBind("bind_tonemap_compare", "F10", "Compare the tonemap with the game's",
+                          [] { fm4_static_recomp::tonemapdebug::ToggleCompareWithGame(); });
+    // The head motion window (Rev 1 hooks): backslash opens and closes it, also mid-race. Two
+    // binds, as '\' is a different key on US layouts (Backslash, VK_OEM_5, beside Enter) and on
+    // UK and European ones (VK_OEM_102, beside Left Shift); --bind_head_motion=<key> and
+    // --bind_head_motion_alt=<key> pick others.
+    const auto toggle_head_motion = [this] {
+      if (head_motion_dialog_) {
+        head_motion_dialog_.reset();
+      } else if (imgui_drawer()) {
+        head_motion_dialog_ = fm4_static_recomp::headmotion::CreateHeadMotionDialog(imgui_drawer());
+      }
+      UpdateDebugWindowCursor();
+    };
+    rex::ui::RegisterBind("bind_head_motion", "Backslash", "Toggle the head motion window",
+                          toggle_head_motion);
+    // The runtime's own name for the key beside Left Shift (VK_OEM_102), if it has one: without
+    // one there is no second bind (two binds on one key would open and close the window at once).
+    const std::string second_key = rex::ui::VirtualKeyToString(rex::ui::VirtualKey::kOem102);
+    head_motion_second_bind_ = !second_key.empty() && second_key != "Backslash";
+    if (head_motion_second_bind_) {
+      rex::ui::RegisterBind("bind_head_motion_alt", second_key,
+                            "Toggle the head motion window (second key)", toggle_head_motion);
+    }
+    for (const char* const bind : {"bind_head_motion", "bind_head_motion_alt"}) {
+      if (std::string_view(bind) == "bind_head_motion_alt" && !head_motion_second_bind_) {
+        REXLOG_INFO("Head motion: no second key (the runtime has no name for VK_OEM_102)");
+        continue;
+      }
+      const std::string key = rex::cvar::GetFlagByName(bind);
+      if (rex::ui::ParseVirtualKey(key) == rex::ui::VirtualKey::kNone) {
+        REXLOG_WARN("Head motion: {} '{}' is not a key the runtime knows", bind, key);
+      } else {
+        REXLOG_INFO("Head motion: {} is {}", bind, key);
+      }
+    }
+  }
+
+  // A debug window (tonemap, head motion) is clicked with the mouse: while one is open the
+  // cursor shows and mouse look is off, as for the runtime's own dialogs.
+  void UpdateDebugWindowCursor() {
+    const bool open = tonemap_dialog_ || head_motion_dialog_;
+    rex::input::mnk::SetHostDialogOpen(open);
+    REXLOG_INFO("Debug window {}: cursor {}", open ? "open" : "closed",
+                open ? "shown" : "back to the game's");
   }
 
   void OnShutdown() override {
@@ -352,6 +415,15 @@ class Fm4App final : public rex::ReXApp {
     reactions_overlay_.reset();
     rex::ui::UnregisterBind("bind_toggle_fullscreen");
     rex::ui::UnregisterBind("bind_game_menu");
+    rex::ui::UnregisterBind("bind_tonemap_debug");
+    rex::ui::UnregisterBind("bind_tonemap_compare");
+    tonemap_dialog_.reset();
+    rex::ui::UnregisterBind("bind_head_motion");
+    if (head_motion_second_bind_) {
+      rex::ui::UnregisterBind("bind_head_motion_alt");
+    }
+    head_motion_dialog_.reset();
+    rex::ui::UnregisterBind("bind_hud_timers_toggle");
     fm4_static_recomp::ShutdownCustomMusic();
     fm4_static_recomp::SetInputTick(nullptr);
     fm4_static_recomp::SetPromptTextSource(nullptr);
@@ -660,4 +732,7 @@ class Fm4App final : public rex::ReXApp {
   std::unique_ptr<FullscreenToggle> fullscreen_toggle_;
   std::unique_ptr<AiDebugToggle> ai_debug_toggle_;
   std::unique_ptr<rex::ui::ImGuiDialog> reactions_overlay_;
+  std::unique_ptr<rex::ui::ImGuiDialog> tonemap_dialog_;
+  std::unique_ptr<rex::ui::ImGuiDialog> head_motion_dialog_;
+  bool head_motion_second_bind_ = false;
 };

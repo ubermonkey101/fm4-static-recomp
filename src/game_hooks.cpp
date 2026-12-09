@@ -23,7 +23,10 @@
 #include <utility>
 #include <vector>
 
+#include <fmt/format.h>
 #include <rex/cvar.h>
+#include <rex/input/input.h>
+#include <rex/input/input_system.h>
 #include <rex/input/mnk/mnk_input_driver.h>
 #include <rex/logging.h>
 #include <rex/memory.h>
@@ -41,11 +44,16 @@
 #include "custom_music.h"
 #include "car_dirt.h"
 #include "game_hooks.h"
+#include "hud_mod_events.h"
+#include "hud_toggle.h"
 #include "guest_addresses.h"
 #include "input/controller_layout.h"
 #include "input/input_context.h"
 #include "input/prompt_strings.h"
 #include "quick_race_laps.h"
+#include "tonemap_adjust.h"
+#include "tonemap_debug.h"
+#include "head_motion_debug.h"
 #include "scripted_input.h"
 #include "shadow_map.h"
 #include "string_log.h"
@@ -55,6 +63,10 @@ REXCVAR_DEFINE_BOOL(fm4_road_detail_blur, true, "Forza Motorsport 4",
                     "keeps the detail the game renders for a still camera");
 REXCVAR_DEFINE_BOOL(fm4_car_dirt, true, "Forza Motorsport 4",
                     "The dirt cars gather in races; off leaves cars clean");
+REXCVAR_DEFINE_BOOL(fm4_hud_timers_toggle, true, "Forza Motorsport 4",
+                    "Lap time and position starts hidden while driving; clicking the right "
+                    "stick (or F8) shows and hides it. The click no longer reaches the game "
+                    "while driving");
 REXCVAR_DEFINE_BOOL(fm4_depth_of_field, true, "Forza Motorsport 4",
                     "Depth of field where the game uses it (showroom, pre-race and replay "
                     "cameras, photo mode); a change applies from the next screen");
@@ -154,6 +166,16 @@ REXCVAR_DEFINE_STRING(fm4_race_msaa, "2x", "Forza Motorsport 4",
     .allowed({"4x", "2x", "off"});
 REXCVAR_DEFINE_BOOL(fm4_crowds_every_race, false, "Forza Motorsport 4",
                     "Crowds in every race, where the game leaves them out (1- and 16-car races)");
+REXCVAR_DEFINE_INT32(fm4_exposure_offset, 0, "Forza Motorsport 4",
+                     "Exposure offset in tenths of a stop, -30 to 30 (10: one stop brighter), "
+                     "added to the game's auto-exposure in its own tonemap; Rev 1. Applies at "
+                     "once");
+REXCVAR_DEFINE_INT32(fm4_contrast_offset, 0, "Forza Motorsport 4",
+                     "Contrast in percent, -50 to 50, on the game's own filmic tonemap curve "
+                     "(its linear section), middle grey kept; Rev 1. Applies at once");
+REXCVAR_DEFINE_STRING(fm4_tonemap_override, "", "Forza Motorsport 4",
+                      "Diagnostics (Rev 1): floats of the tonemap block replaced, as "
+                      "<index 0-19>=<value>,... (the log's 'Tonemap block' lines number them)");
 REXCVAR_DEFINE_STRING(fm4_render_scenario_omit, "", "Forza Motorsport 4",
                       "Diagnostics: render scenario values left to the game, comma-separated: "
                       "tiling, lod_thresholds, focus_lod, other_lod, lod_distances, keep_lod0, "
@@ -755,9 +777,108 @@ void ApplyPixelShaderConstantOverride() {
 }
 }  // namespace
 
+// The HUD mod (Rev 1): Lap time and position starts hidden while driving, and the right
+// stick's click (or F8) shows and hides it. Hiding sends HIDE_TIMERS to the HUD. The game only
+// shows that panel again on a fresh HUD scene, which it builds when the race HUD screen is
+// created (resuming from pause); showing therefore rebuilds that screen the same way, and the
+// HUD's setup then reads the toggle instead of the player's option.
+namespace {
+constexpr uint32_t kSendUiEvent = 0x823989C0;  // (control, event name hash)
+constexpr uint32_t kCreateScreen = 0x829920A8;  // (UI manager, description, r5, r6) -> screen
+constexpr uint32_t kNotifyLayerScreen = 0x8299A940;  // (layer, screen id, 0)
+// (description, request): sets the description's reference-counted screen request (+28); the
+// layer clears it with 0 once it has created the screen.
+constexpr uint32_t kSetScreenRequest = 0x828F9D20;
+constexpr uint32_t kScreenRequest = 28;
+constexpr uint32_t kScreenRemove = 77;  // byte: the UI update's removal pass removes the screen
+constexpr uint32_t kScreenId = 12;      // halfword
+
+struct UiCreateArgs {
+  uint32_t manager = 0;
+  uint32_t description = 0;
+  uint32_t r5 = 0;
+  uint32_t r6 = 0;
+  uint32_t request = 0;  // the description's screen request at the creation
+};
+
+// The game thread's state: the HUD the components' setup last ran on, the race HUD screen and
+// how the game last created it (with a reference held on its request, which the layer releases
+// after the creation), the layer node word holding it, and a pending rebuild (1 = mark the
+// screen for the removal pass, 2 = create it again after the pass).
+uint32_t g_hud = 0;
+UiCreateArgs g_last_create;
+UiCreateArgs g_hud_create;
+uint32_t g_hud_screen = 0;
+uint32_t g_hud_layer = 0;
+uint32_t g_hud_slot = 0;
+int g_hud_rebuild = 0;
+uint32_t g_hud_rebuild_old = 0;
+fm4_static_recomp::HudTimersToggle g_hud_toggle;
+// Set by the toggle key's binding on the UI thread.
+std::atomic<bool> g_hud_toggle_key{false};
+
+// Calls a reference-counted guest object's AddRef (vtable +4) or Release (vtable +8).
+void GuestRefCall(PPCContext& ctx, uint8_t* base, uint32_t stack, uint32_t object,
+                  uint32_t slot) {
+  if (object) {
+    CallGuest(ctx, base, stack, LoadGuestWord(base, LoadGuestWord(base, object) + slot), {object});
+  }
+}
+
+bool HudRebuildReady(const uint8_t* base) {
+  return g_hud_screen && g_hud_create.manager && g_hud_create.request && g_hud_slot &&
+         LoadGuestWord(base, g_hud_slot) == g_hud_screen && g_hud_rebuild == 0;
+}
+}  // namespace
+
+namespace fm4_static_recomp {
+
+void PressHudTimersToggleKey() { g_hud_toggle_key.store(true, std::memory_order_relaxed); }
+
+// Once per main loop iteration, on the game thread.
+void HudToggleStep(PPCContext& ctx, uint8_t* base, uint32_t stack) {
+  if (!REXCVAR_GET(fm4_hud_timers_toggle)) {
+    g_hud_toggle_key.store(false, std::memory_order_relaxed);
+    return;
+  }
+  const bool driving = input::CurrentInputContext() == input::InputContext::kDriving;
+  bool held = false;
+  if (rex::input::InputSystem* const input_system = rex::input::InputSystem::Live()) {
+    rex::input::X_INPUT_STATE state = {};
+    using rex::X_RESULT;  // X_ERROR_SUCCESS expands to an unqualified cast
+    if (input_system->GetHostPadState(0, &state) == X_ERROR_SUCCESS) {
+      held = (uint16_t(state.gamepad.buttons) & rex::input::X_INPUT_GAMEPAD_RIGHT_THUMB) != 0;
+    }
+  }
+  const bool key = g_hud_toggle_key.exchange(false, std::memory_order_relaxed);
+  const HudTimersToggle::Action action = g_hud_toggle.Update(driving, held, key);
+  const char* const input = key ? "F8" : "right stick";
+  if (action == HudTimersToggle::Action::kHide) {
+    if (g_hud) {
+      CallGuest(ctx, base, stack, kSendUiEvent, {g_hud, hudmod::UiEventHash("HIDE_TIMERS")});
+    }
+    REXLOG_INFO("HUD toggle: Lap time and position hidden ({}, HUD {:08X})", input, g_hud);
+  } else if (action == HudTimersToggle::Action::kShow) {
+    if (HudRebuildReady(base)) {
+      g_hud_rebuild_old = g_hud_screen;
+      g_hud_rebuild = 1;
+      REXLOG_INFO("HUD toggle: Lap time and position shown ({}), rebuilding HUD screen {:08X}",
+                  input, g_hud_screen);
+    } else {
+      REXLOG_WARN("HUD toggle: Lap time and position shown ({}), but the HUD screen cannot be "
+                  "rebuilt yet (screen {:08X}, request {:08X}, slot {:08X}); it shows after "
+                  "the next pause",
+                  input, g_hud_screen, g_hud_create.request, g_hud_slot);
+    }
+  }
+}
+
+}  // namespace fm4_static_recomp
+
 void Fm4MainLoopStep(PPCContext& ctx, uint8_t* base, PPCRegister& r1, PPCRegister& r30,
                      PPCRegister& f31) {
   FM4_HOOK_CENSUS();
+  fm4_static_recomp::HudToggleStep(ctx, base, r1.u32);
   fm4_static_recomp::aispike::Tick(
       base, f31.f64, [&](uint32_t address, uint32_t argument, double f1) {
         return CallGuest(ctx, base, r1.u32, address, {argument, 0}, f1);
@@ -1226,6 +1347,8 @@ void Fm4MainLoopSession(PPCRegister& r11) {
   UpdateThumbnailReadbacks();
   // Every tick, so the values are in place before a race loads its cars.
   ApplyRenderScenarioSettings();
+  // The head motion mod: the cockpit layers after a camera file load, and the F7 window's changes.
+  fm4_static_recomp::headmotion::Tick();
   // No cvar change tells when the presenter starts or stops a temporal upscaler.
   if (g_switches_own_override.load(std::memory_order_relaxed) &&
       ReplayBlur() != g_applied_replay_blur.load(std::memory_order_relaxed)) {
@@ -1249,6 +1372,128 @@ void Fm4RaceMenuSceneDestroyed(PPCRegister& r3) {
   FM4_HOOK_CENSUS();
   fm4_static_recomp::input::GameInputContext().RaceMenuSceneDestroyed(r3.u32);
   REXLOG_INFO("Race menu scene destroyed {:08X}", r3.u32);
+}
+
+// The HUD components' setup's entry (Rev 1 0x82645130): the HUD, for hiding the panel.
+void Fm4HudComponentsSetup(PPCRegister& r3) {
+  FM4_HOOK_CENSUS();
+  g_hud = r3.u32;
+}
+
+// Options/Timers ("Lap time and position") as the HUD components' setup read it (Rev 1): 0 sends
+// HIDE_TIMERS. With the toggle on, the toggle decides.
+void Fm4HudTimersComponent(PPCRegister& r3) {
+  FM4_HOOK_CENSUS();
+  if (REXCVAR_GET(fm4_hud_timers_toggle)) {
+    REXLOG_INFO("HUD toggle: HUD setup, Lap time and position {} (option {})",
+                g_hud_toggle.shown() ? "shown" : "hidden", r3.u32);
+    r3.u64 = g_hud_toggle.SetupValue();
+  }
+}
+
+// The UI system's screen creation (Rev 1 0x829920A8), for the rebuild.
+void Fm4UiCreateScreen(PPCRegister& r3, PPCRegister& r4, PPCRegister& r5, PPCRegister& r6) {
+  FM4_HOOK_CENSUS();
+  const uint8_t* const base = rex::system::kernel_state()->memory()->virtual_membase();
+  g_last_create = {r3.u32, r4.u32, r5.u32, r6.u32,
+                   r4.u32 ? LoadGuestWord(base, r4.u32 + kScreenRequest) : 0};
+}
+
+// The race HUD screen's constructor (Rev 1 0x824BC678): within the creation above.
+void Fm4HudScreenCreated(PPCContext& ctx, uint8_t* base, PPCRegister& r1, PPCRegister& r3) {
+  FM4_HOOK_CENSUS();
+  g_hud_screen = r3.u32;
+  // Keep the screen request alive for a rebuild: the layer releases it after this creation.
+  if (g_last_create.request != g_hud_create.request) {
+    GuestRefCall(ctx, base, r1.u32, g_last_create.request, 4);
+    GuestRefCall(ctx, base, r1.u32, g_hud_create.request, 8);
+  }
+  g_hud_create = g_last_create;
+}
+
+// The layer processor storing the screen it created in its layer node (Rev 1 0x8239ADBC).
+void Fm4UiLayerScreenStored(PPCRegister& r29, PPCRegister& r30, PPCRegister& r31) {
+  FM4_HOOK_CENSUS();
+  if (r29.u32 && r29.u32 == g_hud_screen) {
+    g_hud_slot = r30.u32 + 12;
+    g_hud_layer = r31.u32;
+  }
+}
+
+// The UI update (Rev 1 0x82997298, r31 = the UI manager), before its removal pass: a pending
+// rebuild marks the HUD screen, so the pass removes it as pausing does.
+void Fm4UiBeforeRemovalPass(PPCRegister& r31) {
+  FM4_HOOK_CENSUS();
+  if (g_hud_rebuild != 1) {
+    return;
+  }
+  if (r31.u32 != g_hud_create.manager || g_hud_screen != g_hud_rebuild_old ||
+      !g_hud_create.request) {
+    REXLOG_WARN("HUD toggle: rebuild dropped (manager {:08X}, screen {:08X})", r31.u32,
+                g_hud_screen);
+    g_hud_rebuild = 0;
+    return;
+  }
+  rex::system::kernel_state()->memory()->virtual_membase()[g_hud_rebuild_old + kScreenRemove] = 1;
+  g_hud_rebuild = 2;
+}
+
+// After the removal pass: create the HUD screen again as resuming does, with the request put
+// back; the UI update activates it next, which builds the fresh scene.
+void Fm4UiAfterRemovalPass(PPCContext& ctx, uint8_t* base, PPCRegister& r1, PPCRegister& r31) {
+  FM4_HOOK_CENSUS();
+  (void)r31;
+  if (g_hud_rebuild != 2) {
+    return;
+  }
+  g_hud_rebuild = 0;
+  const UiCreateArgs args = g_hud_create;
+  const uint32_t slot = g_hud_slot;
+  const uint32_t layer = g_hud_layer;
+  const uint32_t pending = LoadGuestWord(base, args.description + kScreenRequest);
+  CallGuest(ctx, base, r1.u32, kSetScreenRequest, {args.description, args.request});
+  const uint32_t screen = CallGuest(ctx, base, r1.u32, kCreateScreen,
+                                    {args.manager, args.description, args.r5, args.r6});
+  CallGuest(ctx, base, r1.u32, kSetScreenRequest, {args.description, pending});
+  if (!screen) {
+    REXLOG_ERROR("HUD toggle: the HUD screen {:08X} was removed but not created again",
+                 g_hud_rebuild_old);
+    return;
+  }
+  StoreGuestWord(base + slot, screen);
+  const uint32_t id = uint32_t(base[screen + kScreenId]) << 8 | base[screen + kScreenId + 1];
+  CallGuest(ctx, base, r1.u32, kNotifyLayerScreen, {layer, id, 0});
+  g_hud_slot = slot;
+  g_hud_layer = layer;
+  REXLOG_INFO("HUD toggle: HUD screen {:08X} rebuilt as {:08X}", g_hud_rebuild_old, screen);
+}
+
+// The game's three pad reads (Rev 1): while the toggle is on and the player drives, the right
+// stick's click is the toggle's, not the game's.
+void MaskToggleButton(uint32_t state, uint32_t result) {
+  if (result != 0 || !REXCVAR_GET(fm4_hud_timers_toggle) ||
+      fm4_static_recomp::input::CurrentInputContext() !=
+          fm4_static_recomp::input::InputContext::kDriving) {
+    return;
+  }
+  // X_INPUT_STATE: packet number, then the gamepad's big-endian buttons word.
+  uint8_t* const buttons = rex::system::kernel_state()->memory()->virtual_membase() + state + 4;
+  buttons[1] &= uint8_t(~rex::input::X_INPUT_GAMEPAD_RIGHT_THUMB);
+}
+
+void Fm4PadReadA(PPCRegister& r1, PPCRegister& r3) {
+  FM4_HOOK_CENSUS();
+  MaskToggleButton(r1.u32 + 80, r3.u32);
+}
+
+void Fm4PadReadB(PPCRegister& r1, PPCRegister& r3) {
+  FM4_HOOK_CENSUS();
+  MaskToggleButton(r1.u32 + 144, r3.u32);
+}
+
+void Fm4PadReadC(PPCRegister& r1, PPCRegister& r3) {
+  FM4_HOOK_CENSUS();
+  MaskToggleButton(r1.u32 + 80, r3.u32);
 }
 
 namespace {
@@ -1305,6 +1550,166 @@ void Fm4QuickRaceTrackQuery(PPCRegister& r4) {
     REXLOG_INFO("Quick Race laps: track select shows {}", laps);
   }
   r4.u64 = address;
+}
+
+// Tonemap controls (Rev 1): the block the tonemap constant setter reads (tonemap_adjust.h)
+// gets fm4_exposure_offset and the fm4_tonemap_override diagnostics at the setter's entry and
+// is put back at its return, so the game's own values never change. Its luminance keys and
+// exposures come from the track's ToneMapAdaptiveExposure (or ToneMapCockpitExposure in the
+// cockpit view); the exposure offset shifts every exposure, so the game's auto-exposure adapts
+// as before and lands that many stops brighter or darker.
+namespace {
+
+using fm4_static_recomp::TonemapBlock;
+
+TonemapBlock LoadTonemapBlock(const uint8_t* guest) {
+  TonemapBlock block;
+  for (size_t i = 0; i < block.size(); ++i) {
+    block[i] = std::bit_cast<float>(LoadGuestWord(guest + 4 * i));
+  }
+  return block;
+}
+
+void StoreTonemapBlock(uint8_t* guest, const TonemapBlock& block) {
+  for (size_t i = 0; i < block.size(); ++i) {
+    StoreGuestWord(guest + 4 * i, std::bit_cast<uint32_t>(block[i]));
+  }
+}
+
+// fm4_tonemap_override as parsed; nothing when it does not parse (logged once per text).
+std::vector<fm4_static_recomp::TonemapOverride> TonemapOverrides() {
+  static std::mutex mutex;
+  static std::string parsed_text;
+  static std::vector<fm4_static_recomp::TonemapOverride> overrides;
+  const std::string text = REXCVAR_GET(fm4_tonemap_override);
+  const std::lock_guard lock(mutex);
+  if (text != parsed_text) {
+    parsed_text = text;
+    const auto parsed = fm4_static_recomp::ParseTonemapOverrides(text);
+    overrides = parsed.value_or(std::vector<fm4_static_recomp::TonemapOverride>{});
+    if (!parsed) {
+      REXLOG_WARN("Tonemap: fm4_tonemap_override '{}' ignored: expected <index 0-19>=<value>,...",
+                  text);
+    } else if (!overrides.empty()) {
+      REXLOG_INFO("Tonemap: fm4_tonemap_override sets {} floats: {}", overrides.size(), text);
+    }
+  }
+  return overrides;
+}
+
+// The block as the game made it, per caller, last logged: a caller's block is logged again
+// when it changes (a new track, camera or time of day), at most every two seconds.
+struct TonemapLogState {
+  TonemapBlock block{};
+  TonemapBlock adjusted{};
+  std::chrono::steady_clock::time_point at{};
+};
+
+void LogTonemapBlock(uint32_t caller, const TonemapBlock& game, const TonemapBlock& adjusted,
+                     float exposure_offset, int32_t contrast) {
+  static std::mutex mutex;
+  static std::unordered_map<uint32_t, TonemapLogState> logged;
+  const auto now = std::chrono::steady_clock::now();
+  const std::lock_guard lock(mutex);
+  auto [it, first] = logged.try_emplace(caller);
+  TonemapLogState& state = it->second;
+  // The weight range (floats 16-19) may move every frame; the rest is the track's and the
+  // settings'.
+  const bool same = std::equal(game.begin(), game.begin() + 16, state.block.begin()) &&
+                    std::equal(adjusted.begin(), adjusted.begin() + 16, state.adjusted.begin());
+  if (!first && (same || now - state.at < std::chrono::seconds(2))) {
+    return;
+  }
+  state.block = game;
+  state.adjusted = adjusted;
+  state.at = now;
+  REXLOG_INFO("Tonemap block from {:08X}: {}", caller,
+              fm4_static_recomp::FormatTonemapBlock(game));
+  if (adjusted != game) {
+    REXLOG_INFO("Tonemap block from {:08X} adjusted (exposure offset {:+.1f} stops, contrast "
+                "{:+d} %): {}",
+                caller, exposure_offset, contrast, fm4_static_recomp::FormatTonemapBlock(adjusted));
+  }
+}
+
+void LogTonemapSettings(float exposure_offset, int32_t contrast) {
+  static std::atomic<float> logged_exposure{0.0f};
+  static std::atomic<int32_t> logged_contrast{0};
+  if (logged_exposure.exchange(exposure_offset, std::memory_order_relaxed) != exposure_offset) {
+    REXLOG_INFO("Tonemap: exposure offset {:+.1f} stops", exposure_offset);
+  }
+  if (logged_contrast.exchange(contrast, std::memory_order_relaxed) != contrast) {
+    REXLOG_INFO("Tonemap: contrast {:+d} %", contrast);
+  }
+}
+
+// The block at the setter's entry and the game's copy of it, for its return. The setter calls
+// no guest code that reaches it again.
+thread_local uint32_t g_tonemap_block = 0;
+thread_local TonemapBlock g_tonemap_saved{};
+
+}  // namespace
+
+void Fm4TonemapConstants(PPCContext& ctx, uint8_t* base, PPCRegister& r4) {
+  FM4_HOOK_CENSUS();
+  g_tonemap_block = 0;
+  if (!r4.u32) {
+    return;
+  }
+  uint8_t* const guest = base + r4.u32;
+  const TonemapBlock game = LoadTonemapBlock(guest);
+  const float exposure_offset =
+      fm4_static_recomp::ExposureOffsetStops(REXCVAR_GET(fm4_exposure_offset));
+  const int32_t contrast = std::clamp(REXCVAR_GET(fm4_contrast_offset),
+                                      -fm4_static_recomp::kContrastLimitPercent,
+                                      fm4_static_recomp::kContrastLimitPercent);
+  LogTonemapSettings(exposure_offset, contrast);
+  TonemapBlock adjusted = game;
+  const bool changed = !fm4_static_recomp::tonemapdebug::ComparingWithGame() &&
+                       fm4_static_recomp::AdjustTonemapBlock(adjusted, exposure_offset, contrast,
+                                                             TonemapOverrides());
+  LogTonemapBlock(uint32_t(ctx.lr), game, adjusted, exposure_offset, contrast);
+  fm4_static_recomp::tonemapdebug::NoteTonemapBlock(uint32_t(ctx.lr), game, adjusted);
+  if (!changed) {
+    return;
+  }
+  g_tonemap_saved = game;
+  g_tonemap_block = r4.u32;
+  StoreTonemapBlock(guest, adjusted);
+}
+
+void Fm4TonemapConstantsDone(PPCRegister& r31) {
+  FM4_HOOK_CENSUS();
+  if (!g_tonemap_block || r31.u32 != g_tonemap_block) {
+    return;
+  }
+  StoreTonemapBlock(rex::system::kernel_state()->memory()->virtual_membase() + g_tonemap_block,
+                    g_tonemap_saved);
+  g_tonemap_block = 0;
+}
+
+// The head motion mod (Rev 1): the camera physics loader (sub_82690708) picks its file
+// (r31), then parses each section it finds (r3 = the section's layer vector, r7 = its index).
+void Fm4CameraPhysicsFile(PPCRegister& r31) {
+  FM4_HOOK_CENSUS();
+  fm4_static_recomp::headmotion::NoteCameraPhysicsFile(r31.u32);
+}
+
+void Fm4CameraPhysicsSection(PPCRegister& r3, PPCRegister& r7) {
+  FM4_HOOK_CENSUS();
+  fm4_static_recomp::headmotion::NoteCameraPhysicsSection(r3.u32, r7.u32);
+}
+
+void Fm4CameraPhysicsSectionDone() {
+  FM4_HOOK_CENSUS();
+  fm4_static_recomp::headmotion::NoteCameraPhysicsSectionDone();
+}
+
+// The layer evaluator (sub_82345D10) has summed a camera's layer outputs (r31 = the camera's
+// layer vector, the sums after it) and is about to clamp them.
+void Fm4CameraPhysicsSummed(PPCRegister& r31) {
+  FM4_HOOK_CENSUS();
+  fm4_static_recomp::headmotion::OnCameraPhysicsSummed(r31.u32);
 }
 
 bool Fm4SkipVblankCallback() {
