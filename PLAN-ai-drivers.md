@@ -416,3 +416,21 @@ If R3 fails, stop and report: blocking stays aggression-only, and letting by sta
   - `fm4_ai_steering` (Mods page: AI BLOCKING AND LETTING BY), `fm4_ai_steering_max`, and
     `fm4_ai_steering_test` for scripted checks. Log lines start `AI steering:`; `]` shows `<1.2m`/`>1.2m`.
   - Scripted races: 40 to 70 moves each, no extra contacts (SPIKE-ai-emotes.md, E6). Not yet raced by hand.
+
+## Tuning round (2026-12-09)
+
+Done in a110e98:
+
+- **Blocking and letting by** more often: defend chance 0.3 + 0.5 x confidence, decided 1 s into a chase, every 7 s; back down below confidence 0.65. Rookies (sloppiness 0.9) and timid drivers aim late, overshoot and wobble.
+- **Stress** builds faster (pressed 0.06/s, contact 0.3) and decays slowly (0.02/s). Over 0.6 the driver says it is stressed (`stress` lines, every 30 s at most). From stress 0.25, each braking point can go wrong (chance 0.45 x stress², x intensity): late (60%, runs up to 3 m wide for 1.6 s, `mistake.late`) or early (pace x0.72 for 1.3 s, `mistake.early`). Log: `AI mistakes:`.
+- **Rivals** come from rivalry points: clean pass 1, dirty pass 1.6, contact 0.6, 0.07/s within 15 m; 4 points makes a rival, points fade 0.012/s. A driver 1.5 points ahead of the quieter rival takes its spot (`rival.takeover`). Never more than 2. A rival gets torque x1.2 to x1.9 as the gap to the player grows from 1 to 8 s, and aggression 1 near the player. Remembered rivals start at 4.5 points. Log: `AI rivals:`.
+- **Corner learning:** drivers within 90 m behind the player, through a stretch (1/400 of a lap, turning) the player took 3% faster within 6 s, gain 0.8% pace (x their learning rate 0.7 to 1.3 by temperament), up to 5%, and say so (`learn`). Log: `AI learning:`.
+- **Career only:** a race whose laps came from the Quick Race setup loads and saves nothing and starts at reputation 0.
+- **Pause:** cars that stop stepping but still exist are paused, not finished: the debug view keeps its last frame, marked PAUSED; the race resumes after.
+- **Intensity sliders** in the debug view (x0 to x3 per behaviour), logged when let go.
+- **Lines:** PG-13 additions with censored swearing; every gesture has words.
+- **Bubbles:** a speech box with the driver's name, emoji and words, trimmed in the car's colour; a rival's has a jagged double frame and a RIVAL tab with a dagger. Feed rows use the car's colour, rivals a white double frame and a dagger.
+
+Not done: the car's real paint colour. Nothing known links a car to its paint; until that is found, each driver gets a stable colour from their name (`FallbackColor`).
+
+Frame rate: the 47 fps seen with the overlay was a 60 Hz display (`fm4_frame_rate lowered to 60`), not the overlay. The mod's update costs ~0.02 ms a tick; the perf lines now include the overlay's draw time.
