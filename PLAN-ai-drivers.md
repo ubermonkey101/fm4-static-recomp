@@ -158,3 +158,33 @@ source and licence as the first 13:
     within 12 m after being 40 m away, at most once every 30 s.
   - 28 unit tests pass. In a scripted race all 11 drivers got temperaments, covering all five.
   - Not yet seen on screen in a race.
+- **A4 and A5 done (2026-12-08).**
+  - **Memory file:** `ai-drivers.txt` beside the profile's user folder. With the launcher that is
+    `data\profiles\<profile>\ai-drivers.txt`. It is plain text and `Paddock` reads and writes it.
+  - **What is saved per driver name:**
+    - grudge and respect (×0.6 and ×0.8 into the next race)
+    - rivalry: each race it fades ×0.7, then the rams and dirty passes from that race are added;
+      a rival from 2 up
+    - races, results against the player, and whether the player beat them last time
+  - **When it is saved:** when the race ends (leaving it, or restarting), if the player drove
+    for 60 s or more.
+  - **On the next race:** a driver whose name matches carries their grudge and respect in.
+    - Rivals flare up when near, whatever their temperament.
+    - The fiercest rival greets the player at the start ("You again.", or "Revenge time." if the
+      player beat them).
+    - A rival the player beat comes back with aggression 1 and less room. It gets more speed
+      once R1 finds a lever.
+  - **Reputation:** every clean pass +2, ram -3, hard ram -6, dirty pass -8, whether or not a
+    reply was shown. It is saved during the race (at most every 10 s) and at the end.
+  - **The meter:** a panel above the feed with REPUTATION, the label in its colour, the latest
+    change, and a shaded scale from DIRTY to CLEAN with a marker. It shows for 6 s at the start
+    and 4 s after each change.
+  - **Checked in the game:**
+    - A race saved 11 drivers.
+    - After a restart all 11 were remembered.
+    - A saved reputation of -22 showed as ROUGH at the start.
+
+    32 unit tests pass.
+  - **Concern:** Quick Race draws its field from a large pool of drivers, so a rival seldom
+    comes back, except after a restart. Bringing rivals back would need writing a rival's name
+    into a driver on the grid. That is not tried yet.

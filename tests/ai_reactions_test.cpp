@@ -6,6 +6,7 @@
 #include <string>
 #include <vector>
 
+#include "ai_paddock.h"
 #include "ai_reactions_logic.h"
 
 using namespace fm4_static_recomp::aireactions;
@@ -605,4 +606,110 @@ TEST_CASE("Grudges fade, and an old one flares up when the player is near again"
   REQUIRE(plain.OnContact(ram, order, TwoCars(0.0f, 5.0f)));
   REQUIRE_FALSE(plain.OnNear(35.0, order, TwoCars(0.0f, 80.0f)));
   REQUIRE_FALSE(plain.OnNear(40.0, order, TwoCars(0.0f, 8.0f)));
+}
+
+TEST_CASE("Reputation moves with the player's conduct", "[ai_reactions]") {
+  Reputation reputation;
+  REQUIRE(Reputation::Label(reputation.score()) == "FAIR");
+  REQUIRE(reputation.Apply(Conduct::kCleanPass) == 2.0f);
+  REQUIRE(reputation.Apply(Conduct::kDirtyPass) == -8.0f);
+  REQUIRE(Reputation::Label(reputation.score()) == "ROUGH");
+  for (int i = 0; i < 40; ++i) {
+    reputation.Apply(Conduct::kHardRam);
+  }
+  REQUIRE(reputation.score() == -100.0f);
+  REQUIRE(Reputation::Label(reputation.score()) == "DIRTY");
+  REQUIRE(Reputation::Label(40.0f) == "CLEAN");
+
+  // The Director reports every ram and pass, said or not.
+  RaceOrder order;
+  const auto cars = TwoCars(0.0f, 5.0f);
+  order.Update(0.0, cars);
+  Director director;
+  director.Reset(2);
+  Contact hard{0, 1, 10.0, 10.3, 25.0f, 20, 0, 8.0f};
+  director.OnContact(hard, order, cars);
+  hard.start = hard.end = 11.0;
+  REQUIRE_FALSE(director.OnContact(hard, order, cars));  // in the cooldown: not said
+  const auto conduct = director.TakeConduct();
+  REQUIRE(conduct.size() == 2);
+  REQUIRE(conduct[1].conduct == Conduct::kHardRam);
+  REQUIRE(director.TakeConduct().empty());
+  REQUIRE(director.Wrongs(1) == 2);
+}
+
+TEST_CASE("The reputation meter shows at the start and after a change", "[ai_reactions]") {
+  ReputationMeter meter;
+  REQUIRE_FALSE(meter.Visible(0.0));
+  meter.ShowStart(10.0, 12.0f);
+  REQUIRE(meter.Visible(10.1));
+  REQUIRE(meter.Visible(10.1)->alpha < 1.0f);  // fading in
+  REQUIRE(meter.Visible(12.0)->alpha == 1.0f);
+  REQUIRE(meter.Visible(12.0)->change == 0.0f);
+  REQUIRE_FALSE(meter.Visible(16.1));
+  meter.ShowChange(20.0, 4.0f, -8.0f);
+  REQUIRE(meter.Visible(21.0)->change == -8.0f);
+  REQUIRE(meter.Visible(21.0)->score == 4.0f);
+  REQUIRE_FALSE(meter.Visible(24.1));
+}
+
+TEST_CASE("Drivers remember the player between races", "[ai_reactions]") {
+  Paddock paddock;
+  paddock.reputation = -12.5f;
+  paddock.Record({{"M. Collins", 2.0f, 0.0f, 3, true}, {"R. Reich", 0.0f, 3.0f, 0, false},
+                  {"", 1.0f, 0.0f, 1, true}});
+  REQUIRE(paddock.races == 1);
+  REQUIRE(paddock.drivers.size() == 2);
+  const DriverRecord* collins = paddock.Find("M. Collins");
+  REQUIRE(collins);
+  REQUIRE(std::abs(collins->grudge - 1.2f) < 1e-4f);
+  REQUIRE(collins->rivalry == 3.0f);
+  REQUIRE(paddock.Rival(*collins));
+  REQUIRE(collins->beaten_last);
+  REQUIRE(collins->player_ahead == 1);
+  REQUIRE_FALSE(paddock.Rival(*paddock.Find("R. Reich")));
+
+  // Through the file and back.
+  const Paddock loaded = Paddock::Parse(paddock.Serialize());
+  REQUIRE(loaded.reputation == -12.5f);
+  REQUIRE(loaded.races == 1);
+  REQUIRE(*loaded.Find("M. Collins") == DriverRecord{1.2f, 0.0f, 3.0f, 1, 1, 0, true});
+  REQUIRE(loaded.Find("R. Reich")->player_behind == 1);
+
+  // A clean race later: the rivalry fades.
+  Paddock later = loaded;
+  later.Record({{"M. Collins", 0.0f, 1.0f, 0, false}});
+  REQUIRE(std::abs(later.Find("M. Collins")->rivalry - 2.1f) < 1e-4f);
+  later.Record({{"M. Collins", 0.0f, 1.0f, 0, false}});
+  REQUIRE_FALSE(later.Rival(*later.Find("M. Collins")));
+  REQUIRE_FALSE(later.Find("M. Collins")->beaten_last);
+
+  // Broken lines are skipped.
+  const Paddock odd = Paddock::Parse("garbage\nreputation|x\ndriver||grudge=1\ndriver|A|races=2\r\n");
+  REQUIRE(odd.reputation == 0.0f);
+  REQUIRE(odd.drivers.size() == 1);
+  REQUIRE(odd.Find("A")->races == 2);
+}
+
+TEST_CASE("A rival greets the player, and comes back sharper after losing", "[ai_reactions]") {
+  RaceOrder order;
+  const auto cars = TwoCars(0.0f, 5.0f);
+  order.Update(0.0, cars);
+  Director director;
+  director.Reset(2);
+  REQUIRE_FALSE(director.OnStart(0.0, order));  // no rivals
+  director.Remember(1, 0.0, 1.2f, 0.0f, 3.0f, true, true);
+  REQUIRE(director.GrudgeAt(1, 1.0) == 1);
+  const auto hello = director.OnStart(1.0, order);
+  REQUIRE(hello);
+  REQUIRE(hello->cause == Cause::kRivalGreeting);
+  REQUIRE(hello->emoji == Emoji::kSmirk);  // out for revenge
+
+  const DriveSettings improved = Combine(ImprovedRivalSettings(), SettingsFor(Mood::kNormal));
+  REQUIRE(improved.aggression == 1.0f);
+  // A mood still has its say over the driver's own settings.
+  const DriveSettings sorry = Combine(ImprovedRivalSettings(), SettingsFor(Mood::kSorry));
+  REQUIRE(sorry.aggression == 0.0f);
+  REQUIRE(sorry.pace < 1.0f);
+  REQUIRE(Combine(DriveSettings{}, SettingsFor(Mood::kNormal)) == DriveSettings{});
 }

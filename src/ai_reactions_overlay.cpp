@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <format>
 #include <cstdint>
 #include <filesystem>
 #include <map>
@@ -22,6 +23,7 @@
 #include <rex/ui/imgui_dialog.h>
 #include <rex/ui/immediate_drawer.h>
 
+#include "ai_paddock.h"
 #include "ai_reactions.h"
 #include "twemoji_images.h"
 #include "ui/hostui/glyph_atlas.h"
@@ -116,6 +118,7 @@ class ReactionsOverlay final : public rex::ui::ImGuiDialog {
     retired_.clear();
     DrawFloating(io, font, draw);
     DrawFeed(io, font, draw);
+    DrawReputation(io, font, draw);
   }
 
  private:
@@ -299,6 +302,92 @@ class ReactionsOverlay final : public rex::ui::ImGuiDialog {
       }
       y += row + gap;
     }
+  }
+
+  // The player's reputation: a small panel over the feed, a bar from dirty to clean.
+  void DrawReputation(ImGuiIO& io, ImFont* font, ImDrawList* draw) {
+    const std::optional<ReputationShown> shown = VisibleReputation();
+    if (!shown) {
+      return;
+    }
+    const float scale = io.DisplaySize.y / 1080.0f;
+    const auto alpha = [&](float a) { return int(255.0f * a * shown->alpha); };
+    const std::string_view label_view = Reputation::Label(shown->score);
+    const std::string label(label_view);
+    const std::string title = "REPUTATION";
+    const std::string change =
+        shown->change == 0.0f ? std::string() : std::format("{:+.0f}", shown->change);
+    const ImU32 color = label_view == "CLEAN"   ? IM_COL32(90, 205, 95, alpha(1.0f))
+                        : label_view == "FAIR"  ? IM_COL32(250, 200, 30, alpha(1.0f))
+                        : label_view == "ROUGH" ? IM_COL32(240, 130, 40, alpha(1.0f))
+                                                : IM_COL32(225, 55, 50, alpha(1.0f));
+    Text* const label_face_small = TextFor(Face::kMedium, 20.0f * scale);
+    Text* const label_face_big = TextFor(Face::kCondensed, 32.0f * scale);
+    const bool game_fonts = label_face_small && label_face_big;
+    if (game_fonts) {
+      Prepare(*label_face_small, title);
+      Prepare(*label_face_big, label + change + " ");
+    }
+    const float pad = 10.0f * scale;
+    const float width = 300.0f * scale;
+    const float height = 62.0f * scale;
+    const float x = io.DisplaySize.x * 0.02f;
+    const float y = io.DisplaySize.y * 0.30f - height - 10.0f * scale;
+    draw->AddRectFilled({x, y}, {x + width, y + height}, IM_COL32(10, 12, 16, alpha(0.62f)),
+                        6.0f * scale);
+    const float baseline = y + 32.0f * scale;
+    const auto text = [&](Text* face, float size, const std::string& string, float left,
+                          ImU32 text_color) {
+      if (game_fonts) {
+        return DrawGameText(draw, *face, string, left, baseline, text_color);
+      }
+      draw->AddText(font, size, {left, baseline - size * 0.8f}, text_color, string.c_str());
+      return font->CalcTextSizeA(size, 1e9f, 0.0f, string.c_str()).x;
+    };
+    text(label_face_small, 20.0f * scale, title, x + pad, IM_COL32(200, 200, 200, alpha(0.9f)));
+    // The label and the latest change at the right.
+    const auto measure = [&](Text* face, float size, const std::string& string) {
+      return game_fonts ? face->atlas->Measure(hostui::DecodeUtf8(string))
+                        : font->CalcTextSizeA(size, 1e9f, 0.0f, string.c_str()).x;
+    };
+    const float change_width = change.empty() ? 0.0f : measure(label_face_big, 32.0f * scale, change);
+    float right = x + width - pad;
+    if (!change.empty()) {
+      text(label_face_big, 32.0f * scale, change, right - change_width,
+           shown->change > 0 ? IM_COL32(90, 205, 95, alpha(1.0f))
+                             : IM_COL32(225, 55, 50, alpha(1.0f)));
+      right -= change_width + 8.0f * scale;
+    }
+    text(label_face_big, 32.0f * scale, label, right - measure(label_face_big, 32.0f * scale, label), color);
+    // The bar: dirty at the left, clean at the right, the middle marked.
+    const float bar_left = x + pad;
+    const float bar_right = x + width - pad;
+    const float bar_top = y + height - 18.0f * scale;
+    const float bar_bottom = bar_top + 8.0f * scale;
+    const float middle = (bar_left + bar_right) * 0.5f;
+    const float at = middle + (bar_right - bar_left) * 0.5f *
+                                  std::clamp(shown->score / 100.0f, -1.0f, 1.0f);
+    // The four ranges, shaded: DIRTY, ROUGH, FAIR, CLEAN.
+    const auto bar_x = [&](float score) {
+      return middle + (bar_right - bar_left) * 0.5f * (score / 100.0f);
+    };
+    const struct {
+      float from, to;
+      int r, g, b;
+    } ranges[] = {{-100, -40, 225, 55, 50},
+                  {-40, 0, 240, 130, 40},
+                  {0, 40, 250, 200, 30},
+                  {40, 100, 90, 205, 95}};
+    for (const auto& range : ranges) {
+      draw->AddRectFilled({bar_x(range.from), bar_top}, {bar_x(range.to), bar_bottom},
+                          IM_COL32(range.r, range.g, range.b, alpha(0.45f)));
+    }
+    draw->AddRectFilled({middle - 1.0f * scale, bar_top - 3.0f * scale},
+                        {middle + 1.0f * scale, bar_bottom + 3.0f * scale},
+                        IM_COL32(230, 230, 230, alpha(0.8f)));
+    draw->AddCircleFilled({at, (bar_top + bar_bottom) * 0.5f}, 7.0f * scale,
+                          IM_COL32(10, 12, 16, alpha(0.9f)));
+    draw->AddCircleFilled({at, (bar_top + bar_bottom) * 0.5f}, 5.0f * scale, color);
   }
 
   std::array<std::unique_ptr<rex::ui::ImmediateTexture>, size_t(Emoji::kCount)> textures_;

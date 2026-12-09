@@ -122,6 +122,9 @@ class Fm4App final : public rex::ReXApp {
         std::make_unique<fm4_static_recomp::config::HostConfig>(config_root / "controls.toml");
     gameplay_config_ =
         std::make_unique<fm4_static_recomp::config::HostConfig>(config_root / "gameplay.toml");
+    // The AI drivers' memory of this player: beside the profile's user folder.
+    fm4_static_recomp::aireactions::SetMemoryFile(paths.user_data_root.parent_path() /
+                                                  "ai-drivers.txt");
   }
 
   void OnPreSetup(rex::RuntimeConfig& config) override {

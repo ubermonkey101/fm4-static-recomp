@@ -6,6 +6,7 @@
 #include <filesystem>
 #include <functional>
 #include <memory>
+#include <optional>
 #include <vector>
 
 #include "ai_reactions_logic.h"
@@ -38,6 +39,10 @@ void NoteCollision(uint32_t a, uint32_t b, float intensity);
 using GuestCall = std::function<uint32_t(uint32_t address, uint32_t argument)>;
 void Tick(uint8_t* base, double step_seconds, const GuestCall& call);
 
+// Where the drivers' memory between races and the player's reputation are kept
+// (ai-drivers.txt). Set once at start-up; without it nothing is remembered.
+void SetMemoryFile(const std::filesystem::path& path);
+
 // --- The overlay (src/ai_reactions_overlay.cpp, UI thread) ---
 // The app shows the overlay when this is called with true and removes it with false, so the
 // UI thread presents on its own only while lines are on screen. Called on the game thread.
@@ -54,6 +59,13 @@ struct FloatingEmote {
   float scale = 1.0f;
 };
 std::vector<FloatingEmote> FloatingEmotes();
+// The reputation meter, when it is on screen.
+struct ReputationShown {
+  float score = 0;
+  float change = 0;
+  float alpha = 1;
+};
+std::optional<ReputationShown> VisibleReputation();
 // `fonts_zip` is the disc's Media/UI/Fonts.zip: the feed is written in the game's own fonts,
 // or in ImGui's if they cannot be read.
 std::unique_ptr<rex::ui::ImGuiDialog> CreateOverlay(rex::ui::ImGuiDrawer* imgui_drawer,

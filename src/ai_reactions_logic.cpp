@@ -87,6 +87,12 @@ constexpr std::string_view kIncident[] = {
 constexpr std::string_view kFlare[] = {
     "You again...", "I haven't forgotten.", "Still owe you one.", "Here we go again.",
     "Oh, it's you."};
+constexpr std::string_view kRivalHello[] = {
+    "You again.", "Round two.", "Remember last time?", "Not you again...",
+    "I've been waiting for this."};
+constexpr std::string_view kRivalRevenge[] = {
+    "Not this time.", "I've been practising.", "Revenge time.", "You got lucky last race.",
+    "Today's my day."};
 constexpr std::string_view kLaugh[] = {
     "Ouch!", "Nice wall.", "That'll buff out.", "Walls aren't brakes!", "Hope that's a rental.",
     "Need a map?"};
@@ -514,7 +520,49 @@ float Director::FadedGrudge(const CarMemory& memory, double time) const {
   return std::max(0.0f, memory.grudge - float(faded));
 }
 
+void Director::Remember(size_t car, double time, float grudge, float respect, float rivalry,
+                        bool rival, bool beaten_last) {
+  if (car == 0 || car >= cars_.size()) {
+    return;
+  }
+  CarMemory& memory = cars_[car];
+  memory.grudge = std::max(0.0f, grudge);
+  memory.last_wrong = time;
+  memory.respect = std::max(0.0f, respect);
+  memory.rivalry = rivalry;
+  memory.rival = rival;
+  memory.beaten_last = beaten_last;
+}
+
+std::optional<Reaction> Director::OnStart(double time, const RaceOrder& order) {
+  if (cars_.size() != order.car_count()) {
+    return std::nullopt;
+  }
+  int fiercest = -1;
+  for (size_t i = 1; i < cars_.size(); ++i) {
+    if (cars_[i].rival && (fiercest < 0 || cars_[i].rivalry > cars_[size_t(fiercest)].rivalry)) {
+      fiercest = int(i);
+    }
+  }
+  if (fiercest < 0) {
+    return std::nullopt;
+  }
+  const CarMemory& memory = cars_[size_t(fiercest)];
+  const bool revenge = memory.beaten_last;
+  return Reply(time, fiercest, order, Cause::kRivalGreeting,
+               revenge ? Emoji::kSmirk : Emoji::kTriumph,
+               Pick(revenge ? std::span<const std::string_view>(kRivalRevenge)
+                            : std::span<const std::string_view>(kRivalHello)),
+               std::format("a rival (rivalry {:.1f}){}", memory.rivalry,
+                           revenge ? ", beaten by the player last race" : ""));
+}
+
+float Director::GrudgeValue(size_t car, double time) const {
+  return car < cars_.size() ? FadedGrudge(cars_[car], time) : 0.0f;
+}
+
 void Director::Wrong(CarMemory& memory, double time, float amount) {
+  ++memory.wrongs;
   memory.grudge = FadedGrudge(memory, time) + amount * memory.personality.grudge_gain;
   memory.last_wrong = time;
 }
@@ -608,6 +656,7 @@ std::optional<Reaction> Director::OnContact(const Contact& contact, const RaceOr
   ++memory.hits;
   Wrong(memory, time);
   memory.last_player_hit = time;
+  conduct_.push_back({time, ai, severity == 2 ? Conduct::kHardRam : Conduct::kRam});
   const int grudge = int(std::lround(memory.grudge));
   if (severity == 2) {
     if (memory.hits >= 3) {
@@ -643,6 +692,7 @@ std::optional<Reaction> Director::OnOvertake(const Overtake& overtake, const Rac
     CarMemory& memory = cars_[ai];
     if (time - memory.last_player_hit <= options_.dirty_pass_window) {
       Wrong(memory, time);
+      conduct_.push_back({time, ai, Conduct::kDirtyPass});
       return Reply(time, ai, order, Cause::kDirtyPass, Emoji::kRage, Pick(kDirty),
                    std::format("player passed it right after hitting it (grudge {})",
                                int(std::lround(memory.grudge))),
@@ -654,6 +704,7 @@ std::optional<Reaction> Director::OnOvertake(const Overtake& overtake, const Rac
                    std::format("player passed it (grudge {})", grudge));
     }
     memory.respect += memory.personality.respect_gain;
+    conduct_.push_back({time, ai, Conduct::kCleanPass});
     return Reply(time, ai, order, Cause::kCleanPass,
                  memory.replies % 2 ? Emoji::kClap : Emoji::kThumbsUp,
                  Say(memory, Cause::kCleanPass, kClean),
@@ -688,7 +739,7 @@ std::optional<Reaction> Director::OnNear(double time, const RaceOrder& order,
     } else if (distance >= options_.flare_far) {
       memory.close_by = false;
     }
-    if (reply || was_near || !memory.close_by || !memory.personality.flares ||
+    if (reply || was_near || !memory.close_by || !(memory.personality.flares || memory.rival) ||
         time - memory.last_flare < options_.flare_gap ||
         time - memory.last_player_hit < options_.flare_gap) {
       continue;
@@ -923,6 +974,26 @@ std::string_view MoodName(Mood mood) {
       return "fired up";
   }
   return "?";
+}
+
+DriveSettings ImprovedRivalSettings() {
+  DriveSettings settings;
+  settings.aggression = 1.0f;
+  settings.clearance = 0.05f;
+  return settings;
+}
+
+DriveSettings Combine(const DriveSettings& base, const DriveSettings& mood) {
+  DriveSettings out = base;
+  out.pace = base.pace * mood.pace;
+  if (mood.aggression) {
+    out.aggression = mood.aggression;
+  }
+  if (mood.clearance) {
+    out.clearance = mood.clearance;
+  }
+  out.boost = base.boost || mood.boost;
+  return out;
 }
 
 DriveSettings SettingsFor(Mood mood) {

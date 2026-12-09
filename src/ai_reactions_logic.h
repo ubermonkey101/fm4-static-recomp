@@ -182,6 +182,15 @@ enum class Cause : uint8_t {
   kWallLaugh,        // the player hit a wall near it
   kRacingIncident,   // a hit both drove into: no one's fault
   kFlareUp,          // an old grudge, the player near again
+  kRivalGreeting,    // a rival from earlier races, at the start
+};
+
+// What the player did, for their reputation: every one, replied to or not.
+enum class Conduct : uint8_t { kCleanPass, kRam, kHardRam, kDirtyPass, kGiveBack, kFairFight };
+struct ConductEvent {
+  double time = 0;
+  int car = -1;
+  Conduct conduct = Conduct::kCleanPass;
 };
 
 // --- Personalities --------------------------------------------------------------------------
@@ -267,6 +276,19 @@ class Director {
   void SetPersonality(size_t car, const Personality& personality);
   const Personality& PersonalityOfCar(size_t car) const;
 
+  // What this driver brings from earlier races (Paddock): a rival flares up like a hothead.
+  // `beaten_last`: the player finished ahead of them last time.
+  void Remember(size_t car, double time, float grudge, float respect, float rivalry, bool rival,
+                bool beaten_last);
+  // At the start: the fiercest rival says hello.
+  std::optional<Reaction> OnStart(double time, const RaceOrder& order);
+  // The player's conduct since the last call.
+  std::vector<ConductEvent> TakeConduct() { return std::exchange(conduct_, {}); }
+  // The grudge, unrounded, faded by `time`.
+  float GrudgeValue(size_t car, double time) const;
+  // Rams and dirty passes by the player this race.
+  int Wrongs(size_t car) const { return car < cars_.size() ? cars_[car].wrongs : 0; }
+
   // How much this car holds against the player, as it was after the last wrong.
   int Grudge(size_t car) const;
   // The same, faded by `time`.
@@ -287,6 +309,10 @@ class Director {
     uint32_t replies = 0;
     bool close_by = false;          // the player close by (OnNear)
     double last_flare = -1e9;
+    int wrongs = 0;
+    float rivalry = 0;
+    bool rival = false;
+    bool beaten_last = false;
   };
 
   float FadedGrudge(const CarMemory& memory, double time) const;
@@ -309,6 +335,7 @@ class Director {
   double last_wall_laugh_ = -1e9;
   std::mt19937 random_;
   std::map<const std::string_view*, size_t> last_pick_;
+  std::vector<ConductEvent> conduct_;
 };
 
 // --- How many replies are shown -------------------------------------------------------------
@@ -478,6 +505,12 @@ std::string_view MoodName(Mood mood);
 // What to change in the driver (SPIKE-ai-emotes.md, phase 3: braking and cornering are read
 // live and can only slow a car; aggression and car clearance shape passing; the boost fields
 // are the game's own catch-up for cars behind).
+struct DriveSettings;
+// A rival the player beat last race comes back sharper.
+DriveSettings ImprovedRivalSettings();
+// `mood`'s changes over a driver's own `base`.
+DriveSettings Combine(const DriveSettings& base, const DriveSettings& mood);
+
 struct DriveSettings {
   float pace = 1.0f;                // a factor on braking and cornering skill
   std::optional<float> aggression;  // 0 to 1; nothing keeps the game's

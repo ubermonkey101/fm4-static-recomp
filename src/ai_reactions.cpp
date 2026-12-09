@@ -2,6 +2,8 @@
 // BSD 3-Clause License: see LICENSE in the repository root.
 #include "ai_reactions.h"
 
+#include "ai_paddock.h"
+
 #ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
 #endif
@@ -13,6 +15,8 @@
 #include <cmath>
 #include <cstring>
 #include <format>
+#include <fstream>
+#include <sstream>
 #include <map>
 #include <optional>
 #include <mutex>
@@ -128,7 +132,8 @@ struct Driver {
   float pace[4] = {};
   float boost[4] = {};
   float aggression = 0, clearance = 0;
-  Mood applied = Mood::kNormal;
+  DriveSettings base;     // the driver's own: an improved rival's
+  DriveSettings applied;  // what is in the game now, over the game's values
 };
 
 // The game thread's.
@@ -152,6 +157,7 @@ struct Race {
   Moods moods;
   std::vector<std::optional<Driver>> drivers;  // by car index
   std::vector<std::string> names;              // by car index, empty until found
+  std::vector<bool> improved;                  // by car index: a rival the player beat last race
   uint64_t name_cursor = 0;                    // the name search, 0 once it is done
 };
 Race g_race;
@@ -462,20 +468,24 @@ void LinkDrivers(const uint8_t* base) {
     }
     driver.aggression = Float(base, driver.passing + kPassingAggression);
     driver.clearance = Float(base, driver.passing + kPassingClearance);
-    g_race.drivers[size_t(it - g_race.ai_cars.begin())] = driver;
+    const size_t index = size_t(it - g_race.ai_cars.begin());
+    if (index < g_race.improved.size() && g_race.improved[index]) {
+      driver.base = ImprovedRivalSettings();
+    }
+    g_race.drivers[index] = driver;
     ++linked;
   }
   REXLOG_INFO("AI reactions: behaviour: {} of {} AI drivers found ({} configured drivers seen)",
               linked, g_race.ai_cars.size() - 1, metas.size());
 }
 
-void ApplyMood(uint8_t* base, const GuestCall& call, size_t car, Mood mood) {
+void ApplySettings(uint8_t* base, const GuestCall& call, size_t car,
+                   const DriveSettings& settings) {
   auto& slot = g_race.drivers[car];
   if (!slot || !DriverValid(base, *slot)) {
     return;
   }
   Driver& driver = *slot;
-  const DriveSettings settings = SettingsFor(mood);
   for (size_t i = 0; i < 4; ++i) {
     StoreFloat(base, driver.config + kSkill + kPaceFields[i], driver.pace[i] * settings.pace);
     StoreFloat(base, driver.config + kSkill + kBoostFields[i],
@@ -489,7 +499,7 @@ void ApplyMood(uint8_t* base, const GuestCall& call, size_t car, Mood mood) {
   if (reblend && call) {
     call(kAggressionBlend, driver.passing);
   }
-  driver.applied = mood;
+  driver.applied = settings;
 }
 
 void UpdateMoods(uint8_t* base, const GuestCall& call) {
@@ -498,18 +508,19 @@ void UpdateMoods(uint8_t* base, const GuestCall& call) {
       continue;
     }
     const Mood mood = g_race.moods.Get(car, g_clock);
-    if (mood == g_race.drivers[car]->applied) {
+    const DriveSettings settings = Combine(g_race.drivers[car]->base, SettingsFor(mood));
+    if (settings == g_race.drivers[car]->applied) {
       continue;
     }
-    const DriveSettings settings = SettingsFor(mood);
-    REXLOG_INFO("AI reactions: t={:.2f} P{} (#{}) {}: pace x{:.2f}, aggression {}, clearance {}, "
+    REXLOG_INFO("AI reactions: t={:.2f} P{} (#{}) {}{}: pace x{:.2f}, aggression {}, clearance {}, "
                 "boost {}",
                 g_clock - g_race.started, g_race.order.Position(car), car, MoodName(mood),
+                g_race.drivers[car]->base == DriveSettings{} ? "" : " (improved rival)",
                 settings.pace,
                 settings.aggression ? std::format("{:.2f}", *settings.aggression) : "game's",
                 settings.clearance ? std::format("{:.1f} m", *settings.clearance) : "game's",
                 settings.boost ? "on" : "off");
-    ApplyMood(base, call, car, mood);
+    ApplySettings(base, call, car, settings);
     const Driver& driver = *g_race.drivers[car];
     REXLOG_INFO("AI reactions:   #{} now: braking max {:.3f} (was {:.3f}), aggression {:.2f}, "
                 "clearance {:.2f}, boost level {:.0f}{}",
@@ -517,7 +528,7 @@ void UpdateMoods(uint8_t* base, const GuestCall& call) {
                 Float(base, driver.passing + kPassingAggression),
                 Float(base, driver.passing + kPassingClearance),
                 Float(base, driver.config + kSkill + kBoostFields[3]),
-                driver.applied == mood ? "" : " (not applied: the driver went away)");
+                driver.applied == settings ? "" : " (not applied: the driver went away)");
   }
 }
 
@@ -525,8 +536,8 @@ void UpdateMoods(uint8_t* base, const GuestCall& call) {
 void RestoreDrivers(uint8_t* base, const GuestCall& call) {
   size_t restored = 0;
   for (size_t car = 1; car < g_race.drivers.size(); ++car) {
-    if (g_race.drivers[car] && g_race.drivers[car]->applied != Mood::kNormal) {
-      ApplyMood(base, call, car, Mood::kNormal);
+    if (g_race.drivers[car] && g_race.drivers[car]->applied != DriveSettings{}) {
+      ApplySettings(base, call, car, DriveSettings{});
       ++restored;
     }
   }
@@ -534,6 +545,138 @@ void RestoreDrivers(uint8_t* base, const GuestCall& call) {
     REXLOG_INFO("AI reactions: behaviour: {} drivers back to normal", restored);
   }
   g_race.drivers.clear();
+}
+
+// --- What drivers remember between races, and the player's reputation ---
+
+std::filesystem::path g_memory_path;  // set at start-up
+bool g_memory_loaded = false;
+Paddock g_paddock;
+Reputation g_reputation;
+ReputationMeter g_meter;  // under g_feed_mutex
+double g_reputation_saved_at = 0;  // g_clock
+bool g_reputation_unsaved = false;
+
+void LoadMemory() {
+  if (g_memory_loaded) {
+    return;
+  }
+  g_memory_loaded = true;
+  if (g_memory_path.empty()) {
+    REXLOG_INFO("AI reactions: no memory file; drivers forget between races");
+    return;
+  }
+  std::ifstream file(g_memory_path, std::ios::binary);
+  if (!file) {
+    REXLOG_INFO("AI reactions: no driver memory yet ({})", g_memory_path.string());
+    return;
+  }
+  std::stringstream text;
+  text << file.rdbuf();
+  g_paddock = Paddock::Parse(text.str());
+  g_reputation.set_score(g_paddock.reputation);
+  size_t rivals = 0;
+  for (const auto& [name, record] : g_paddock.drivers) {
+    rivals += g_paddock.Rival(record) ? 1 : 0;
+  }
+  REXLOG_INFO("AI reactions: driver memory loaded from {}: {} races, {} drivers, {} rivals, "
+              "reputation {:.1f} ({})",
+              g_memory_path.string(), g_paddock.races, g_paddock.drivers.size(), rivals,
+              g_reputation.score(), Reputation::Label(g_reputation.score()));
+}
+
+void SaveMemory() {
+  if (g_memory_path.empty()) {
+    return;
+  }
+  g_paddock.reputation = g_reputation.score();
+  const std::filesystem::path temp = g_memory_path.string() + ".tmp";
+  {
+    std::ofstream file(temp, std::ios::binary | std::ios::trunc);
+    file << g_paddock.Serialize();
+    if (!file) {
+      REXLOG_ERROR("AI reactions: cannot write {}", temp.string());
+      return;
+    }
+  }
+  std::error_code error;
+  std::filesystem::rename(temp, g_memory_path, error);
+  if (error) {
+    REXLOG_ERROR("AI reactions: cannot replace {}: {}", g_memory_path.string(), error.message());
+    return;
+  }
+  REXLOG_INFO("AI reactions: driver memory saved ({} races, {} drivers, reputation {:.1f})",
+              g_paddock.races, g_paddock.drivers.size(), g_paddock.reputation);
+}
+
+// A named driver's memory of the player, into this race.
+void RememberDriver(size_t car, const std::string& name) {
+  LoadMemory();
+  const DriverRecord* record = g_paddock.Find(name);
+  if (!record) {
+    return;
+  }
+  const bool rival = g_paddock.Rival(*record);
+  g_race.director.Remember(car, g_clock, record->grudge, record->respect, record->rivalry, rival,
+                           record->beaten_last);
+  if (car < g_race.improved.size()) {
+    g_race.improved[car] = rival && record->beaten_last;
+  }
+  REXLOG_INFO("AI reactions: #{} {} remembers the player: grudge {:.1f}, respect {:.1f}, "
+              "rivalry {:.1f}{}{}, {} races (player ahead in {})",
+              car, name, record->grudge, record->respect, record->rivalry,
+              rival ? " (a rival)" : "", rival && record->beaten_last ? ", back sharper" : "",
+              record->races, record->player_ahead);
+}
+
+// The player's conduct into their reputation.
+void UpdateReputation() {
+  for (const ConductEvent& event : g_race.director.TakeConduct()) {
+    const float change = g_reputation.Apply(event.conduct);
+    REXLOG_INFO("AI reactions: t={:.2f} reputation {:+.0f} to {:.1f} ({}) for #{}",
+                event.time - g_race.started, change, g_reputation.score(),
+                Reputation::Label(g_reputation.score()), event.car);
+    if (change != 0.0f) {
+      g_reputation_unsaved = true;
+      const std::lock_guard lock(g_feed_mutex);
+      g_meter.ShowChange(WallSeconds(), g_reputation.score(), change);
+    }
+  }
+  // Kept during the race too, in case the game is closed before it ends.
+  if (g_reputation_unsaved && g_clock - g_reputation_saved_at >= 10.0) {
+    g_reputation_unsaved = false;
+    g_reputation_saved_at = g_clock;
+    SaveMemory();
+  }
+}
+
+// At the end of a race the player drove in: what each driver takes into the next.
+void RecordRace() {
+  if (!g_race.racing) {
+    return;
+  }
+  UpdateReputation();
+  constexpr double kMinimumSeconds = 60.0;
+  const double driven = g_clock - g_race.set_off;
+  if (driven >= kMinimumSeconds) {
+    std::vector<Paddock::Result> results;
+    for (size_t i = 1; i < g_race.names.size() && i < g_race.cars.size(); ++i) {
+      if (g_race.names[i].empty()) {
+        continue;
+      }
+      results.push_back({g_race.names[i], g_race.director.GrudgeValue(i, g_clock),
+                         g_race.director.Respect(i), g_race.director.Wrongs(i),
+                         g_race.order.Position(0) < g_race.order.Position(i)});
+    }
+    g_paddock.Record(results);
+    REXLOG_INFO("AI reactions: race recorded for {} drivers after {:.0f} s (player P{})",
+                results.size(), driven, g_race.order.Position(0));
+  } else {
+    REXLOG_INFO("AI reactions: race too short to remember ({:.0f} s); reputation kept",
+                driven);
+  }
+  g_reputation_unsaved = false;
+  SaveMemory();
 }
 
 // One CPlayer's name and the car it drives, if `at` is one.
@@ -567,6 +710,7 @@ void ReadPlayer(const uint8_t* base, uint32_t at) {
         if (i > 0) {
           g_race.director.SetPersonality(i, personality);
           g_race.moods.SetPersonality(i, personality);
+          RememberDriver(i, name);
         }
         REXLOG_INFO("AI reactions: car #{} is driven by \"{}\" (CPlayer {:08X}){}", i, name, at,
                     i > 0 ? std::format(", a {} (confidence {:.2f})",
@@ -631,7 +775,9 @@ void StartRace(std::vector<uint32_t> ai_cars, std::vector<uint32_t> dynamics) {
   g_race.moods.Reset(g_race.ai_cars.size());
   g_race.drivers.clear();
   g_race.names.assign(g_race.ai_cars.size(), std::string());
+  g_race.improved.assign(g_race.ai_cars.size(), false);
   g_gate.Reset();
+  LoadMemory();
   g_race.name_cursor = 0x10000;
   ResetCamera();
   std::map<uint32_t, int> index;
@@ -653,6 +799,10 @@ void StartRace(std::vector<uint32_t> ai_cars, std::vector<uint32_t> dynamics) {
 
 void StopRace(uint8_t* base, const GuestCall& call, const char* why) {
   RestoreDrivers(base, call);
+  if (!g_race.cars.empty()) {
+    RecordRace();
+  }
+  g_race.racing = false;
   if (!g_race.ai_cars.empty()) {
     REXLOG_INFO("AI reactions: race over ({}) after {:.1f} s", why, g_clock - g_race.started);
   }
@@ -660,6 +810,7 @@ void StopRace(uint8_t* base, const GuestCall& call, const char* why) {
   g_race.dynamics.clear();
   g_race.cars.clear();
   g_race.names.clear();
+  g_race.improved.clear();
   g_race.name_cursor = 0;
   {
     const std::lock_guard lock(g_feed_mutex);
@@ -870,7 +1021,7 @@ void Tick(uint8_t* base, double step_seconds, const GuestCall& call) {
   {
     const std::lock_guard lock(g_feed_mutex);
     overlay_needed = g_feed.Active(WallSeconds()) || g_bubbles.Active(WallSeconds()) ||
-                     !g_floating.empty();
+                     !g_floating.empty() || g_meter.Visible(WallSeconds()).has_value();
   }
   if (overlay_needed) {
     ShowOverlay(true);
@@ -930,7 +1081,15 @@ void Tick(uint8_t* base, double step_seconds, const GuestCall& call) {
     if (REXCVAR_GET(fm4_ai_reactions_behaviour)) {
       LinkDrivers(base);
     }
-    REXLOG_INFO("AI reactions: t={:.2f} the player set off", g_clock - g_race.started);
+    REXLOG_INFO("AI reactions: t={:.2f} the player set off (reputation {:.1f}, {})",
+                g_clock - g_race.started, g_reputation.score(),
+                Reputation::Label(g_reputation.score()));
+    {
+      const std::lock_guard lock(g_feed_mutex);
+      g_meter.ShowStart(WallSeconds(), g_reputation.score());
+    }
+    ShowOverlay(true);
+    React(g_race.director.OnStart(g_clock, g_race.order));
   }
 
   std::vector<ContactSample> samples;
@@ -967,6 +1126,7 @@ void Tick(uint8_t* base, double step_seconds, const GuestCall& call) {
     React(g_race.director.OnOvertake(overtake, g_race.order));
   }
   React(g_race.director.OnNear(g_clock, g_race.order, g_race.cars));
+  UpdateReputation();
   if (REXCVAR_GET(fm4_ai_reactions_behaviour)) {
     const std::string test = REXCVAR_GET(fm4_ai_reactions_behaviour_test);
     if (!test.empty() && !g_race.mood_test_done && g_clock - g_race.set_off >= 5.0) {
@@ -995,6 +1155,17 @@ void SetOverlayHost(std::function<void(bool show)> host) {
   const std::lock_guard lock(g_feed_mutex);
   g_overlay_host = std::move(host);
   g_overlay_shown = false;
+}
+
+void SetMemoryFile(const std::filesystem::path& path) { g_memory_path = path; }
+
+std::optional<ReputationShown> VisibleReputation() {
+  const std::lock_guard lock(g_feed_mutex);
+  const auto view = g_meter.Visible(WallSeconds());
+  if (!view) {
+    return std::nullopt;
+  }
+  return ReputationShown{view->score, view->change, view->alpha};
 }
 
 std::vector<FeedLine> VisibleLines() {
