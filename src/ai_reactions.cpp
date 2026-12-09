@@ -2,6 +2,7 @@
 // BSD 3-Clause License: see LICENSE in the repository root.
 #include "ai_reactions.h"
 
+#include "ai_field.h"
 #include "ai_paddock.h"
 #include "ai_pressure.h"
 #include "ai_racecraft.h"
@@ -37,6 +38,12 @@ REXCVAR_DEFINE_BOOL(fm4_ai_reactions_log, false, "Forza Motorsport 4",
                     "position, lap progress)");
 REXCVAR_DEFINE_BOOL(fm4_ai_reactions_overhead, true, "Forza Motorsport 4",
                     "AI reactions: also show each reply's emoji over the car that said it");
+REXCVAR_DEFINE_BOOL(fm4_ai_reactions_field, true, "Forza Motorsport 4",
+                    "AI reactions: show big moments between AI drivers near you (a hard hit, a "
+                    "payback pass), at most one every 30 s");
+REXCVAR_DEFINE_BOOL(fm4_ai_reactions_radio, true, "Forza Motorsport 4",
+                    "AI reactions: now and then a driver near you talks on the radio (every "
+                    "45-90 s, only when nothing else is showing)");
 REXCVAR_DEFINE_BOOL(fm4_ai_reactions_behaviour, false, "Forza Motorsport 4",
                     "AI reactions: drivers also drive differently for a while after a reply "
                     "(drop back after hitting you, let a clean pass stand, the catch-up boost "
@@ -167,6 +174,9 @@ struct Race {
   Nerves nerves;
   Racecraft craft;
   std::vector<DriveSettings> pack;             // by car: the pack's answer to the reputation
+  Field field;
+  Radio radio;
+  std::mt19937 field_random{std::random_device{}()};
   uint64_t name_cursor = 0;                    // the name search, 0 once it is done
 };
 Race g_race;
@@ -527,6 +537,13 @@ void UpdateMoods(uint8_t* base, const GuestCall& call) {
     }
     // Later ones win: defending gives way to nerves, nerves to a blue flag, all to the mood.
     DriveSettings settings = own;
+    const int chased = g_race.proximity.Chasing(car);
+    const bool after = chased > 0 && g_race.field.Grudge(car, size_t(chased), g_clock) >= 2.0f;
+    if (after) {
+      DriveSettings hunt;
+      hunt.aggression = 1.0f;
+      settings = Combine(settings, hunt);
+    }
     if (craft == Craft::kDefend) {
       settings = Combine(settings, SettingsFor(craft));
     }
@@ -538,12 +555,13 @@ void UpdateMoods(uint8_t* base, const GuestCall& call) {
     if (settings == g_race.drivers[car]->applied) {
       continue;
     }
-    REXLOG_INFO("AI reactions: t={:.2f} P{} (#{}) {}, {}{}{}{}{}: pace x{:.2f}, aggression {}, "
+    REXLOG_INFO("AI reactions: t={:.2f} P{} (#{}) {}, {}{}{}{}{}{}: pace x{:.2f}, aggression {}, "
                 "clearance {}, boost {}",
                 g_clock - g_race.started, g_race.order.Position(car), car, MoodName(mood),
                 NerveName(nerve), sloppy ? ", sloppy" : "",
                 craft != Craft::kNone ? std::format(", {}", CraftName(craft)) : std::string(),
                 pack == DriveSettings{} ? "" : ", pack",
+                after ? std::format(", after #{}", chased) : std::string(),
                 g_race.drivers[car]->base == DriveSettings{} ? "" : " (improved rival)",
                 settings.pace,
                 settings.aggression ? std::format("{:.2f}", *settings.aggression) : "game's",
@@ -811,6 +829,7 @@ void StartRace(std::vector<uint32_t> ai_cars, std::vector<uint32_t> dynamics) {
   g_race.fatigue.Reset(g_race.ai_cars.size());
   g_race.nerves.Reset(g_race.ai_cars.size());
   g_race.craft.Reset(g_race.ai_cars.size());
+  g_race.field.Reset(g_race.ai_cars.size());
   g_race.drivers.clear();
   g_race.names.assign(g_race.ai_cars.size(), std::string());
   g_race.improved.assign(g_race.ai_cars.size(), false);
@@ -992,6 +1011,100 @@ void LogCars() {
               g_race.skill.Skill());
 }
 
+bool NearPlayer(int car, float metres) {
+  if (car < 0 || size_t(car) >= g_race.cars.size() || g_race.cars.empty()) {
+    return false;
+  }
+  const float dx = g_race.cars[size_t(car)].position.x - g_race.cars[0].position.x;
+  const float dz = g_race.cars[size_t(car)].position.z - g_race.cars[0].position.z;
+  return dx * dx + dz * dz <= metres * metres;
+}
+
+std::string LabelOf(int car) {
+  if (car == 0) {
+    return "you";
+  }
+  const std::string name =
+      car > 0 && size_t(car) < g_race.names.size() ? g_race.names[size_t(car)] : std::string();
+  return DriverLabel(name, g_race.order.Position(size_t(car)));
+}
+
+// A gesture over a car: a bubble, no words. Only near the player, and not often.
+void Gesture(int car, Emoji emoji, std::string_view why) {
+  if (car <= 0 || !NearPlayer(car, 60.0f) || !g_race.field.AdmitGesture(g_clock)) {
+    return;
+  }
+  Reaction reaction;
+  reaction.time = g_clock;
+  reaction.car = car;
+  reaction.position = g_race.order.Position(size_t(car));
+  reaction.cause = Cause::kGesture;
+  reaction.emoji = emoji;
+  REXLOG_INFO("AI reactions: t={:.2f} P{} (#{}) gestures {}: {}", g_clock - g_race.started,
+              reaction.position, car, EmojiName(emoji), why);
+  {
+    const std::lock_guard lock(g_feed_mutex);
+    g_bubbles.Add(WallSeconds(), reaction);
+  }
+  ShowOverlay(true);
+}
+
+// A moment between drivers: grudges and paybacks reach the screen only when big and near the
+// player, at most one every 30 s; fair fights with the player count for the reputation.
+void HandleField(const FieldEvent& event) {
+  REXLOG_INFO("AI reactions: t={:.2f} field: #{} {} #{} (grudge {:.0f})",
+              event.time - g_race.started, event.car, FieldMomentName(event.moment), event.other,
+              event.grudge);
+  if (event.moment == FieldMoment::kFairFight) {
+    if (event.car == 0 || event.other == 0) {
+      React(g_race.director.OnFairFight(g_clock, event.car == 0 ? event.other : event.car,
+                                        g_race.order));
+    } else {
+      Gesture(event.car, Emoji::kThumbsUp, std::format("a fair fight with #{}", event.other));
+    }
+    return;
+  }
+  if (!REXCVAR_GET(fm4_ai_reactions_field) ||
+      !(NearPlayer(event.car, 150.0f) || NearPlayer(event.other, 150.0f)) ||
+      !g_race.field.AdmitShown(g_clock)) {
+    return;
+  }
+  const bool hit = event.moment == FieldMoment::kHardHit;
+  React(g_race.director.Speak(
+      g_clock, event.car, g_race.order, hit ? Cause::kFieldHit : Cause::kFieldPayback,
+      hit ? Emoji::kCursing : Emoji::kSmirk,
+      FieldLine(event.moment, LabelOf(event.other), g_race.field_random),
+      std::format("{} with #{} (grudge {:.0f})", FieldMomentName(event.moment), event.other,
+                  event.grudge),
+      true));
+}
+
+// Now and then a driver near the player talks on the radio, only when nothing else is showing.
+void UpdateRadio() {
+  if (!REXCVAR_GET(fm4_ai_reactions_radio)) {
+    return;
+  }
+  std::vector<RadioContext> contexts(g_race.cars.size());
+  for (size_t car = 1; car < contexts.size(); ++car) {
+    contexts[car].progress = g_race.order.Progress(car);
+    contexts[car].fatigue = g_race.fatigue.Level(car);
+    contexts[car].catching = g_race.proximity.Chasing(car) >= 0;
+    contexts[car].hounded = g_race.proximity.PressedBy(car) >= 0;
+    contexts[car].near_player = NearPlayer(int(car), 80.0f);
+  }
+  const auto call = g_race.radio.Update(g_clock, contexts);
+  if (!call) {
+    return;
+  }
+  if (g_gate.Chance(g_clock, false) < 1.0f) {
+    REXLOG_INFO("AI reactions: t={:.2f} radio from #{} ({}) skipped: something else is showing",
+                g_clock - g_race.started, call->car, RadioTopicName(call->topic));
+    return;
+  }
+  React(g_race.director.Speak(g_clock, call->car, g_race.order, Cause::kRadio, Emoji::kRadio,
+                              call->text, std::format("radio: {}", RadioTopicName(call->topic))));
+}
+
 // Pressure, the player's skill, fatigue and nerves, each frame after the start.
 void UpdatePressure(double step_seconds) {
   g_race.proximity.Update(g_clock, g_race.cars);
@@ -1000,6 +1113,10 @@ void UpdatePressure(double step_seconds) {
     progress[i] = g_race.order.Progress(i);
   }
   g_race.skill.Update(g_clock, progress);
+  for (const FieldEvent& event : g_race.field.Update(g_clock, g_race.proximity, progress)) {
+    HandleField(event);
+  }
+  UpdateRadio();
   g_race.fatigue.Update(g_clock, step_seconds, g_race.proximity);
   for (const int car : g_race.fatigue.TakeNewlySloppy()) {
     REXLOG_INFO("AI reactions: t={:.2f} P{} (#{}) is tired and gets sloppy (fatigue {:.2f})",
@@ -1063,6 +1180,9 @@ void UpdatePressure(double step_seconds) {
                                                           event.against == 0,
                                                           g_reputation.score()))
                     : std::string());
+    if (event.against > 0 && event.craft == Craft::kDefend) {
+      Gesture(event.against, Emoji::kUnamused, std::format("blocked by #{}", event.car));
+    }
     if (event.against != 0 || !REXCVAR_GET(fm4_ai_reactions_behaviour)) {
       continue;
     }
@@ -1210,6 +1330,8 @@ void Tick(uint8_t* base, double step_seconds, const GuestCall& call) {
     g_race.fatigue.Reset(g_race.cars.size());
     g_race.nerves.Reset(g_race.cars.size());
     g_race.craft.Reset(g_race.cars.size());
+    g_race.field.Reset(g_race.cars.size());
+    g_race.radio.Reset(g_clock);
     if (REXCVAR_GET(fm4_ai_reactions_behaviour)) {
       LinkDrivers(base);
     }
@@ -1251,6 +1373,9 @@ void Tick(uint8_t* base, double step_seconds, const GuestCall& call) {
                 contact.closing_speed, contact.aggressor);
     g_race.fatigue.OnContact(contact.a);
     g_race.fatigue.OnContact(contact.b);
+    for (const FieldEvent& event : g_race.field.OnContact(contact)) {
+      HandleField(event);
+    }
     React(g_race.director.OnContact(contact, g_race.order, g_race.cars));
   }
   for (const Overtake& overtake : g_race.order.Update(g_clock, g_race.cars)) {

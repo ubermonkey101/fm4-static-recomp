@@ -45,6 +45,7 @@ set(FM4_HOST_SOURCES
     src/ai_paddock.cpp
     src/ai_pressure.cpp
     src/ai_racecraft.cpp
+    src/ai_field.cpp
     src/car_dirt.cpp
     src/code_image_check.cpp
     src/shadow_map.cpp
@@ -155,6 +156,7 @@ if(FM4_BUILD_TESTS)
         src/ai_paddock.cpp
         src/ai_pressure.cpp
         src/ai_racecraft.cpp
+        src/ai_field.cpp
         src/car_dirt.cpp
         src/audio_gain.cpp
         src/dlc_licenses.cpp

@@ -8,6 +8,7 @@
 
 #include "ai_paddock.h"
 #include "ai_pressure.h"
+#include "ai_field.h"
 #include "ai_racecraft.h"
 #include "ai_reactions_logic.h"
 
@@ -962,4 +963,128 @@ TEST_CASE("Blue flags, defending and the pack", "[ai_reactions]") {
   REQUIRE(defend);
   REQUIRE(defend->emoji == Emoji::kShield);
   REQUIRE(defend->priority);  // the player is always told
+}
+
+TEST_CASE("AI drivers hold grudges against each other and pay them back", "[ai_reactions]") {
+  Field field;
+  field.Reset(4);
+  // Car 2 hits car 1 hard; car 3 bumps car 1 lightly; the player's contacts are not the field's.
+  auto events = field.OnContact({1, 2, 10.0, 10.2, 60.0f, 5, 2, 6.0f});
+  REQUIRE(events.size() == 1);
+  REQUIRE(events[0].moment == FieldMoment::kHardHit);
+  REQUIRE(events[0].car == 1);
+  REQUIRE(events[0].other == 2);
+  REQUIRE(field.Grudge(1, 2, 11.0) == 2.0f);
+  REQUIRE(field.Grudge(2, 1, 11.0) == 0.0f);
+  REQUIRE(field.OnContact({1, 3, 12.0, 12.1, 5.0f, 1, 3, 2.5f}).empty());
+  REQUIRE(field.Grudge(1, 3, 13.0) == 1.0f);
+  REQUIRE(field.OnContact({0, 1, 14.0, 14.1, 80.0f, 5, 0, 9.0f}).empty());
+  REQUIRE(field.Grudge(1, 0, 15.0) == 0.0f);
+  // Shared blame is a racing incident: no grudge.
+  REQUIRE(field.OnContact({2, 3, 15.0, 15.1, 80.0f, 5, 2, 9.0f, 0.8f}).empty());
+  REQUIRE(field.Grudge(3, 2, 16.0) == 0.0f);
+  // Grudges fade a point every 90 s.
+  REQUIRE(field.Grudge(1, 2, 101.0) == 1.0f);
+
+  // Car 1 behind car 2, then past it: a payback, the grudge settled.
+  Proximity proximity;
+  proximity.Reset(4);
+  REQUIRE(field.Update(20.0, proximity, {0.5, 0.40, 0.45, 0.2}).empty());
+  events = field.Update(21.0, proximity, {0.5, 0.47, 0.45, 0.2});
+  REQUIRE(events.size() == 1);
+  REQUIRE(events[0].moment == FieldMoment::kPayback);
+  REQUIRE(events[0].car == 1);
+  REQUIRE(events[0].other == 2);
+  REQUIRE(field.Grudge(1, 2, 22.0) == 0.0f);
+
+  // The stricter gates.
+  REQUIRE(field.AdmitShown(30.0));
+  REQUIRE_FALSE(field.AdmitShown(50.0));
+  REQUIRE(field.AdmitShown(61.0));
+  REQUIRE(field.AdmitGesture(30.0));
+  REQUIRE_FALSE(field.AdmitGesture(33.0));
+
+  std::mt19937 random(1);
+  const std::string line = FieldLine(FieldMoment::kHardHit, "M. Collins", random);
+  REQUIRE(line.find("M. Collins") != std::string::npos);
+}
+
+TEST_CASE("A long clean fight is a fair fight; a touch spoils it", "[ai_reactions]") {
+  for (const bool touch : {false, true}) {
+    Field field;
+    field.Reset(2);
+    Proximity proximity;
+    proximity.Reset(2);
+    std::vector<FieldEvent> events;
+    // The player close behind car 1 for 20 s, then gone.
+    for (int i = 0; i <= 250; ++i) {
+      const double t = i * 0.1;
+      const float behind = t <= 20.0 ? 92.0f : 0.0f;
+      proximity.Update(t, {Car(0, behind, 0, 30), Car(0, 100, 0, 30)});
+      if (touch && i == 50) {
+        field.OnContact({0, 1, t, t, 5.0f, 1, 0, 0.5f});
+      }
+      for (const auto& event : field.Update(t, proximity, {0.5, 0.51})) {
+        events.push_back(event);
+      }
+    }
+    if (touch) {
+      REQUIRE(events.empty());
+    } else {
+      REQUIRE(events.size() == 1);
+      REQUIRE(events[0].moment == FieldMoment::kFairFight);
+      REQUIRE(events[0].car == 1);
+      REQUIRE(events[0].other == 0);
+    }
+  }
+  RaceOrder order;
+  order.Update(0.0, TwoCars(0.0f, 5.0f));
+  Director director;
+  director.Reset(2);
+  const auto fight = director.OnFairFight(30.0, 1, order);
+  REQUIRE(fight);
+  REQUIRE(fight->emoji == Emoji::kHandshake);
+  REQUIRE(director.TakeConduct().back().conduct == Conduct::kFairFight);
+}
+
+TEST_CASE("Radio chatter: now and then, near the player, on topic", "[ai_reactions]") {
+  RadioContext fresh;
+  REQUIRE(Radio::Topics(fresh) == std::vector<RadioTopic>{RadioTopic::kGood});
+  RadioContext busy;
+  busy.progress = 1.5;
+  busy.fatigue = 0.6f;
+  busy.catching = true;
+  const auto topics = Radio::Topics(busy);
+  REQUIRE(std::find(topics.begin(), topics.end(), RadioTopic::kCatching) != topics.end());
+  REQUIRE(std::find(topics.begin(), topics.end(), RadioTopic::kTired) != topics.end());
+  REQUIRE(std::find(topics.begin(), topics.end(), RadioTopic::kTyres) != topics.end());
+  REQUIRE(std::find(topics.begin(), topics.end(), RadioTopic::kGood) == topics.end());
+
+  Radio radio(RadioOptions{}, 7);
+  radio.Reset(0.0);
+  std::vector<RadioContext> cars(4);
+  cars[2].near_player = true;
+  std::vector<double> calls;
+  for (int i = 0; i <= 3000; ++i) {  // 300 s
+    const double t = i * 0.1;
+    if (const auto call = radio.Update(t, cars)) {
+      REQUIRE(call->car == 2);
+      REQUIRE_FALSE(call->text.empty());
+      calls.push_back(t);
+    }
+  }
+  REQUIRE(calls.size() >= 3);
+  REQUIRE(calls.front() >= 25.0);
+  for (size_t i = 1; i < calls.size(); ++i) {
+    REQUIRE(calls[i] - calls[i - 1] >= 45.0);
+  }
+  // Nobody near the player: anyone in the field; nobody at all: silence.
+  Radio anyone(RadioOptions{}, 7);
+  anyone.Reset(0.0);
+  const auto call = anyone.Update(30.0, std::vector<RadioContext>(4));
+  REQUIRE(call);
+  REQUIRE(call->car >= 1);
+  Radio alone(RadioOptions{}, 7);
+  alone.Reset(0.0);
+  REQUIRE_FALSE(alone.Update(30.0, std::vector<RadioContext>(1)));
 }

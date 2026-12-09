@@ -192,6 +192,11 @@ enum class Cause : uint8_t {
   kBlueYield,        // being lapped: lets the player by
   kBlueHold,         // being lapped: makes the player work for it
   kDefend,           // chased by the player: shuts the door
+  kFieldHit,         // another AI driver hit it hard
+  kFieldPayback,     // it got past an AI driver that wronged it
+  kFairFight,        // a long, clean fight with the player
+  kRadio,            // radio chatter
+  kGesture,          // a gesture over the car, no words
 };
 
 // What the player did, for their reputation: every one, replied to or not.
@@ -297,6 +302,14 @@ class Director {
   std::optional<Reaction> OnNerve(double time, int car, Cause cause, const RaceOrder& order);
   // Racecraft against the player (`cause`: kBlueYield, kBlueHold or kDefend).
   std::optional<Reaction> OnCraft(double time, int car, Cause cause, const RaceOrder& order);
+  // Words of the caller's own (the field, the radio), under the usual per-car cooldown.
+  std::optional<Reaction> Speak(double time, int car, const RaceOrder& order, Cause cause,
+                                Emoji emoji, std::string text, std::string why,
+                                bool priority = false) {
+    return Reply(time, car, order, cause, emoji, std::move(text), std::move(why), priority);
+  }
+  // A long, clean fight with the player is over: respect, and the player's reputation.
+  std::optional<Reaction> OnFairFight(double time, int car, const RaceOrder& order);
   // Whether the player owes `car` a place taken by contact.
   bool Owed(size_t car, double time) const {
     return car < cars_.size() && cars_[car].owed && time <= cars_[car].give_back_until;

@@ -601,6 +601,20 @@ std::optional<Reaction> Director::OnNerve(double time, int car, Cause cause,
   }
 }
 
+std::optional<Reaction> Director::OnFairFight(double time, int car, const RaceOrder& order) {
+  if (car <= 0 || size_t(car) >= cars_.size()) {
+    return std::nullopt;
+  }
+  CarMemory& memory = cars_[size_t(car)];
+  memory.respect += memory.personality.respect_gain;
+  conduct_.push_back({time, car, Conduct::kFairFight});
+  constexpr std::string_view kLines[] = {"Good fight.", "Great racing!", "That was fun.",
+                                         "Hard but fair. Respect.", "Proper racing, that."};
+  return Reply(time, car, order, Cause::kFairFight, Emoji::kHandshake, Pick(kLines),
+               std::format("a long, clean fight with the player (respect {:.1f})",
+                           memory.respect));
+}
+
 std::optional<Reaction> Director::OnCraft(double time, int car, Cause cause,
                                           const RaceOrder& order) {
   if (car <= 0 || size_t(car) >= cars_.size()) {

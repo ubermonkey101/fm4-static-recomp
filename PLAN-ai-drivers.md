@@ -261,3 +261,32 @@ source and licence as the first 13:
     - 10 defends, one against the player.
     - A rattled driver's room overrode defending.
     - 38 unit tests pass.
+- **D1–D3 done (2026-12-08), in `src/ai_field.*`.**
+  - **AI vs AI grudges:**
+    - When one AI car hits another, the car that was hit holds a grudge: +2 for a hard hit,
+      +1 for a medium one. Racing incidents with shared blame add nothing.
+    - A point fades every 90 s.
+    - A driver chasing someone it holds 2 or more against races at aggression 1 (logged as
+      "after #n").
+    - Getting past them is a payback and settles it.
+  - **What reaches the screen** (`--fm4_ai_reactions_field`, on by default): hard hits
+    ("M. Collins, are you blind?!" 🤬) and paybacks ("Payback, M. Collins!" 😏), only within
+    150 m of the player and at most one every 30 s.
+  - **Radio** (`--fm4_ai_reactions_radio`, on by default):
+    - Every 45–90 s, starting 25 s in, a driver within 80 m of the player talks. If none is that
+      close, any driver does.
+    - Topics: catching someone, someone behind, tired (fatigue 0.5 or more), tyres and fuel
+      (from the second lap), or all good.
+    - Lowest priority: skipped when anything else showed recently.
+  - **Gestures:** a bubble only, no feed line, within 60 m of the player, at most one every 6 s.
+    - 👍 after a fair fight between two AI drivers: 15 s or more close together without
+      touching.
+    - 😒 from a driver another AI just defended against.
+    - A fair fight with the player instead gives a line ("Good fight." 🤝), respect, and +3
+      reputation.
+  - **Checked in scripted races:**
+    - Radio lines were shown.
+    - The blocked driver's 😒 was shown.
+    - Fair fights between AI drivers were found.
+    - No hard hit between AI cars happened in these races; unit tests cover it.
+    - 41 unit tests pass.
