@@ -31,9 +31,10 @@
 #include <rex/cvar.h>
 #include <rex/logging.h>
 
-REXCVAR_DEFINE_BOOL(fm4_ai_reactions, false, "Forza Motorsport 4",
-                    "AI reactions mod (Rev 1): AI drivers answer your rams and passes with an "
-                    "emoji line at the left of the screen, and remember who rammed them");
+REXCVAR_DEFINE_BOOL(fm4_ai_reactions, true, "Forza Motorsport 4",
+                    "AI reactions mod (Rev 1), on by default: AI drivers answer your rams and "
+                    "passes with an emoji line at the left of the screen, remember you between "
+                    "races, and drive differently; false turns it off");
 REXCVAR_DEFINE_BOOL(fm4_ai_reactions_log, false, "Forza Motorsport 4",
                     "AI reactions: also log every car once a second (position, speed, race "
                     "position, lap progress)");
