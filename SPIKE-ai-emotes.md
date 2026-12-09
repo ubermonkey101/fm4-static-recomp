@@ -256,6 +256,7 @@ Known gaps and follow-ups:
   the game's own fonts from the disc's `Media/UI/Fonts.zip`, the way the host UI does: the
   name in Swiss 721 Bold Condensed, the words in Swiss 721 Medium. If they cannot be read it
   falls back to ImGui's font and logs why. The testing markers still use ImGui's font.
+  Confirmed on real hardware (2026-12-08).
 - No off-track (grass/gravel) reactions; the off-track field is still not found.
 - Rewinds and post-race laps are not special-cased.
 
