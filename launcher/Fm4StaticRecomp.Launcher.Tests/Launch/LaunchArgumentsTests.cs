@@ -21,7 +21,7 @@ public class LaunchArgumentsTests
     [Theory]
     [InlineData("0.3.1", false)]
     [InlineData("0.3.2", true)]
-    public void Custom_music_folders_are_forwarded_only_to_supported_versions(string version, bool supported)
+    public void Only_the_race_music_folder_is_forwarded_and_only_to_supported_versions(string version, bool supported)
     {
         var (layout, profile, settings, temp) = Setup();
         using var _ = temp;
@@ -30,8 +30,25 @@ public class LaunchArgumentsTests
             + "race_music_folder = \"D:/Музыка/Races\"\n");
         settings = LauncherSettings.Load(layout.LauncherToml);
         var args = LaunchArguments.ForPlay(layout, version, profile, settings, new WindowsPlatform());
-        Assert.Equal(supported, args.Contains("--fm4_menu_music_folder=C:/Music/My menu"));
+        Assert.DoesNotContain(args, a => a.StartsWith("--fm4_menu_music_folder"));
         Assert.Equal(supported, args.Contains("--fm4_race_music_folder=D:/Музыка/Races"));
+        Assert.DoesNotContain(args, a => a.StartsWith("--fm4_custom_music_mode"));
+    }
+
+    [Theory]
+    [InlineData(false, null)]
+    [InlineData(true, "--fm4_custom_music_mode=add")]
+    public void Add_mode_is_forwarded_with_a_race_music_folder(bool add, string? expected)
+    {
+        var (layout, profile, settings, temp) = Setup();
+        using var _ = temp;
+        settings.AddCustomMusic = add;
+        var withoutFolder = LaunchArguments.ForPlay(layout, "0.3.3", profile, settings, new WindowsPlatform());
+        Assert.DoesNotContain(withoutFolder, a => a.StartsWith("--fm4_custom_music_mode"));
+        settings.RaceMusicFolder = @"D:\Music\Races";
+        var args = LaunchArguments.ForPlay(layout, "0.3.3", profile, settings, new WindowsPlatform());
+        Assert.Equal(expected is null ? Array.Empty<string>() : new[] { expected },
+            args.Where(a => a.StartsWith("--fm4_custom_music_mode")).ToArray());
     }
 
     [Fact]
@@ -40,12 +57,12 @@ public class LaunchArgumentsTests
         var (layout, profile, settings, temp) = Setup();
         using var _ = temp;
         Directory.CreateDirectory(Path.GetDirectoryName(layout.LauncherToml)!);
-        File.WriteAllText(layout.LauncherToml, "menu_music_folder = \"C:/Music\"\n");
+        File.WriteAllText(layout.LauncherToml, "race_music_folder = \"C:/Music\"\n");
         settings = LauncherSettings.Load(layout.LauncherToml);
-        settings.CommandLineOptions = "--fm4_menu_music_folder=\"\"";
+        settings.CommandLineOptions = "--fm4_race_music_folder=\"\"";
         var args = LaunchArguments.ForPlay(layout, "0.3.2", profile, settings, new WindowsPlatform());
-        Assert.Equal(new[] { "--fm4_menu_music_folder=" }, args.Where(a => a.StartsWith("--fm4_menu_music_folder")).ToArray());
-        Assert.DoesNotContain(args, a => a.StartsWith("--fm4_race_music_folder"));
+        Assert.Equal(new[] { "--fm4_race_music_folder=" }, args.Where(a => a.StartsWith("--fm4_race_music_folder")).ToArray());
+        Assert.DoesNotContain(args, a => a.StartsWith("--fm4_menu_music_folder"));
     }
 
     [Fact]

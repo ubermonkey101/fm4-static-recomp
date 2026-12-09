@@ -61,8 +61,12 @@ public static class LaunchArguments
         if (settings.LightMusicFilter && !Predates(version, new Version(0, 3, 3))) options["fm4_music_filter"] = "light";
         if (!Predates(version, new Version(0, 3, 2)))
         {
-            if (!string.IsNullOrWhiteSpace(settings.MenuMusicFolder)) options["fm4_menu_music_folder"] = settings.MenuMusicFolder;
-            if (!string.IsNullOrWhiteSpace(settings.RaceMusicFolder)) options["fm4_race_music_folder"] = settings.RaceMusicFolder;
+            // The menus keep the original soundtrack: only the race folder is passed on.
+            if (!string.IsNullOrWhiteSpace(settings.RaceMusicFolder))
+            {
+                options["fm4_race_music_folder"] = settings.RaceMusicFolder;
+                if (settings.AddCustomMusic) options["fm4_custom_music_mode"] = "add";
+            }
         }
         // In fullscreen too: Alt+Enter leaves to this size. An older version (GO BACK TO, or while an update
         // builds) starts fullscreen: it takes the window's size for the guest's video mode, and below 1280x720,

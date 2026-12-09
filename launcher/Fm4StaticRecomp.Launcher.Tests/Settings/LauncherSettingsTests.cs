@@ -66,6 +66,23 @@ public class LauncherSettingsTests
     }
 
     [Fact]
+    public void Custom_music_replaces_the_original_by_default_and_add_mode_survives_save()
+    {
+        using var temp = new TempDir();
+        var path = Path.Combine(temp.Path, "launcher.toml");
+        var settings = LauncherSettings.Load(path);
+        Assert.False(settings.AddCustomMusic);
+        settings.AddCustomMusic = true;
+        settings.Save();
+        Assert.Contains("custom_music_mode = \"add\"", File.ReadAllText(path));
+        var loaded = LauncherSettings.Load(path);
+        Assert.True(loaded.AddCustomMusic);
+        loaded.AddCustomMusic = false;
+        loaded.Save();
+        Assert.False(LauncherSettings.Load(path).AddCustomMusic);
+    }
+
+    [Fact]
     public void A_missing_file_gives_the_defaults()
     {
         using var temp = new TempDir();
