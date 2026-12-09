@@ -9,7 +9,8 @@ namespace Fm4StaticRecomp.Launcher;
 
 // Gamepad and Enter: once the launcher is READY, A, Start or Enter starts the game straight away.
 // The D-pad (or left stick) moves the focus, A presses what has the focus once the pad has moved
-// it, and B is Escape (closes a dialog or a drop-down). Dialogs answer to the pad too.
+// it, and B is Escape (closes a dialog or a drop-down) or, with nothing open, quits the launcher.
+// Dialogs answer to the pad too.
 public partial class MainWindow
 {
     // A press that arrives just as a window comes to the front belongs to whatever was in front
@@ -65,8 +66,10 @@ public partial class MainWindow
             case PadButton.A:
                 SendKey(window, focused, Key.Enter);
                 break;
+            // B backs out: an open drop-down or menu closes first; with nothing to close, B on the
+            // main window quits the launcher (closing waits for any setup work to stop, as usual).
             case PadButton.B:
-                SendKey(window, focused, Key.Escape);
+                if (!SendKey(window, focused, Key.Escape) && window == this) Close();
                 break;
             case PadButton.Up or PadButton.Down when focused is ComboBox or ComboBoxItem or MenuItem:
                 SendKey(window, focused, button == PadButton.Up ? Key.Up : Key.Down);
@@ -97,10 +100,13 @@ public partial class MainWindow
     }
 
     // The pad speaks as the keyboard: whatever handles that key on the focused control handles it.
-    private static void SendKey(Window window, IInputElement? focused, Key key)
+    // True when something took the key.
+    private static bool SendKey(Window window, IInputElement? focused, Key key)
     {
         var target = focused as Interactive ?? window;
-        target.RaiseEvent(new KeyEventArgs { RoutedEvent = KeyDownEvent, Key = key, Source = target });
+        var down = new KeyEventArgs { RoutedEvent = KeyDownEvent, Key = key, Source = target };
+        target.RaiseEvent(down);
         target.RaiseEvent(new KeyEventArgs { RoutedEvent = KeyUpEvent, Key = key, Source = target });
+        return down.Handled;
     }
 }
