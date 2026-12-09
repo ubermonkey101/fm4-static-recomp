@@ -106,7 +106,7 @@ constexpr uint32_t kCarPlayer = 0x2D8C;
 constexpr uint32_t kCarPosition = 0x2DB0;
 constexpr uint32_t kNameValueVtable = 0x8200267C;
 constexpr float kNameMatchDistance = 0.5f;  // metres
-constexpr uint64_t kNameSearchBytesPerTick = 16u << 20;
+constexpr uint64_t kNameSearchBytesPerTick = 2u << 20;  // as kSearchBytesPerTick
 
 bool InGuest(uint32_t address, uint32_t size) {
   return address >= 0x10000 && address < 0xE0000000u - size;
@@ -191,7 +191,8 @@ Race g_race;
 constexpr uint64_t kSearchStart = 0x40000000;  // where every camera has been seen
 constexpr uint64_t kSearchFocusEnd = 0x50000000;
 constexpr uint64_t kSearchEnd = 0xC0000000;
-constexpr uint64_t kSearchBytesPerTick = 16u << 20;
+// About 0.4 ms a frame on the game thread while searching (16 MB cost 3-4 ms, a visible fps drop).
+constexpr uint64_t kSearchBytesPerTick = 2u << 20;
 constexpr size_t kMaxCandidates = 32;
 // The camera follows the player: one further away is some other view (a replay, a menu).
 constexpr float kCameraMaxDistance = 80.0f;
@@ -324,11 +325,20 @@ void UpdateCamera(const uint8_t* base, const Vec3& player, float player_speed) {
     }
     ++it;
   }
-  // The one in use: a candidate that moves, the nearest the player.
+  // The one in use: the same one while it still moves (two moving cameras swapped every frame
+  // after a race), else the candidate that moves nearest the player.
   uint32_t best = 0;
   float best_distance = 0;
   std::optional<Camera> best_camera;
+  if (const auto current = g_camera.candidates.find(g_camera.address);
+      current != g_camera.candidates.end() && current->second.changed) {
+    best = current->first;
+    best_camera = ReadCamera(base, best, player);
+  }
   for (const auto& [address, candidate] : g_camera.candidates) {
+    if (best) {
+      break;
+    }
     if (!candidate.changed) {
       continue;
     }

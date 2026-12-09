@@ -362,7 +362,7 @@ Settings CockpitDefaults() {
   s.source[size_t(Source::kSlip)] = 2.56f;
   s.source[size_t(Source::kCollisions)] = 3.01f;
   GroupSettings& muscle = s.group[size_t(Group::kMuscle)];
-  muscle = {1.04f, 1.48f, {-1.75f, 1.65f, 5.0f}, {3.0f, 2.01f, 1.04f}};
+  muscle = {1.04f, 1.48f, {-0.5f, 1.65f, 5.0f}, {3.0f, 2.01f, 1.04f}};
   GroupSettings& brain = s.group[size_t(Group::kBrain)];
   brain = {1.82f, 0.51f, {3.0f, 0.58f, 1.99f}, {0.13f, 0.24f, 0.57f}};
   s.horizon = 0.65f;
