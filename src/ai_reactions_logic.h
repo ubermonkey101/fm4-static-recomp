@@ -6,6 +6,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <map>
+#include <functional>
 #include <optional>
 #include <random>
 #include <span>
@@ -145,6 +146,8 @@ class RaceOrder {
 
   // Laps plus the lap fraction.
   double Progress(size_t car) const { return car < cars_.size() ? cars_[car].progress : 0.0; }
+  // Laps completed since the start line (0 on the first lap).
+  int Laps(size_t car) const { return car < cars_.size() ? cars_[car].laps : 0; }
   // 1 for the leader.
   int Position(size_t car) const;
   size_t car_count() const { return cars_.size(); }
@@ -197,6 +200,10 @@ enum class Cause : uint8_t {
   kFairFight,        // a long, clean fight with the player
   kRadio,            // radio chatter
   kGesture,          // a gesture over the car, no words
+  kShakeItOff,       // high on stress: shakes it off
+  kComingForYou,     // clear road behind the player: charges
+  kNewRival,         // becomes a rival in this race
+  kLetBy,            // scared, the player close behind: moves aside
 };
 
 // What the player did, for their reputation: every one, replied to or not.
@@ -239,9 +246,26 @@ struct Reaction {
   bool priority = false;  // one that matters most (a hard hit, a dirty pass, a third strike)
   int grudge = 0;  // the car's grudge after this
   Emoji emoji = Emoji::kAngry;
+  std::string emoji_code;  // a Twemoji code point from the lines; empty: `emoji`'s
   std::string text;
   std::string why;  // for the log
+  bool to_player = true;  // aimed at the player (in colour); else between others (grey, smaller)
+  bool rival = false;     // said by a rival of the player's
+  // The code point to draw.
+  std::string_view EmojiCode() const;
 };
+
+// Where the words come from (src/ai_lines.cpp): a line for a situation in the voice of a driver
+// with `personality` (a rival of the player's or not), with {n} as `count`. Nothing: the
+// Director's own words.
+struct SpokenLine {
+  std::string emoji;
+  std::string text;
+};
+using LineSource = std::function<std::optional<SpokenLine>(
+    std::string_view situation, const Personality& personality, bool rival, int count)>;
+// The lines' situation for a cause, when the caller names none.
+std::string_view SituationFor(Cause cause);
 
 // Turns contacts and overtakes into AI replies, and remembers who the player has wronged.
 class Director {
@@ -302,12 +326,21 @@ class Director {
   std::optional<Reaction> OnNerve(double time, int car, Cause cause, const RaceOrder& order);
   // Racecraft against the player (`cause`: kBlueYield, kBlueHold or kDefend).
   std::optional<Reaction> OnCraft(double time, int car, Cause cause, const RaceOrder& order);
-  // Words of the caller's own (the field, the radio), under the usual per-car cooldown.
+  // Words of the caller's own (the field, the radio), under the usual per-car cooldown;
+  // `situation` picks lines from the line source when there is one.
   std::optional<Reaction> Speak(double time, int car, const RaceOrder& order, Cause cause,
                                 Emoji emoji, std::string text, std::string why,
-                                bool priority = false) {
-    return Reply(time, car, order, cause, emoji, std::move(text), std::move(why), priority);
+                                bool priority = false, std::string_view situation = {}) {
+    return Reply(time, car, order, cause, emoji, std::move(text), std::move(why), priority,
+                 situation);
   }
+  // Where the words come from; none: the Director's own.
+  void SetLineSource(LineSource source) { lines_ = std::move(source); }
+  // A rival in this race (at most two, src/ai_drama.h): stronger words.
+  void SetRaceRival(size_t car, bool rival) {
+    if (car < cars_.size()) cars_[car].race_rival = rival;
+  }
+  bool RaceRival(size_t car) const { return car < cars_.size() && cars_[car].race_rival; }
   // A long, clean fight with the player is over: respect, and the player's reputation.
   std::optional<Reaction> OnFairFight(double time, int car, const RaceOrder& order);
   // Whether the player owes `car` a place taken by contact.
@@ -348,6 +381,7 @@ class Director {
     bool beaten_last = false;
     double give_back_until = -1e9;  // the player owes this car a place until then
     bool owed = false;
+    bool race_rival = false;
   };
 
   float FadedGrudge(const CarMemory& memory, double time) const;
@@ -359,7 +393,8 @@ class Director {
   int Severity(const Contact& contact) const;
   std::optional<Reaction> Reply(double time, int car, const RaceOrder& order, Cause cause,
                                 Emoji emoji, std::string text, std::string why,
-                                bool priority = false);
+                                bool priority = false, std::string_view situation = {},
+                                int count = 0);
   static const Personality kPlain;
 
   // One of `texts` at random, never the one this list gave last time.
@@ -367,6 +402,7 @@ class Director {
 
   Options options_;
   std::vector<CarMemory> cars_;
+  LineSource lines_;
   double last_wall_laugh_ = -1e9;
   std::mt19937 random_;
   std::map<const std::string_view*, size_t> last_pick_;
@@ -412,6 +448,9 @@ struct FeedLine {
   Emoji emoji = Emoji::kAngry;
   std::string text;
   float alpha = 1.0f;
+  std::string emoji_code;  // the Twemoji code point to draw
+  bool to_player = true;   // false: between others, drawn grey and smaller
+  bool rival = false;
 };
 
 // One AI driver's state for the debug view (the "]" key).
@@ -429,6 +468,11 @@ struct DebugCar {
   int grudge = 0;
   float respect = 0;
   bool rival = false;
+  bool race_rival = false;  // one of this race's (at most two) rivals
+  float stress = 0;
+  bool charging = false;
+  bool boosted = false;     // just shook it off
+  float band = 1;           // the rubber band's pace x torque
   bool improved = false;    // a rival the player beat last race
   bool pack = false;        // near the player, answering their reputation
   int pressed_by = -1;      // the car close behind or alongside, or -1
@@ -533,6 +577,9 @@ struct Bubble {
   Emoji emoji = Emoji::kAngry;
   float alpha = 1.0f;
   float scale = 1.0f;  // pops in a little bigger, then settles
+  std::string emoji_code;
+  bool to_player = true;
+  std::string name;
 };
 
 class Bubbles {
@@ -554,7 +601,14 @@ class Bubbles {
 
  private:
   Options options_;
-  std::map<int, std::pair<double, Emoji>> bubbles_;  // car -> (added, emoji)
+  struct Entry {
+    double added = 0;
+    Emoji emoji = Emoji::kAngry;
+    std::string emoji_code;
+    bool to_player = true;
+    std::string name;
+  };
+  std::map<int, Entry> bubbles_;  // by car
 };
 
 // --- Behaviour (phase 3) ---------------------------------------------------------------------
@@ -581,7 +635,7 @@ struct DriveSettings {
   float pace = 1.0f;                // a factor on braking and cornering skill
   std::optional<float> aggression;  // 0 to 1; nothing keeps the game's
   std::optional<float> clearance;   // metres to other cars; nothing keeps the game's
-  float torque = 1.0f;              // a factor on the car's torque (capped at 2)
+  float torque = 1.0f;              // a factor on the car's torque (capped at 2.5)
   bool operator==(const DriveSettings&) const = default;
 };
 DriveSettings SettingsFor(Mood mood);

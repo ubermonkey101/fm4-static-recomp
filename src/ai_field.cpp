@@ -203,8 +203,47 @@ std::string_view RadioTopicName(RadioTopic topic) {
       return "tired";
     case RadioTopic::kGood:
       return "all good";
+    case RadioTopic::kTeam:
+      return "team";
+    case RadioTopic::kCar:
+      return "car";
+    case RadioTopic::kFans:
+      return "fans";
+    case RadioTopic::kBanter:
+      return "banter";
+    case RadioTopic::kStrategy:
+      return "strategy";
+    case RadioTopic::kLeading:
+      return "leading";
+    case RadioTopic::kLast:
+      return "last";
+    case RadioTopic::kStressed:
+      return "stressed";
+    case RadioTopic::kRival:
+      return "rival";
   }
   return "?";
+}
+
+std::string_view RadioSituation(RadioTopic topic) {
+  switch (topic) {
+    case RadioTopic::kTyres: return "radio.tyres";
+    case RadioTopic::kFuel: return "radio.fuel";
+    case RadioTopic::kCatching: return "radio.catching";
+    case RadioTopic::kHounded: return "radio.hounded";
+    case RadioTopic::kTired: return "radio.tired";
+    case RadioTopic::kGood: return "radio.good";
+    case RadioTopic::kTeam: return "radio.team";
+    case RadioTopic::kCar: return "radio.car";
+    case RadioTopic::kFans: return "radio.fans";
+    case RadioTopic::kBanter: return "radio.banter";
+    case RadioTopic::kStrategy: return "radio.strategy";
+    case RadioTopic::kLeading: return "radio.leading";
+    case RadioTopic::kLast: return "radio.last";
+    case RadioTopic::kStressed: return "radio.stressed";
+    case RadioTopic::kRival: return "radio.rival";
+  }
+  return "radio.good";
 }
 
 Radio::Radio(Options options, uint32_t seed)
@@ -227,8 +266,29 @@ std::vector<RadioTopic> Radio::Topics(const RadioContext& context) {
     topics.push_back(RadioTopic::kTyres);
     topics.push_back(RadioTopic::kFuel);
   }
+  if (context.position == 1) {
+    topics.push_back(RadioTopic::kLeading);
+  }
+  if (context.car_count > 1 && context.position == context.car_count) {
+    topics.push_back(RadioTopic::kLast);
+  }
+  if (context.stress >= 0.5f) {
+    topics.push_back(RadioTopic::kStressed);
+  }
+  if (context.rival) {
+    topics.push_back(RadioTopic::kRival);
+  }
   if (topics.empty()) {
     topics.push_back(RadioTopic::kGood);
+  }
+  // What the race gives counts twice; chatter about anything fills in.
+  const size_t situational = topics.size();
+  for (size_t i = 0; i < situational; ++i) {
+    topics.push_back(topics[i]);
+  }
+  for (const RadioTopic chatter : {RadioTopic::kTeam, RadioTopic::kCar, RadioTopic::kFans,
+                                   RadioTopic::kBanter, RadioTopic::kStrategy}) {
+    topics.push_back(chatter);
   }
   return topics;
 }
@@ -275,6 +335,9 @@ std::optional<RadioCall> Radio::Update(double time, const std::vector<RadioConte
       break;
     case RadioTopic::kGood:
       line = PickFrom(kGoodLines, random_);
+      break;
+    default:
+      line = "Radio check.";  // the lines file has the words (radio.<topic>)
       break;
   }
   return RadioCall{car, topic, std::string(line)};

@@ -172,6 +172,8 @@ class Nerves {
                                  const std::vector<Personality>& personalities, float skill,
                                  float reputation);
   Nerve Current(size_t car, double time) const;
+  // A nerve from elsewhere (focus once stress settles), until `until`.
+  void Set(size_t car, Nerve nerve, double until);
 
   // The weights of each answer to pressure, for tests and the log: focus, fear, nothing, back
   // down.

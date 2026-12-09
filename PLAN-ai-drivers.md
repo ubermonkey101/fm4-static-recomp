@@ -142,7 +142,7 @@ source and licence as the first 13:
 - 😎 focus
 - 🤝 fair fight
 
-## Phase E: the second wish list (2026-12-08, waiting for approval)
+## Phase E: the second wish list (2026-12-08, approved)
 
 From the first play on the launcher build. Steps in order; each ends built, tested and installed.
 
@@ -363,3 +363,37 @@ If R3 fails, stop and report: blocking stays aggression-only, and letting by sta
     game's catch-up boost off.
   - Checked in a race: a locked-in driver went to torque 2.000 and back to 1.000 after 8 s.
   - 42 unit tests pass.
+- **Phase E, E1 to E5 (2026-12-08):**
+  - **E1:** the race ends when the player completes the race's laps. The lap count comes from
+    the quick-race setup hook (`SetRaceLaps`), not from the results screen. Then the drivers go
+    back to the game's settings, the race is recorded, and the feed, bubbles and radio stop
+    until the next race. With no lap count known, the race still ends when the cars stop.
+  - **E2:**
+    - Lines aimed at the player stay in colour.
+    - They show in the feed and also as a bubble over the car when it is on screen. The feed
+      keeps them because the bubble has no words.
+    - Every bubble shows the driver's name.
+    - Lines between AI drivers, and their gestures, are grey and about two thirds the size,
+      both in the feed and over the car.
+    - This race's rivals (at most 2, from earlier races or made during the race by a grudge of 2
+      or a fair fight) carry a red dagger badge over the car all race, and a red name in the
+      feed.
+  - **E3:**
+    - `assets/ai-lines.txt` holds 1,103 lines in 48 situations. Each has `any` lines plus lines
+      for every temperament, the extra-professional, the extra-amateur and (where it fits) rivals.
+    - `LinePicker` weights narrower voices higher and never repeats a line in a race until the
+      situation runs out.
+    - The radio has 15 topics. Team, car, fans, banter and strategy can come up any time;
+      leading, last, stressed and rival come from the race.
+  - **E4:**
+    - Stress: focus when it calms, and shaking it off.
+    - Charge from clear road behind the player.
+    - Stronger rubber band.
+    - Rivals magnified x1.5.
+    - Braver defending.
+    - All of it is logged and shown in the debug view (`str`, `CHARGE`, `band`, `R!`).
+  - **E5:** 143 Twemoji v17.0.3 images are built in. Grey copies are made when they are drawn.
+  - 53 unit tests pass. Not yet checked in a race.
+  - **Still to do:**
+    - R3, then E6 (steering).
+    - The wish list's separate head-motion sliders for forward and back movement.

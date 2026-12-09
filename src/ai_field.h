@@ -97,8 +97,14 @@ std::string FieldLine(FieldMoment moment, std::string_view other, std::mt19937& 
 
 // --- Radio chatter --------------------------------------------------------------------------
 
-enum class RadioTopic : uint8_t { kTyres, kFuel, kCatching, kHounded, kTired, kGood };
+enum class RadioTopic : uint8_t {
+  kTyres, kFuel, kCatching, kHounded, kTired, kGood,
+  // Phase E: chatter any time, and the race as it stands.
+  kTeam, kCar, kFans, kBanter, kStrategy, kLeading, kLast, kStressed, kRival,
+};
 std::string_view RadioTopicName(RadioTopic topic);
+// The lines' situation (assets/ai-lines.txt): radio.<name>.
+std::string_view RadioSituation(RadioTopic topic);
 
 // What a driver might talk about.
 struct RadioContext {
@@ -107,6 +113,10 @@ struct RadioContext {
   bool catching = false;    // close behind someone
   bool hounded = false;     // someone close behind
   bool near_player = false;
+  int position = 0;         // 1 is leading; 0: unknown
+  int car_count = 0;
+  float stress = 0;
+  bool rival = false;       // a rival of the player's
 };
 
 struct RadioCall {

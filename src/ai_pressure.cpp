@@ -309,6 +309,13 @@ std::vector<NerveEvent> Nerves::Update(double time, const Proximity& proximity,
   return events;
 }
 
+void Nerves::Set(size_t car, Nerve nerve, double until) {
+  if (car < cars_.size()) {
+    cars_[car].nerve = nerve;
+    cars_[car].until = until;
+  }
+}
+
 Nerve Nerves::Current(size_t car, double time) const {
   return car < cars_.size() && time < cars_[car].until ? cars_[car].nerve : Nerve::kNone;
 }

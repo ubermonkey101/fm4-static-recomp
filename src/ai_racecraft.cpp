@@ -77,6 +77,10 @@ float Racecraft::DefendChance(const Personality& personality, bool fired_up, boo
   if (fired_up) {
     chance += 0.3f;
   }
+  // The brave block more.
+  if (personality.confidence >= 0.75f) {
+    chance += 0.2f;
+  }
   if (by_player) {
     // A dirty player gets the door shut; a clean one gets a fair chance.
     if (reputation < 0.0f) {
@@ -127,7 +131,8 @@ std::vector<CraftEvent> Racecraft::Update(double time, const Proximity& proximit
     const float chance = DefendChance(personalities[car], fired, by == 0, reputation);
     if (std::uniform_real_distribution<float>(0.0f, 1.0f)(random_) < chance) {
       state.craft = Craft::kDefend;
-      state.until = time + options_.defend_seconds;
+      // The brave hold the door longer: up to half as long again.
+      state.until = time + options_.defend_seconds * (1.0 + 0.5 * personalities[car].confidence);
       events.push_back({time, int(car), by, Craft::kDefend});
     }
   }

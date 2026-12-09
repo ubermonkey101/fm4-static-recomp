@@ -81,26 +81,8 @@ class ReactionsOverlay final : public rex::ui::ImGuiDialog {
       return;
     }
     fonts_ = &LoadGameFonts(fonts_zip);
-    size_t loaded = 0;
-    for (size_t i = 0; i < size_t(Emoji::kCount); ++i) {
-      const std::string_view code_point = EmojiCodePoint(Emoji(i));
-      for (const twemoji::Image& image : twemoji::kImages) {
-        if (image.code_point != code_point) {
-          continue;
-        }
-        int width = 0, height = 0;
-        const std::vector<uint8_t> pixels =
-            rex::ui::DecodeImageRGBA(image.data, image.size, width, height);
-        if (!pixels.empty()) {
-          textures_[i] = immediate_drawer->CreateTexture(
-              uint32_t(width), uint32_t(height), rex::ui::ImmediateTextureFilter::kLinear, false,
-              pixels.data());
-          loaded += textures_[i] ? 1 : 0;
-        }
-      }
-    }
-    REXLOG_INFO("AI reactions: overlay shown ({} of {} emoji images)", loaded,
-                size_t(Emoji::kCount));
+    REXLOG_INFO("AI reactions: overlay shown ({} emoji images built in)",
+                std::size(twemoji::kImages));
   }
 
   ~ReactionsOverlay() override { REXLOG_INFO("AI reactions: overlay hidden"); }
@@ -193,11 +175,70 @@ class ReactionsOverlay final : public rex::ui::ImGuiDialog {
   std::map<std::pair<int, int>, Text> texts_;
   std::vector<std::unique_ptr<rex::ui::ImmediateTexture>> retired_;
 
-  void DrawImage(ImDrawList* draw, Emoji emoji, ImVec2 min, ImVec2 max, int alpha) {
-    if (const auto& texture = textures_[size_t(emoji)]) {
-      const ImTextureID id = ImTextureID(reinterpret_cast<uintptr_t>(texture.get()));
+  // An emoji's texture, made the first time it is drawn; `grey`: desaturated and a little dim.
+  rex::ui::ImmediateTexture* TextureFor(std::string_view code_point, bool grey) {
+    const std::pair<std::string, bool> key(std::string(code_point), grey);
+    if (const auto found = textures_.find(key); found != textures_.end()) {
+      return found->second.get();
+    }
+    std::unique_ptr<rex::ui::ImmediateTexture>& texture = textures_[key];
+    for (const twemoji::Image& image : twemoji::kImages) {
+      if (image.code_point != code_point) {
+        continue;
+      }
+      int width = 0, height = 0;
+      std::vector<uint8_t> pixels = rex::ui::DecodeImageRGBA(image.data, image.size, width, height);
+      if (pixels.empty()) {
+        break;
+      }
+      if (grey) {
+        for (size_t i = 0; i + 3 < pixels.size(); i += 4) {
+          const float luma = 0.299f * pixels[i] + 0.587f * pixels[i + 1] + 0.114f * pixels[i + 2];
+          const uint8_t value = uint8_t(std::clamp(luma * 0.9f + 12.0f, 0.0f, 255.0f));
+          pixels[i] = pixels[i + 1] = pixels[i + 2] = value;
+        }
+      }
+      texture = drawer_->CreateTexture(uint32_t(width), uint32_t(height),
+                                       rex::ui::ImmediateTextureFilter::kLinear, false,
+                                       pixels.data());
+      break;
+    }
+    if (!texture) {
+      REXLOG_WARN("AI reactions: no emoji image for {}", code_point);
+    }
+    return texture.get();
+  }
+
+  void DrawImage(ImDrawList* draw, std::string_view code_point, bool grey, ImVec2 min, ImVec2 max,
+                 int alpha) {
+    if (!drawer_ || code_point.empty()) {
+      return;
+    }
+    if (rex::ui::ImmediateTexture* const texture = TextureFor(code_point, grey)) {
+      const ImTextureID id = ImTextureID(reinterpret_cast<uintptr_t>(texture));
       draw->AddImage(ImTextureRef(id), min, max, {0, 0}, {1, 1}, IM_COL32(255, 255, 255, alpha));
     }
+  }
+
+  static std::string_view CodeOf(const std::string& code, Emoji emoji) {
+    return code.empty() ? EmojiCodePoint(emoji) : std::string_view(code);
+  }
+
+  // A small name tag centred under (x, top).
+  void DrawNameTag(ImDrawList* draw, ImFont* font, const std::string& name, float x, float top,
+                   float size, int alpha, bool grey) {
+    if (name.empty()) {
+      return;
+    }
+    const ImVec2 extent = font->CalcTextSizeA(size, 1e9f, 0.0f, name.c_str());
+    const float pad = size * 0.25f;
+    draw->AddRectFilled({x - extent.x * 0.5f - pad, top},
+                        {x + extent.x * 0.5f + pad, top + extent.y + pad * 0.5f},
+                        grey ? IM_COL32(40, 42, 46, alpha * 3 / 4) : IM_COL32(10, 12, 16, alpha * 3 / 4),
+                        pad);
+    draw->AddText(font, size, {x - extent.x * 0.5f, top + pad * 0.25f},
+                  grey ? IM_COL32(200, 200, 200, alpha) : IM_COL32(250, 200, 30, alpha),
+                  name.c_str());
   }
 
   // Each emote in a round bubble over its car, its tail pointing down at the car.
@@ -220,14 +261,33 @@ class ReactionsOverlay final : public rex::ui::ImGuiDialog {
                       IM_COL32(10, 12, 16, 255), label.c_str());
         continue;
       }
-      const float radius = size * 0.5f;
+      if (emote.rival_marker) {
+        // A rival of the player's: a small red badge with a dagger, high over the car.
+        const float r = std::max(9.0f, size * 0.22f);
+        const float cy = y - size * 0.95f;
+        draw->AddCircleFilled({x, cy}, r, IM_COL32(200, 30, 40, alpha(0.85f)), 24);
+        draw->AddCircle({x, cy}, r, IM_COL32(255, 255, 255, alpha(0.9f)), 24, 1.5f);
+        const float icon = r * 0.72f;
+        DrawImage(draw, emote.emoji_code, false, {x - icon, cy - icon}, {x + icon, cy + icon},
+                  alpha(1.0f));
+        continue;
+      }
+      // Between AI drivers: two thirds the size, grey.
+      const float radius = size * 0.5f * (emote.grey ? 0.67f : 1.0f);
+      const ImU32 fill = emote.grey ? IM_COL32(215, 215, 215, alpha(0.75f))
+                                    : IM_COL32(255, 255, 255, alpha(0.88f));
       // The tail: a triangle under the bubble.
       draw->AddTriangleFilled({x - radius * 0.35f, y + radius * 0.75f},
                               {x + radius * 0.35f, y + radius * 0.75f}, {x, y + radius * 1.35f},
-                              IM_COL32(255, 255, 255, alpha(0.88f)));
-      draw->AddCircleFilled({x, y}, radius, IM_COL32(255, 255, 255, alpha(0.88f)), 40);
+                              fill);
+      draw->AddCircleFilled({x, y}, radius, fill, 40);
       const float icon = radius * 0.78f;
-      DrawImage(draw, emote.emoji, {x - icon, y - icon}, {x + icon, y + icon}, alpha(1.0f));
+      DrawImage(draw, CodeOf(emote.emoji_code, emote.emoji), emote.grey, {x - icon, y - icon},
+                {x + icon, y + icon}, alpha(1.0f));
+      // The driver's name over the bubble.
+      const float tag = std::clamp(radius * 0.55f, 11.0f, 22.0f);
+      DrawNameTag(draw, font, emote.name, x, y - radius - tag * 1.45f, tag, alpha(1.0f),
+                  emote.grey);
     }
   }
 
@@ -307,70 +367,74 @@ class ReactionsOverlay final : public rex::ui::ImGuiDialog {
     if (lines.empty()) {
       return;
     }
-    const float scale = io.DisplaySize.y / 1080.0f;
-    const float icon = 40.0f * scale;
-    const float pad = 8.0f * scale;
-    const float gap = 6.0f * scale;
-    const float row = icon + 2.0f * pad;
-    // The game's fonts: the name in its bold condensed face, the words in its medium one.
-    Text* const label_font = TextFor(Face::kCondensed, 34.0f * scale);
-    Text* const words_font = TextFor(Face::kMedium, 28.0f * scale);
-    const bool game_fonts = label_font && words_font;
-    std::vector<std::string> labels;
-    for (const FeedLine& line : lines) {
-      labels.push_back(DriverLabel(line.name, line.position));
-      if (game_fonts) {
-        Prepare(*label_font, labels.back());
-        Prepare(*words_font, line.text);
-      }
-    }
-    const float text_size = 30.0f * scale;  // ImGui's font
-    const auto measure = [&](Text* text, const std::string& string) {
-      return text ? text->atlas->Measure(hostui::DecodeUtf8(string))
-                  : font->CalcTextSizeA(text_size, 1e9f, 0.0f, string.c_str()).x;
-    };
-    // Where the baseline goes to centre a face's capitals in the row.
-    const auto baseline = [&](Text* text, float top) {
-      if (text) {
-        return top + (row + text->atlas->ascent() * 0.72f) * 0.5f;
-      }
-      return top + (row - font->CalcTextSizeA(text_size, 1e9f, 0.0f, "P").y) * 0.5f;
-    };
     float y = io.DisplaySize.y * 0.30f;
     const float x = io.DisplaySize.x * 0.02f;
-    for (size_t i = 0; i < lines.size(); ++i) {
-      const FeedLine& line = lines[i];
-      const std::string& label = labels[i];
-      const auto alpha = [&](float a) { return int(255.0f * a * line.alpha); };
-      Text* const label_text = game_fonts ? label_font : nullptr;
-      Text* const words_text = game_fonts ? words_font : nullptr;
+    for (const FeedLine& line : lines) {
+      const bool grey = !line.to_player;
+      // Between AI drivers: smaller, dimmer, and grey.
+      const float scale = io.DisplaySize.y / 1080.0f * (grey ? 0.72f : 1.0f);
+      const float icon = 40.0f * scale;
+      const float pad = 8.0f * scale;
+      const float gap = 6.0f * scale;
+      const float row = icon + 2.0f * pad;
+      // The game's fonts: the name in its bold condensed face, the words in its medium one.
+      Text* label_text = TextFor(Face::kCondensed, 34.0f * scale);
+      Text* words_text = TextFor(Face::kMedium, 28.0f * scale);
+      if (!label_text || !words_text) {
+        label_text = words_text = nullptr;
+      }
+      const std::string label = DriverLabel(line.name, line.position);
+      if (label_text) {
+        Prepare(*label_text, label);
+        Prepare(*words_text, line.text);
+      }
+      const float text_size = 30.0f * scale;  // ImGui's font
+      const auto measure = [&](Text* text, const std::string& string) {
+        return text ? text->atlas->Measure(hostui::DecodeUtf8(string))
+                    : font->CalcTextSizeA(text_size, 1e9f, 0.0f, string.c_str()).x;
+      };
+      // Where the baseline goes to centre a face's capitals in the row.
+      const auto baseline = [&](Text* text, float top) {
+        if (text) {
+          return top + (row + text->atlas->ascent() * 0.72f) * 0.5f;
+        }
+        return top + (row - font->CalcTextSizeA(text_size, 1e9f, 0.0f, "P").y) * 0.5f;
+      };
+      const auto alpha = [&](float a) {
+        return int(255.0f * a * line.alpha * (grey ? 0.8f : 1.0f));
+      };
       const float label_width = std::max(measure(label_text, label), text_size * 1.4f);
       const float words_width = measure(words_text, line.text);
       const float width = pad + label_width + pad + icon + pad + words_width + pad * 1.5f;
       draw->AddRectFilled({x, y}, {x + width, y + row}, IM_COL32(10, 12, 16, alpha(0.62f)),
                           6.0f * scale);
-      // The driver's name (or race position), in the game's yellow.
+      // The driver's name (or race position): the game's yellow, red for a rival, grey
+      // between others.
       draw->AddRectFilled({x, y}, {x + pad + label_width + pad * 0.5f, y + row},
-                          IM_COL32(250, 200, 30, alpha(0.9f)), 6.0f * scale,
-                          ImDrawFlags_RoundCornersLeft);
+                          grey         ? IM_COL32(170, 170, 170, alpha(0.9f))
+                          : line.rival ? IM_COL32(215, 45, 50, alpha(0.95f))
+                                       : IM_COL32(250, 200, 30, alpha(0.9f)),
+                          6.0f * scale, ImDrawFlags_RoundCornersLeft);
       const float label_x = x + pad + (label_width - measure(label_text, label)) * 0.5f;
+      const ImU32 label_color = line.rival && !grey ? IM_COL32(255, 255, 255, alpha(1.0f))
+                                                    : IM_COL32(10, 12, 16, alpha(1.0f));
       if (label_text) {
-        DrawGameText(draw, *label_text, label, label_x, baseline(label_text, y),
-                     IM_COL32(10, 12, 16, alpha(1.0f)));
+        DrawGameText(draw, *label_text, label, label_x, baseline(label_text, y), label_color);
       } else {
-        draw->AddText(font, text_size, {label_x, baseline(nullptr, y)},
-                      IM_COL32(10, 12, 16, alpha(1.0f)), label.c_str());
+        draw->AddText(font, text_size, {label_x, baseline(nullptr, y)}, label_color,
+                      label.c_str());
       }
       float cursor = x + pad + label_width + pad;
-      DrawImage(draw, line.emoji, {cursor, y + pad}, {cursor + icon, y + pad + icon},
-                alpha(1.0f));
+      DrawImage(draw, CodeOf(line.emoji_code, line.emoji), grey, {cursor, y + pad},
+                {cursor + icon, y + pad + icon}, alpha(1.0f));
       cursor += icon + pad;
+      const ImU32 words_color =
+          grey ? IM_COL32(190, 190, 190, alpha(1.0f)) : IM_COL32(245, 245, 245, alpha(1.0f));
       if (words_text) {
-        DrawGameText(draw, *words_text, line.text, cursor, baseline(words_text, y),
-                     IM_COL32(245, 245, 245, alpha(1.0f)));
+        DrawGameText(draw, *words_text, line.text, cursor, baseline(words_text, y), words_color);
       } else {
-        draw->AddText(font, text_size, {cursor, baseline(nullptr, y)},
-                      IM_COL32(245, 245, 245, alpha(1.0f)), line.text.c_str());
+        draw->AddText(font, text_size, {cursor, baseline(nullptr, y)}, words_color,
+                      line.text.c_str());
       }
       y += row + gap;
     }
@@ -462,7 +526,7 @@ class ReactionsOverlay final : public rex::ui::ImGuiDialog {
     draw->AddCircleFilled({at, (bar_top + bar_bottom) * 0.5f}, 5.0f * scale, color);
   }
 
-  std::array<std::unique_ptr<rex::ui::ImmediateTexture>, size_t(Emoji::kCount)> textures_;
+  std::map<std::pair<std::string, bool>, std::unique_ptr<rex::ui::ImmediateTexture>> textures_;
 };
 
 }  // namespace

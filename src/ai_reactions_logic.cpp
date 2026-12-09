@@ -496,7 +496,7 @@ std::string Director::Pick(std::span<const std::string_view> texts) {
 
 std::optional<Reaction> Director::Reply(double time, int car, const RaceOrder& order, Cause cause,
                                         Emoji emoji, std::string text, std::string why,
-                                        bool priority) {
+                                        bool priority, std::string_view situation, int count) {
   if (car <= 0 || size_t(car) >= cars_.size()) {
     return std::nullopt;
   }
@@ -516,7 +516,55 @@ std::optional<Reaction> Director::Reply(double time, int car, const RaceOrder& o
   reaction.emoji = emoji;
   reaction.text = std::move(text);
   reaction.why = std::move(why);
+  reaction.rival = memory.race_rival || memory.rival;
+  if (lines_) {
+    const std::string_view key = situation.empty() ? SituationFor(cause) : situation;
+    if (!key.empty()) {
+      if (auto line = lines_(key, memory.personality, reaction.rival, count)) {
+        reaction.emoji_code = std::move(line->emoji);
+        reaction.text = std::move(line->text);
+        reaction.why += std::format(" [{}]", key);
+      }
+    }
+  }
   return reaction;
+}
+
+std::string_view Reaction::EmojiCode() const {
+  return emoji_code.empty() ? EmojiCodePoint(emoji) : std::string_view(emoji_code);
+}
+
+std::string_view SituationFor(Cause cause) {
+  switch (cause) {
+    case Cause::kContact: return "contact";
+    case Cause::kPlayerRammed: return "rammed";
+    case Cause::kAiTouchedPlayer: return "touched";
+    case Cause::kAiHitPlayer: return "hit";
+    case Cause::kCleanPass: return "pass.clean";
+    case Cause::kDirtyPass: return "pass.dirty";
+    case Cause::kGrudgePass: return "pass.grudge";
+    case Cause::kAiPassed: return "passed";
+    case Cause::kPayback: return "payback";
+    case Cause::kWallLaugh: return "wall";
+    case Cause::kRacingIncident: return "incident";
+    case Cause::kFlareUp: return "flare";
+    case Cause::kRivalGreeting: return "start.rival";
+    case Cause::kFocus: return "focus";
+    case Cause::kFear: return "fear";
+    case Cause::kBackDown: return "backdown";
+    case Cause::kLockIn: return "lockin";
+    case Cause::kGiveBack: return "giveback";
+    case Cause::kNoGiveBack: return "nogiveback";
+    case Cause::kBlueYield: return "blue.yield";
+    case Cause::kBlueHold: return "blue.hold";
+    case Cause::kDefend: return "defend";
+    case Cause::kFairFight: return "fairfight";
+    case Cause::kShakeItOff: return "shake";
+    case Cause::kComingForYou: return "charge";
+    case Cause::kNewRival: return "rival.new";
+    case Cause::kLetBy: return "letby";
+    default: return {};  // the field, the radio and gestures name their own
+  }
 }
 
 const Personality Director::kPlain{};
@@ -574,7 +622,8 @@ std::optional<Reaction> Director::OnStart(double time, const RaceOrder& order) {
                Pick(revenge ? std::span<const std::string_view>(kRivalRevenge)
                             : std::span<const std::string_view>(kRivalHello)),
                std::format("a rival (rivalry {:.1f}){}", memory.rivalry,
-                           revenge ? ", beaten by the player last race" : ""));
+                           revenge ? ", beaten by the player last race" : ""),
+               false, revenge ? "start.revenge" : "start.rival");
 }
 
 std::optional<Reaction> Director::OnNerve(double time, int car, Cause cause,
@@ -742,18 +791,18 @@ std::optional<Reaction> Director::OnContact(const Contact& contact, const RaceOr
                    std::vformat(Pick(kCounted), std::make_format_args(memory.hits)),
                    std::format("player rammed it again (hit {}, grudge {}), {}", memory.hits,
                                grudge, detail),
-                   true);
+                   true, "rammed.count", memory.hits);
     }
     return Reply(time, ai, order, Cause::kPlayerRammed, Emoji::kCursing, Pick(kHard),
                  std::format("player rammed it (hit {}, grudge {}), {}", memory.hits, grudge,
                              detail),
-                 true);
+                 true, "rammed.hard");
   }
   if (memory.hits >= 2) {
     return Reply(time, ai, order, Cause::kPlayerRammed, Emoji::kTriumph, Pick(kAgain),
                  std::format("player hit it again (hit {}, grudge {}), {}", memory.hits, grudge,
                              detail),
-                 true);
+                 true, "rammed.again");
   }
   return Reply(time, ai, order, Cause::kPlayerRammed, Emoji::kAngry,
                Say(memory, Cause::kPlayerRammed, kWatch),
@@ -928,8 +977,12 @@ std::string DebugRow(const DebugCar& car) {
                                 car.confidence);
   row += std::format(" | {:<9.9} {:<12.12} {:<12.12}", car.mood, car.nerve, car.craft);
   row += std::format(" | fat {:.2f}{}", car.fatigue, car.sloppy ? "!" : " ");
-  row += std::format(" | grd {} rsp {:.1f}{}{}", car.grudge, car.respect,
-                     car.rival ? " RIVAL" : "", car.improved ? " +imp" : "");
+  row += std::format(" | grd {} rsp {:.1f}{}{}{}", car.grudge, car.respect,
+                     car.rival ? " RIVAL" : "", car.race_rival ? " R!" : "",
+                     car.improved ? " +imp" : "");
+  row += std::format(" | str {:.2f}{}{}{}", car.stress, car.boosted ? " shook" : "",
+                     car.charging ? " CHARGE" : "",
+                     car.band != 1.0f ? std::format(" band {:.2f}", car.band) : std::string());
   row += std::format(" | pace {:.2f} agg {} clr {} trq {:.2f}{}", car.pace,
                      car.aggression ? std::format("{:.2f}", *car.aggression) : "-",
                      car.clearance ? std::format("{:.1f}", *car.clearance) : "-", car.torque,
@@ -963,8 +1016,14 @@ std::string DebugTag(const DebugCar& car) {
   if (car.grudge > 0) {
     tag += std::format(" g{}", car.grudge);
   }
-  if (car.rival) {
+  if (car.rival || car.race_rival) {
     tag += " RIVAL";
+  }
+  if (car.stress >= 0.4f) {
+    tag += std::format(" s{:.1f}", car.stress);
+  }
+  if (car.charging) {
+    tag += " CHARGE";
   }
   if (car.torque != 1.0f) {
     tag += std::format(" t{:.1f}", car.torque);
@@ -978,8 +1037,9 @@ std::string DriverLabel(const std::string& name, int position) {
 
 void Feed::Add(double now, const Reaction& reaction) {
   std::erase_if(lines_, [&](const Line& line) { return now - line.added >= options_.lifetime; });
-  lines_.push_back(
-      {now, FeedLine{reaction.position, reaction.name, reaction.emoji, reaction.text, 1.0f}});
+  lines_.push_back({now, FeedLine{reaction.position, reaction.name, reaction.emoji, reaction.text,
+                                  1.0f, std::string(reaction.EmojiCode()), reaction.to_player,
+                                  reaction.rival}});
   while (lines_.size() > options_.max_lines) {
     lines_.erase(lines_.begin());
   }
@@ -1083,19 +1143,20 @@ std::optional<Placement> PlaceOverCar(const Camera& camera, const Vec3& car,
 
 void Bubbles::Add(double now, const Reaction& reaction) {
   std::erase_if(bubbles_, [&](const auto& entry) {
-    return now - entry.second.first >= options_.lifetime;
+    return now - entry.second.added >= options_.lifetime;
   });
-  bubbles_[reaction.car] = {now, reaction.emoji};
+  bubbles_[reaction.car] = {now, reaction.emoji, std::string(reaction.EmojiCode()),
+                            reaction.to_player, reaction.name};
 }
 
 std::vector<Bubble> Bubbles::Visible(double now) const {
   std::vector<Bubble> visible;
   for (const auto& [car, entry] : bubbles_) {
-    const double age = now - entry.first;
+    const double age = now - entry.added;
     if (age < 0.0 || age >= options_.lifetime) {
       continue;
     }
-    Bubble bubble{car, entry.second, 1.0f, 1.0f};
+    Bubble bubble{car, entry.emoji, 1.0f, 1.0f, entry.emoji_code, entry.to_player, entry.name};
     const double in = options_.fade_in > 0 ? std::min(1.0, age / options_.fade_in) : 1.0;
     const double out =
         options_.fade_out > 0 ? std::min(1.0, (options_.lifetime - age) / options_.fade_out) : 1.0;
@@ -1112,7 +1173,7 @@ std::vector<Bubble> Bubbles::Visible(double now) const {
 
 bool Bubbles::Active(double now) const {
   return std::any_of(bubbles_.begin(), bubbles_.end(), [&](const auto& entry) {
-    return now - entry.second.first < options_.lifetime;
+    return now - entry.second.added < options_.lifetime;
   });
 }
 
@@ -1147,7 +1208,7 @@ DriveSettings Combine(const DriveSettings& base, const DriveSettings& mood) {
   if (mood.clearance) {
     out.clearance = mood.clearance;
   }
-  out.torque = std::min(2.0f, base.torque * mood.torque);
+  out.torque = std::min(2.5f, base.torque * mood.torque);
   return out;
 }
 

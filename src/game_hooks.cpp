@@ -1530,6 +1530,7 @@ void Fm4QuickRaceSetupLaps(PPCRegister& r3, PPCRegister& r29) {
     REXLOG_INFO("Quick Race laps: {} instead of {}", laps, int32_t(r3.u32));
     r3.u64 = uint32_t(laps);
   }
+  fm4_static_recomp::aireactions::SetRaceLaps(laps);
 }
 
 // Track select's list query (r4), before the game formats it: the copy whose LAPS column

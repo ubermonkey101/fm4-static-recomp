@@ -1,0 +1,1779 @@
+# What the AI drivers say (the AI reactions mod, src/ai_lines.cpp).
+#
+# [situation voice]  starts a section. Voices: any, hothead, gentleman, rookie, veteran, sulker,
+#   pro (extra-professional), amateur (extra-amateur), rival (a rival of the player's).
+#   A driver speaks in every voice that fits; the narrower voices come up more often.
+# Each line: a Twemoji code point (the image's file name in assets/twemoji), a space, the words.
+#   ~ instead of words: a gesture, the emoji alone. {name}: the other driver. {n}: a count.
+# No line repeats in a race while its situation has others.
+
+# ===== Contact and hits =========================================================================
+
+# A brush, or no one to blame.
+[contact any]
+1f612 Easy there...
+1f62c Bit close...
+1f440 Eyes up!
+1f4cf Give me some room.
+1f914 Was that necessary?
+1f6a7 Tight in here.
+1f62e Whoa, paint swap.
+1f9f2 Are we magnets now?
+1f4a8 Breathing room, please.
+[contact hothead]
+1f624 Get off me!
+1f4a2 Move over!
+1f94a Back off or else!
+1f525 You want some?!
+[contact gentleman]
+1f3a9 Pardon me.
+1f9d0 Rather close quarters.
+1f375 Mind yourself, old sport.
+[contact rookie]
+1f633 Eek!
+1f630 Too close, too close!
+1f605 Sorry? Sorry!
+1f97a Please don't crash me.
+[contact veteran]
+1f610 Easy.
+1f6e3 Hold your line.
+231b Patience.
+[contact sulker]
+1f644 Ugh.
+1f612 Great. Just great.
+1f611 Whatever.
+[contact pro]
+1f4cb Noted: minor contact, rear quarter.
+1f9d0 Kindly respect the two-car-width rule.
+1f454 That will be in my debrief.
+1f4dd Contact logged. Proceeding.
+[contact amateur]
+1f631 AAAH we touched!
+1f62d Mum said this would happen!
+1f92f Is that allowed?!
+1f6a8 Do I call someone?!
+[contact rival]
+1f608 Touch me again. I dare you.
+1f441 I see what you're doing.
+1f525 Not today.
+
+# The player drove into them, lightly.
+[rammed any]
+1f620 Watch it!
+1f697 Mind the paint!
+1f50d Check your mirrors!
+1f612 Do you mind?
+1f6d1 Back off!
+1f4a5 Easy on the bumper!
+1f9f1 I'm not a wall!
+1f4e2 Brakes exist, you know!
+[rammed hothead]
+1f92c Oi! Watch it!
+1f94a You want a fight?!
+1f525 Do that again. I dare you.
+1f47f Big mistake, buddy.
+[rammed gentleman]
+1f3a9 Steady on!
+1f9d0 I say, careful!
+1f375 A bit much, that.
+1f9d0 Is that how they teach it now?
+[rammed rookie]
+1f62d Hey! Not fair!
+1f630 Whoa! Careful!
+1f631 Ahh! Don't!
+1f97a I just got this car!
+[rammed veteran]
+1f644 Seen it before.
+1f476 Rookie move.
+1f4dd Noted.
+1f474 I've been hit by better.
+[rammed sulker]
+1f612 Typical.
+1f611 Of course you did.
+1f4d3 I'll remember that.
+1f327 And my day was going so well.
+[rammed pro]
+1f4cb I'll be filing a formal complaint.
+1f9d0 That was not in the briefing.
+1f4c9 My insurance premium thanks you.
+1f454 Unprofessional. Deeply.
+[rammed amateur]
+1f62d I'm telling the race director!
+1f631 Why would you DO that?!
+1f9f8 My poor car!
+1f92f Is my bumper still on?!
+[rammed rival]
+1f608 Of course it's you.
+1f5e1 This is war now.
+1f525 You'll pay for that one.
+1f4a2 Typical you.
+
+# The player hit them hard.
+[rammed.hard any]
+1f92c Seriously?!
+2049 What was that?!
+1f92f Are you kidding me?!
+1f3b3 You call that racing?!
+1f621 Unbelievable!
+1f6a8 That was on purpose!
+1f4a5 Bowling's next door!
+1f6a7 Demolition derby's tomorrow!
+[rammed.hard hothead]
+1f621 RIGHT. That's it.
+1f94a You just made an enemy.
+1f30b I'm going to erupt!
+1f47f You're done!
+[rammed.hard gentleman]
+1f9d0 Good heavens!
+1f3a9 That was frankly barbaric.
+1f375 I've spilled my tea. Metaphorically.
+[rammed.hard rookie]
+1f62d MY CAR!
+1f631 I think I left my stomach back there!
+1f480 Am I dead?!
+[rammed.hard veteran]
+1f620 Thirty years and that's a new low.
+1f4dd Stewards will hear about this.
+1f610 You'll learn. The hard way.
+[rammed.hard sulker]
+1f327 Why is it always me?
+1f62d Ruined. Everything's ruined.
+1f611 Fantastic. Truly.
+[rammed.hard pro]
+1f4ca I've calculated the damage. It's rude.
+1f9d0 That will be reviewed. Frame by frame.
+1f4cb Incident report incoming. In triplicate.
+[rammed.hard amateur]
+1f631 I SAW MY LIFE FLASH!
+1f62d I want to go home!
+1f92f Was that a missile?!
+[rammed.hard rival]
+1f525 You'll regret that.
+1f5e1 Now it's personal.
+1f621 You absolute menace!
+
+# The player hit them again.
+[rammed.again any]
+1f624 Again?!
+1f621 Not again!
+1f644 You again?!
+1f612 Seriously, again?
+1f6d1 Stop doing that!
+1f501 Is this on repeat?
+1f9f2 Stop magnetising to me!
+[rammed.again hothead]
+1f4a2 ONE more time and...
+1f94a Okay, you asked for it!
+1f525 Again?! Fine. Game on.
+[rammed.again gentleman]
+1f9d0 Twice? Really?
+1f3a9 Once is a mistake. Twice is a habit.
+[rammed.again rookie]
+1f62d Why me again?!
+1f630 Please, I'm new here!
+[rammed.again veteran]
+1f644 Same mistake. Twice.
+1f4dd Pattern noted.
+[rammed.again sulker]
+1f327 Of course. Again.
+1f611 Can't even be surprised.
+[rammed.again pro]
+1f4c8 Contact frequency: unacceptable.
+1f4cb This is becoming a statistic.
+[rammed.again amateur]
+1f92f Is this a game mode?!
+1f62d Why is this happening to ME?
+[rammed.again rival]
+1f525 You're asking for it.
+1f608 Okay. My turn soon.
+
+# The player has hit them {n} times.
+[rammed.count any]
+1f621 That's {n} times now!
+1f92c {n} times?! Really?!
+1f4dd Hit number {n}. I'm counting.
+1f6d1 That's {n} now. Enough!
+1f4ca {n} hits. New record.
+1f3af {n} hits. Am I your target?
+[rammed.count hothead]
+1f30b {n}! I'm going to lose it!
+1f94a {n} hits. Now we fight.
+[rammed.count gentleman]
+1f9d0 {n} times. Most unsporting.
+1f3a9 {n}? I've lost my composure.
+[rammed.count rookie]
+1f62d {n} times?! What did I do?!
+1f630 {n}... I'm scared now.
+[rammed.count veteran]
+1f4dd {n}. The stewards are watching.
+1f610 {n}. You're done here.
+[rammed.count sulker]
+1f327 {n}. Story of my life.
+1f612 {n}. Wonderful.
+[rammed.count pro]
+1f4ca {n} contacts. I'm drafting a spreadsheet.
+1f4cb {n}. My lawyer will be in touch.
+[rammed.count amateur]
+1f631 {n}?! I can't count that high while crying!
+1f62d {n} TIMES! Is this normal?!
+[rammed.count rival]
+1f525 {n}. Remember that number.
+1f608 {n}. I'll return every single one.
+
+# The AI touched the player.
+[touched any]
+1f62c Oops!
+1f648 Didn't see you there.
+1f605 Sorry, tight squeeze.
+1f937 My bad.
+1f62c Whoops, close one.
+1f90f Just a tap, sorry!
+1f9fd Wiped your door, sorry.
+[touched hothead]
+1f60f Should've moved!
+1f4aa That's racing!
+1f937 You were in my way!
+[touched gentleman]
+1f3a9 Terribly sorry!
+1f64f My apologies!
+1f9d0 Do forgive me.
+[touched rookie]
+1f633 Sorry sorry sorry!
+1f62c Where are the brakes?!
+1f97a Didn't mean to!
+[touched veteran]
+1f44c My mistake.
+1f610 Misjudged it. Sorry.
+1f91a On me, that one.
+[touched sulker]
+1f612 ...Sorry, I guess.
+1f937 Wasn't my fault. Mostly.
+1f644 Fine, sorry.
+[touched pro]
+1f4cb Contact acknowledged. Unintended.
+1f9d0 A rare lapse. It won't recur.
+[touched amateur]
+1f631 Did I just hit someone?!
+1f62d I'm so sorry I'm so new!
+[touched rival]
+1f60f Oops. Not really.
+1f608 Felt good, actually.
+
+# The AI hit the player hard.
+[hit any]
+1f64f Sorry, my bad!
+1f4a5 My fault, sorry!
+1f62c Whoops, that was me.
+1f605 Sorry! Misjudged that.
+1f91d Apologies!
+1f625 Ugh, sorry about that.
+1f6d1 Brakes. Should have used them.
+[hit hothead]
+1f937 You braked too early!
+1f4aa Rubbing's racing!
+1f60f Should've moved, mate.
+[hit gentleman]
+1f3a9 Unforgivable. My deepest apologies.
+1f64f I shall wait for you. Probably.
+[hit rookie]
+1f631 OH NO OH NO OH NO
+1f62d I'm SO sorry!
+1f697 Which pedal is the brake?!
+[hit veteran]
+1f610 That's on me.
+1f474 Getting old. Sorry.
+[hit sulker]
+1f612 It happens. Whatever.
+1f327 Great, now I'm the villain.
+[hit pro]
+1f4cb An error in judgement. I'll review it.
+1f9d0 That was beneath me. Apologies.
+[hit amateur]
+1f631 I panicked! I PANICKED!
+1f62d The car did it, not me!
+[hit rival]
+1f608 Payback for last time.
+1f60f How does it feel?
+
+# Both drove into it: no one's fault.
+[incident any]
+1f937 Racing incident.
+1f91d That's racing.
+1f937 Nobody's fault.
+1f697 Rubbing's racing.
+1f44c Both of us, fair enough.
+1f3b2 These things happen.
+[incident hothead]
+1f624 Fine. Even.
+1f4aa Bring it on, then.
+[incident gentleman]
+1f3a9 No harm done.
+1f91d Fair racing, that.
+[incident rookie]
+1f633 Was that us both?
+1f605 Phew, we're okay!
+[incident veteran]
+1f610 Part of the game.
+1f44c Shake it off.
+[incident sulker]
+1f611 Whatever.
+1f644 Sure, call it even.
+[incident pro]
+1f4cb Mutual contact. No further action.
+1f9d0 Within acceptable parameters.
+[incident amateur]
+1f92f Did we both do it?!
+1f97a Are we still friends?
+[incident rival]
+1f608 We'll settle it later.
+1f525 Don't get comfy.
+
+# The player hit a wall near them.
+[wall any]
+1f602 Ouch!
+1f9f1 Nice wall.
+1f527 That'll buff out.
+1f6d1 Walls aren't brakes!
+1f697 Hope that's a rental.
+1f5fa Need a map?
+1f923 Wall: 1, you: 0.
+1f3c1 The track's that way!
+1f4f8 Got that on camera!
+[wall hothead]
+1f602 HA! Nice one!
+1f923 Ha! Wall wins!
+1f44f Bravo! Encore!
+[wall gentleman]
+1f62c Oh dear.
+1f3a9 Are you all right?
+1f64f Do take care.
+[wall rookie]
+1f633 Yikes!
+1f62c Ooh, that looked bad.
+1f913 So THAT's how not to do it.
+[wall veteran]
+1f610 Classic.
+1f6d1 Brake earlier next time.
+1f474 We've all been there.
+[wall sulker]
+1f612 Serves you right.
+1f60f Karma.
+1f37f Best part of my day.
+[wall pro]
+1f4dd Note to self: the wall is solid.
+1f9d0 A bold racing line. Incorrect, but bold.
+1f4ca Telemetry says: ouch.
+[wall amateur]
+1f631 Are you OKAY?!
+1f92f The wall just ATE you!
+1f923 I did that yesterday!
+[wall rival]
+1f923 Perfect. Stay there.
+1f60f Couldn't have planned it better.
+1f3bb Tiny violin for you.
+
+# ===== Passes ===================================================================================
+
+# The player passed them cleanly.
+[pass.clean any]
+1f44d Nice move.
+1f44f Well driven.
+1f91d Clean pass, respect.
+1f44c Good one!
+2705 Fair play.
+1f62e Didn't see that coming!
+1f3af Perfectly placed.
+1f4af Textbook overtake.
+[pass.clean hothead]
+1f612 Lucky.
+1f624 Enjoy it, it won't last.
+1f612 Hmph.
+1f525 I'm coming back for that.
+[pass.clean gentleman]
+1f44f Beautifully done.
+1f3a9 Well raced.
+1f9d0 Textbook.
+1f377 Splendid. Simply splendid.
+[pass.clean rookie]
+1f62e Whoa, how?
+1f913 Teach me that!
+1f929 Wow.
+1f4dd Taking notes!
+[pass.clean veteran]
+1f44c Good. Clean.
+1f610 Fair enough.
+1f474 You'll go far.
+[pass.clean sulker]
+1f611 Whatever.
+1f644 Fine. Go.
+1f612 Didn't want it anyway.
+[pass.clean pro]
+1f4cb A well-executed manoeuvre. Noted.
+1f9d0 Correct braking point. Commendable.
+1f3a9 Credit where due. Grudgingly.
+[pass.clean amateur]
+1f929 That was SO COOL!
+1f631 How are you so FAST?!
+1f62d I didn't even see you!
+[pass.clean rival]
+1f620 Don't get used to it.
+1f525 I'll take that back.
+1f612 Enjoy the view while it lasts.
+
+# The player passed them right after hitting them.
+[pass.dirty any]
+1f621 Dirty pass!
+1f6ab That's not racing!
+1f92c Cheap move!
+1f4a5 You punted me!
+1f3b3 Bump and run, huh?
+1f6a8 Stewards?!
+1f9f9 Swept me aside, did you?
+[pass.dirty hothead]
+1f30b You'll pay for that!
+1f94a Coward's move!
+[pass.dirty gentleman]
+1f9d0 Hardly sporting.
+1f3a9 I expected better.
+[pass.dirty rookie]
+1f62d That's cheating!
+1f97a Is that allowed?!
+[pass.dirty veteran]
+1f610 Cheap. Noted.
+1f4dd The stewards have cameras.
+[pass.dirty sulker]
+1f327 Of course you did.
+1f612 And they call me difficult.
+[pass.dirty pro]
+1f4cb Under appendix L, that's illegal.
+1f9d0 That will be reviewed.
+[pass.dirty amateur]
+1f631 You PUSHED me!
+1f62d Ref! REF!
+[pass.dirty rival]
+1f5e1 That's how you want it? Fine.
+1f525 Low. Even for you.
+
+# The player passed them, and they hold a grudge.
+[pass.grudge any]
+1f4d3 I'll get you back.
+1f525 This isn't over.
+1f441 I'll remember that.
+1f608 See you next corner...
+1f60f Enjoy it while it lasts.
+1f4cc Pinning that one.
+[pass.grudge hothead]
+1f30b Next corner. You and me.
+1f94a I'm not done with you!
+[pass.grudge sulker]
+1f4d3 Adding it to the list.
+1f327 Another thing to stew over.
+[pass.grudge rival]
+1f525 The list grows.
+1f5e1 You keep adding reasons.
+
+# They passed the player.
+[passed any]
+1f44b See ya!
+1f4a8 Coming through!
+1f44b Bye bye!
+1f60e Later!
+1f3c3 Catch me if you can!
+1f680 Thanks for the slipstream!
+1f40c Enjoy the view.
+[passed hothead]
+1f4a8 Eat my dust!
+1f40c Too slow!
+1f60e Later, loser!
+[passed gentleman]
+1f3a9 Excuse me.
+1f9d0 Pardon, coming by.
+1f3a9 After you... no, after me.
+[passed rookie]
+1f973 I passed someone!
+1f62e Did I just...?
+1f389 Woo!
+1f929 Mum, look!
+[passed veteran]
+1f474 Experience, kid.
+1f4dd Take notes.
+1f6e3 Inside line, every time.
+[passed sulker]
+1f611 Finally.
+1f644 About time.
+1f612 Hmph. Bye.
+[passed pro]
+1f4cb Overtake completed as planned.
+1f9d0 Exactly as I calculated.
+1f454 Excuse the inconvenience.
+[passed amateur]
+1f631 I DID A PASS!
+1f973 Is this what winning feels like?!
+1f62d I'm so happy I could cry!
+[passed rival]
+1f608 Where you belong. Behind me.
+1f60e Wave goodbye.
+1f3c1 Remember this view.
+
+# They passed the player, holding a grudge.
+[payback any]
+1f608 Payback!
+1f60f How'd you like that?
+1f44b Told you I'd be back!
+2696 Now we're even.
+1f44b Remember me?
+1f9fe Debt collected.
+[payback hothead]
+1f525 HA! Who's laughing now?!
+1f94a That's for earlier!
+[payback gentleman]
+1f3a9 I believe that settles it.
+1f91d Balance restored.
+[payback sulker]
+1f60f Felt good, that.
+1f4d3 One off the list.
+[payback pro]
+1f4cb Account settled. Interest included.
+1f9d0 Justice, executed precisely.
+[payback amateur]
+1f973 I GOT YOU BACK!
+1f631 Did that really work?!
+[payback rival]
+1f608 And there's more where that came from.
+1f451 Know your place.
+
+# An old grudge flares up: the player near again.
+[flare any]
+1f612 You again...
+1f9e0 I haven't forgotten.
+1f4b8 Still owe you one.
+1f501 Here we go again.
+1f441 Oh, it's you.
+[flare hothead]
+1f621 YOU. Again.
+1f94a Round two!
+1f525 Remember me, punk?
+[flare sulker]
+1f327 Still mad about earlier.
+1f9e0 Don't think I forgot.
+1f612 You. Hmph.
+[flare rival]
+1f525 We meet again.
+1f5e1 Unfinished business.
+
+# ===== Nerves and stress ========================================================================
+
+# Under pressure, or calm again after it: raising their game.
+[focus any]
+1f9e0 Focus...
+1f3af Hold the line.
+1f9d8 Deep breath. Back in it.
+1f441 Eyes forward.
+1f4aa Not today.
+1f6e1 You won't get by.
+[focus hothead]
+1f525 Bring it.
+1f624 Right. Now I'm angry AND focused.
+[focus gentleman]
+1f3a9 Composure restored.
+1f375 Calm, collected, quick.
+[focus rookie]
+1f9e0 Okay okay okay. I can do this.
+1f4aa Remember the tutorial...
+[focus veteran]
+1f610 Business as usual.
+1f9d8 Seen worse. Settled.
+[focus sulker]
+1f612 Fine. I'll try. For once.
+1f611 Ugh, effort. Here goes.
+[focus pro]
+1f4cb Resetting to baseline. Proceeding.
+1f9e0 Optimal mental state achieved.
+1f454 Back to work.
+[focus amateur]
+1f9d8 I'm a leaf on the wind...
+1f91e Just like the video game. Wait.
+[focus rival]
+1f441 I'm locked onto you.
+1f5e1 Sharpening up for you.
+
+# Under the player's pressure: rattled.
+[fear any]
+1f630 Too close!
+1f64f Back off, please!
+1f628 Easy, easy...
+1f6d1 Don't hit me!
+1f62c Gah, pressure!
+1f4a6 Sweating here.
+[fear hothead]
+1f624 Stop crowding me!
+1f4a2 Get off my tail!
+[fear gentleman]
+1f9d0 Rather close, old chap!
+1f3a9 Unnerving, this.
+[fear rookie]
+1f631 They're RIGHT behind me!
+1f62d I can't look!
+1f97a Please go away please go away.
+[fear veteran]
+1f62c This one's quick...
+1f610 Keep it together.
+[fear sulker]
+1f327 Why is everyone always chasing ME?
+1f62b Leave me alone.
+[fear pro]
+1f4ca Heart rate: elevated. Unacceptable.
+1f9d0 This is quite stressful, actually.
+[fear amateur]
+1f631 MIRRORS FULL OF CAR!
+1f62d I don't want to be in this race anymore!
+1f480 This is how it ends.
+[fear rival]
+1f624 Not you. Not now.
+1f62c Back off. I mean it.
+
+# Under the player's pressure: lets them through.
+[backdown any]
+1f44b After you.
+1f937 Go on then.
+1f44c Take it.
+1f611 Not worth it.
+1f6aa Fine, pass.
+[backdown hothead]
+1f624 Just this once!
+[backdown gentleman]
+1f3a9 Please, go ahead.
+1f91d After you, good sir.
+[backdown rookie]
+1f97a You go, you're faster!
+1f605 I'll just... be over here.
+[backdown veteran]
+1f474 Pick your battles.
+1f610 Not worth the bodywork.
+[backdown sulker]
+1f611 Whatever. Have it.
+1f644 Didn't want it anyway.
+[backdown pro]
+1f4cb A strategic concession.
+1f9d0 I'm conserving tyres. Clearly.
+[backdown amateur]
+1f631 PLEASE just go!
+1f62d Take it! Take everything!
+[backdown rival]
+1f612 Just this once. Don't get used to it.
+
+# Chasing the player: raising their game.
+[lockin any]
+1f3af Locking in.
+1f441 Got you in my sights.
+1f680 Here I come.
+1f3a3 Reeling you in.
+1f9f2 Pulling you in.
+[lockin hothead]
+1f525 You can't hide!
+1f40d Right behind you...
+[lockin gentleman]
+1f3a9 Pardon me, I'm closing.
+[lockin rookie]
+1f62e Am I... catching them?!
+[lockin veteran]
+1f610 Patience. Then strike.
+[lockin sulker]
+1f612 Might as well chase you.
+[lockin pro]
+1f4ca Gap closing at 0.2 a lap. Excellent.
+[lockin amateur]
+1f929 I'm GAINING! Is that right?!
+[lockin rival]
+1f5e1 Hunting you down.
+1f608 Mirror check. Yes, it's me.
+
+# High on stress: shakes it off.
+[shake any]
+1f9d8 Shake it off. Shake it off.
+1f62e Okay. Breathe. Go.
+1f4aa Reset. Let's go.
+1f30a Let it wash over you...
+1f504 Clean slate.
+1f3b6 Hum a tune, forget the pressure.
+[shake hothead]
+1f624 RAAAH. Okay. Better.
+1f94a Punched the dash. Feel great.
+1f30b Venting complete.
+[shake gentleman]
+1f375 A sip of tea and onwards.
+1f3a9 Straighten the tie. Carry on.
+1f9d8 Stiff upper lip.
+[shake rookie]
+1f9d8 Happy place, happy place...
+1f3b5 Singing helps! La la la!
+1f91e I've got this. Probably.
+[shake veteran]
+1f610 Been here before. Moving on.
+1f474 Old trick: forget it.
+1f9d8 Calm. Calmer. Calmest.
+[shake sulker]
+1f611 Fine. I'm over it. Mostly.
+1f327 Moping later. Driving now.
+1f612 Done sulking. For now.
+[shake pro]
+1f4cb Stress protocol executed. Resuming.
+1f9e0 Cognitive reset complete.
+1f454 Adjusted the gloves. Composure regained.
+[shake amateur]
+1f62d Okay crying is done, driving now!
+1f9d8 I watched a meditation video for this!
+1f92a I'm FINE. I'm totally FINE.
+[shake rival]
+1f525 Shook it off. Now you're in trouble.
+1f608 Fresh, focused, and coming for you.
+
+# Clear road behind the player: they charge.
+[charge any]
+1f680 I'm coming for you!
+1f3c3 Here I come!
+26a1 Full send!
+1f525 Watch your mirrors!
+1f6a8 Closing fast!
+1f4a8 You can't outrun me!
+1f43a Smell that? It's me, catching up.
+[charge hothead]
+1f525 You're MINE!
+1f40e Pedal to the floor!
+1f988 I smell blood!
+[charge gentleman]
+1f3a9 Do forgive me, I'm about to catch you.
+1f697 A spirited pursuit, then.
+[charge rookie]
+1f680 Is this what flat out feels like?!
+1f973 Chase mode activated!
+[charge veteran]
+1f610 Time to go to work.
+1f6e3 Plenty of race left.
+[charge sulker]
+1f612 Fine. I'll catch you. If I must.
+1f611 Ugh. Chasing. Here we go.
+[charge pro]
+1f4ca Initiating pursuit. Projected catch: two laps.
+1f4cb Gap analysis complete. Attacking.
+[charge amateur]
+1f680 VROOOOM!
+1f929 I've never gone this fast!
+1f62e Wait, is this gear five?!
+[charge rival]
+1f5e1 Nowhere to hide.
+1f608 I've been waiting for this.
+1f525 Here comes your nightmare.
+
+# ===== Racecraft ================================================================================
+
+# Chased by the player: shuts the door.
+[defend any]
+1f6aa Door's shut.
+1f6ab Not through here.
+1f6e1 Covering the inside.
+1f60f Nice try.
+1f9f1 Mine.
+1f6a7 Road closed.
+1f6d1 Toll booth. You can't afford it.
+[defend hothead]
+1f4aa Over my dead car!
+1f6ab Nobody gets by me!
+[defend gentleman]
+1f3a9 I'm afraid not.
+1f9d0 I'll have to decline.
+[defend rookie]
+1f630 Please don't pass please don't pass.
+1f6e1 Block! Is this blocking?!
+[defend veteran]
+1f610 Inside's taken.
+1f474 Old dog, old tricks.
+[defend sulker]
+1f612 Not letting you have this too.
+[defend pro]
+1f4cb Defensive line established.
+1f9d0 One move. Within the rules.
+[defend amateur]
+1f631 I'm in the middle! Is that okay?!
+1f92a Zig! Zag!
+[defend rival]
+1f5e1 Not you. Never you.
+1f608 You'll have to go through me.
+
+# Being lapped: lets the player by.
+[blue.yield any]
+1f44d Go ahead.
+1f3c1 Blue flag, all yours.
+1f44b Through you go.
+1f611 Lapping me? Fine.
+1f6aa After you.
+[blue.yield gentleman]
+1f3a9 Do pass, you're clearly quicker.
+[blue.yield rookie]
+1f62d How are you a WHOLE LAP ahead?!
+[blue.yield veteran]
+1f474 Fast one. Go on.
+[blue.yield pro]
+1f4cb Yielding per regulations.
+[blue.yield amateur]
+1f631 Wait, you've done MORE laps?!
+
+# Being lapped: makes the player work for it.
+[blue.hold any]
+1f60f Make me.
+1f3c1 Blue flag? Never heard of it.
+1f4aa Earn it.
+1f697 I'm racing too!
+1f6d1 Not so fast.
+[blue.hold hothead]
+1f624 Blue flags are for cowards!
+[blue.hold sulker]
+1f612 Why should I make it easy?
+[blue.hold rival]
+1f608 Lapped or not, I'm still in your way.
+
+# The player gave back a place taken by contact.
+[giveback any]
+1f91d Thanks, respect.
+1f44f Fair play.
+1f64f Appreciated.
+1f3c6 That's how it's done.
+1f3a9 Classy. Thanks.
+[giveback hothead]
+1f624 ...Fine. Respect.
+[giveback gentleman]
+1f3a9 A true sportsman.
+[giveback sulker]
+1f611 Huh. Didn't expect that.
+[giveback pro]
+1f4cb Integrity noted in my report.
+[giveback amateur]
+1f97a You gave it BACK?! I love you!
+
+# ...and did not, in time.
+[nogiveback any]
+1f612 Keeping it, huh?
+1f4dd Not giving it back? Noted.
+1f610 So that's how it is.
+1f4b8 You owe me one.
+1f621 Unbelievable.
+[nogiveback hothead]
+1f525 Right. Gloves off.
+[nogiveback gentleman]
+1f9d0 I see. How disappointing.
+[nogiveback sulker]
+1f4d3 Going in the book.
+[nogiveback rival]
+1f5e1 Of course you kept it.
+
+# A long, clean fight with the player.
+[fairfight any]
+1f91d Good fight.
+1f44f Great racing!
+1f973 That was fun.
+1f4aa Hard but fair. Respect.
+1f3c1 Proper racing, that.
+1f3c6 That's why we do this.
+[fairfight hothead]
+1f525 You're alright. Still beating you.
+[fairfight gentleman]
+1f3a9 A gentleman's duel. Splendid.
+[fairfight rookie]
+1f929 That was the BEST!
+[fairfight veteran]
+1f474 Haven't had a scrap like that in years.
+[fairfight sulker]
+1f611 Okay. That was... fun. Don't tell anyone.
+[fairfight pro]
+1f4cb Exemplary wheel-to-wheel. Filed under 'good'.
+[fairfight amateur]
+1f62d I'm crying, that was beautiful!
+[fairfight rival]
+1f91d Grudging respect. Very grudging.
+
+# Scared, with the player close behind: moves aside and lifts.
+[letby any]
+1f44b Go on, squeeze by.
+1f6aa I'll move over.
+1f64f Pass, please, pass.
+1f62c Room on the inside. Take it.
+[letby rookie]
+1f631 Here, take the whole track!
+[letby gentleman]
+1f3a9 Please, after you.
+[letby amateur]
+1f62d I'm pulling over! Is that a thing?!
+[letby sulker]
+1f611 Fine. Have it.
+
+# ===== Rivals ===================================================================================
+
+# A rival from earlier races, at the start.
+[start.rival any]
+1f441 You again.
+1f94a Round two.
+1f9e0 Remember last time?
+1f612 Not you again...
+231b I've been waiting for this.
+[start.rival hothead]
+1f525 Today I end you.
+[start.rival gentleman]
+1f3a9 Ah. You. Do let's keep it clean.
+[start.rival rookie]
+1f630 Oh no, it's THEM.
+[start.rival veteran]
+1f610 Thought I'd see you here.
+[start.rival sulker]
+1f327 Great. You.
+[start.rival pro]
+1f4cb I've studied your lines. All of them.
+[start.rival amateur]
+1f631 I've been having nightmares about you!
+[start.rival rival]
+1f5e1 This time it's mine.
+1f608 Ready to lose again? Oh wait.
+
+# A rival the player beat last time, back sharper.
+[start.revenge any]
+1f3af Not this time.
+1f4aa I've been practising.
+1f608 Revenge time.
+1f340 You got lucky last race.
+1f31e Today's my day.
+[start.revenge pro]
+1f4ca I've reviewed the footage. Twice.
+[start.revenge amateur]
+1f913 I watched a tutorial! Watch out!
+[start.revenge rival]
+1f5e1 I lost sleep over you.
+1f525 Tuned the car just for you.
+
+# Someone becomes a rival in this race.
+[rival.new any]
+1f525 That's it. You're my rival now.
+1f5e1 This just got personal.
+1f4cc Marked you. For the rest of the race.
+1f441 Watching you now. Closely.
+[rival.new hothead]
+1f30b YOU. Me. Rest of the race.
+[rival.new gentleman]
+1f3a9 I shall consider you my nemesis.
+[rival.new rookie]
+1f630 Is this what a rivalry is?
+[rival.new veteran]
+1f610 Fine. You've earned my attention.
+[rival.new sulker]
+1f4d3 You're on the list. Top of it.
+[rival.new pro]
+1f4cb Rival designation assigned.
+[rival.new amateur]
+1f92f I have a NEMESIS now?!
+
+# ===== Between AI drivers (shown smaller and in grey) ===========================================
+
+# Another driver hit them hard.
+[field.hit any]
+1f620 Watch it, {name}!
+1f92c {name}, seriously?!
+1f4a5 Thanks a lot, {name}.
+1f612 Nice one, {name}.
+1f6a8 {name} is a menace!
+[field.hit hothead]
+1f94a {name}, you're dead meat!
+1f525 Right, {name}. Game on.
+[field.hit gentleman]
+1f9d0 I say, {name}!
+1f3a9 Most uncouth, {name}.
+[field.hit rookie]
+1f62d {name} hit me!
+1f631 Why, {name}?!
+[field.hit veteran]
+1f610 Noted, {name}.
+1f474 Seen your type, {name}.
+[field.hit sulker]
+1f327 Of course it's {name}.
+1f612 Typical {name}.
+[field.hit pro]
+1f4cb Filing a report on {name}.
+[field.hit amateur]
+1f631 {name} just HIT me!
+
+# They got past a driver who wronged them.
+[field.payback any]
+1f608 Payback, {name}!
+1f44b Bye, {name}!
+1f60f Remember me, {name}?
+2696 Even now, {name}.
+[field.payback hothead]
+1f525 Eat that, {name}!
+[field.payback gentleman]
+1f3a9 We're square, {name}.
+[field.payback rookie]
+1f973 Got you, {name}!
+[field.payback sulker]
+1f4d3 Crossed off, {name}.
+[field.payback pro]
+1f4cb Account with {name}: settled.
+
+# Gestures, no words.
+[gesture.blocked any]
+1f612 ~
+1f644 ~
+1f624 ~
+1f9f1 ~
+[gesture.fairfight any]
+1f44d ~
+1f91d ~
+1f44f ~
+1f44c ~
+[gesture.hit any]
+1f92c ~
+1f4a2 ~
+1f44e ~
+1f621 ~
+[gesture.pass any]
+1f60f ~
+1f44b ~
+1f60e ~
+1f4a8 ~
+
+# ===== Radio ====================================================================================
+
+[radio.tyres any]
+1f6de Tyres are going off.
+1f6de Rears are gone, box?
+1f525 Fronts are cooking.
+1f9ca Tyres feel like ice.
+1f4c9 Grip's dropping every lap.
+[radio.tyres pro]
+1f4ca Front-left delta is 0.3 off. Managing.
+1f6de Tyre temperatures nominal. Mostly.
+[radio.tyres amateur]
+1f6de Are tyres supposed to smell like this?
+1f62e Which ones are the rears again?
+[radio.tyres sulker]
+1f327 Tyres are rubbish. Like everything.
+[radio.tyres hothead]
+1f525 Who picked these tyres?!
+
+[radio.fuel any]
+26fd How's the fuel looking?
+26fd Saving fuel, copy.
+1f4c9 Fuel's tight.
+26fd Lift and coast? Fine.
+[radio.fuel pro]
+1f4ca Fuel target achievable at 98 percent throttle.
+[radio.fuel amateur]
+26fd Do I need to stop for petrol?!
+[radio.fuel veteran]
+1f610 Fuel's fine. Stop asking.
+
+[radio.catching any]
+1f3af Catching the car ahead.
+1f4c8 I'm faster, I'll get him.
+1f680 Gap's coming down!
+1f441 Got them in sight.
+[radio.catching hothead]
+1f525 Tell them to move!
+[radio.catching pro]
+1f4ca Closing at three tenths a lap. Engaging soon.
+[radio.catching amateur]
+1f929 I'm catching someone! Is that good?!
+
+[radio.hounded any]
+1f630 There's someone right behind me.
+1f50d Mirrors full.
+1f62c Pressure from behind.
+1f4a6 Can't shake this one.
+[radio.hounded sulker]
+1f327 Why do they always follow ME?
+[radio.hounded rookie]
+1f631 What do I DO?!
+[radio.hounded veteran]
+1f610 They can look. They won't pass.
+
+[radio.tired any]
+1f62b I'm getting tired.
+1f971 Long race, this.
+1f4a6 Arms are burning.
+1f634 Need a nap after this.
+[radio.tired pro]
+1f4ca Fatigue index rising. Still within tolerance.
+[radio.tired amateur]
+1f62d My hands are shaking! Is that normal?!
+
+[radio.good any]
+1f44d Car feels good.
+1f60e Balance is spot on.
+1f44c All good here.
+1f4aa Feeling strong.
+[radio.good hothead]
+1f525 This car's a beast!
+[radio.good gentleman]
+1f3a9 Handles like a dream, thank you all.
+[radio.good rookie]
+1f929 I LOVE this car!
+[radio.good sulker]
+1f611 It's fine. I guess.
+[radio.good pro]
+1f4cb All systems nominal. Proceed.
+
+[radio.team any]
+1f4fb Copy that, team.
+1f4fb Say again? Lost you.
+1f3a7 Radio check. Can you hear me?
+1f4fb Yes, I heard you the first time.
+1f9c3 Who drank my drinks bottle?
+1f4fb Stop telling me to push, I AM pushing.
+[radio.team hothead]
+1f4a2 Stop TALKING to me!
+1f4fb Tell the guys I want a raise.
+[radio.team gentleman]
+1f3a9 Splendid work in the garage, chaps.
+[radio.team rookie]
+1f4fb Is this button the radio? Hello?
+[radio.team sulker]
+1f611 Nobody tells me anything.
+[radio.team pro]
+1f4cb Acknowledged. Proceeding as briefed.
+[radio.team amateur]
+1f4fb HELLO?! Oh it works! Hi mum!
+
+[radio.car any]
+1f527 Something's rattling.
+2699 Gearbox feels notchy.
+1f6d1 Brakes are fading a bit.
+1f50a Engine sounds lovely.
+1f32c Bit of understeer in the slow ones.
+1f9f2 Car's pulling to the left.
+[radio.car hothead]
+1f621 Who set up this car, a toddler?
+[radio.car gentleman]
+1f3a9 Ever so slightly loose at the rear.
+[radio.car rookie]
+1f62e There's a light on. Is the light bad?
+[radio.car veteran]
+1f610 Diff could be tighter. I'll live.
+[radio.car sulker]
+1f327 This car hates me.
+[radio.car pro]
+1f4ca Brake bias forward two clicks. Done.
+[radio.car amateur]
+1f631 Is smoke supposed to come out?!
+
+[radio.fans any]
+1f4e3 Hear that crowd!
+1f44b Waving to the grandstand.
+1f3df Packed today.
+1f4f8 Someone get me a photo of that!
+[radio.fans hothead]
+1f525 They came to see ME.
+[radio.fans rookie]
+1f929 Do they know my name?!
+[radio.fans pro]
+1f3a9 Remember to smile for the cameras.
+[radio.fans sulker]
+1f611 They're not here for me.
+
+[radio.banter any]
+1f354 Is it lunch yet?
+1f37f Anyone else watching the race behind us?
+1f3b6 Got a song stuck in my head.
+1f4a4 Is it over yet?
+1f369 Promised myself a donut after this.
+2615 Coffee after this. Big one.
+[radio.banter hothead]
+1f4aa Tell the others I'm coming.
+[radio.banter gentleman]
+1f375 Tea at the end, I trust?
+[radio.banter rookie]
+1f913 Is it okay to wave at other drivers?
+[radio.banter veteran]
+1f474 In my day we had no radios.
+[radio.banter sulker]
+1f327 I didn't even want to race today.
+[radio.banter pro]
+1f4ca Lap 1 analysis: I'm brilliant.
+[radio.banter amateur]
+1f92a I can't believe they let me do this!
+
+[radio.strategy any]
+1f9e0 Plan A still?
+1f4cb What's the strategy?
+231b Push now or later?
+1f4ca Where are we on pace?
+[radio.strategy pro]
+1f4cb Executing plan B, as discussed.
+[radio.strategy amateur]
+1f914 We have a strategy?!
+[radio.strategy hothead]
+1f525 Strategy? Just go faster.
+
+[radio.leading any]
+1f947 Leading! Keep me posted.
+1f3c1 Just bring it home.
+1f451 Head of the field. Love it.
+[radio.leading hothead]
+1f525 Nobody's touching me today!
+[radio.leading rookie]
+1f631 I'm FIRST?! What do I do?!
+[radio.leading pro]
+1f4cb Maintaining the gap. As expected.
+
+[radio.last any]
+1f40c At least the view's nice back here.
+1f937 Someone has to be last.
+1f422 Slow and steady...
+[radio.last sulker]
+1f327 Last. Of course.
+[radio.last amateur]
+1f973 I'm still in the race! Win!
+[radio.last pro]
+1f4ca Data gathering run. Intentionally.
+
+[radio.stressed any]
+1f630 This is intense.
+1f62c Heart's going like crazy.
+1f4a6 Need a breather.
+[radio.stressed hothead]
+1f4a2 Everyone's in my way!
+[radio.stressed rookie]
+1f62d I want my mum.
+[radio.stressed pro]
+1f4ca Stress levels elevated. Managing.
+
+[radio.rival any]
+1f441 Where's my rival?
+1f5e1 Tell me the gap to them.
+1f525 I want that one.
+[radio.rival hothead]
+1f30b Just let me at them!
+[radio.rival pro]
+1f4cb Monitoring the rival's sectors.
+
+# ===== More voices (a section named again adds to it) ===========================================
+
+[backdown hothead]
+1f4a2 Go! Before I change my mind!
+[backdown rival]
+1f612 Take it. I'll take it back later.
+
+[blue.hold gentleman]
+1f3a9 I'll yield. Eventually.
+1f9d0 One more corner, if you'd be so kind.
+[blue.hold rookie]
+1f630 Do I move? Which way do I move?!
+1f62c Sorry, I'm still learning flags!
+[blue.hold veteran]
+1f610 You'll get by when I say.
+1f474 Lapped? I'm still racing.
+[blue.hold pro]
+1f4cb I'll yield at the next safe opportunity.
+1f9d0 Regulations allow three corners. I'm using all three.
+[blue.hold amateur]
+1f631 Blue flag means GO FASTER, right?!
+1f92a Wheee, I'm in the way!
+[blue.hold hothead]
+1f525 Lap me if you can!
+[blue.hold sulker]
+1f611 Nobody moves over for me either.
+[blue.hold rival]
+1f5e1 You'll lap me over my dead car.
+
+[blue.yield hothead]
+1f624 Go, before I change my mind.
+1f4a2 Fine! Just go!
+[blue.yield sulker]
+1f611 Lapped. Naturally.
+1f327 Lapped again. Lovely.
+[blue.yield rival]
+1f612 You'll pay for lapping me.
+1f525 Next race, I lap you.
+[blue.yield gentleman]
+1f3a9 By all means.
+[blue.yield rookie]
+1f97a Go! I'll move! I'm moving!
+[blue.yield veteran]
+1f44c Clean lap. Go on.
+[blue.yield pro]
+1f4cb Making room as required.
+[blue.yield amateur]
+1f62d I'm SO slow!
+
+[defend sulker]
+1f611 Get your own corner.
+
+[fairfight hothead]
+1f4aa Respect. Still want to win though.
+[fairfight gentleman]
+1f91d Jolly good scrap.
+[fairfight rookie]
+1f973 Can we do that again?!
+[fairfight veteran]
+1f44c That's racing. Proper.
+[fairfight sulker]
+1f612 Fine. You're decent.
+[fairfight pro]
+1f3c6 A credit to the sport.
+[fairfight amateur]
+1f929 We RACED! Like real racers!
+[fairfight rival]
+1f5e1 Respect. Doesn't mean I like you.
+
+[field.hit pro]
+1f9d0 Poor form, {name}.
+[field.hit amateur]
+1f62d Why does {name} hate me?!
+
+[field.payback veteran]
+1f610 Back where you belong, {name}.
+1f474 Patience pays, {name}.
+[field.payback amateur]
+1f631 I passed {name}! Did you see?!
+1f973 Bye {name}! Wow!
+[field.payback hothead]
+1f60f How's my exhaust taste, {name}?
+[field.payback gentleman]
+1f91d No hard feelings, {name}.
+[field.payback rookie]
+1f929 Revenge on {name}! My first!
+[field.payback sulker]
+1f612 Not so smug now, {name}.
+[field.payback pro]
+1f4ca {name}: overtaken, as forecast.
+
+[flare gentleman]
+1f9d0 Ah. We meet again.
+1f3a9 I trust you'll behave this time.
+[flare rookie]
+1f630 Oh no, it's you from before!
+1f62c Please be nice this time!
+[flare veteran]
+1f610 I remember you.
+1f4dd I keep notes. You're in them.
+[flare pro]
+1f4cb Previous incident on file. Monitoring.
+1f9d0 Our history is noted.
+[flare amateur]
+1f631 It's the scary one again!
+1f97a Are you still mad? I'm still scared.
+
+[giveback rookie]
+1f97a You're so nice!
+1f929 Is that allowed?! Thank you!
+[giveback veteran]
+1f44c That's a proper racer.
+1f474 Good to see manners still exist.
+[giveback rival]
+1f612 ...Respect. Don't tell anyone.
+1f91d Fair. I still want to beat you.
+[giveback hothead]
+1f4aa Alright. You're okay.
+[giveback gentleman]
+1f91d Impeccable manners.
+[giveback sulker]
+1f612 Fine. You're less awful.
+[giveback pro]
+1f3c6 An exemplary gesture.
+[giveback amateur]
+1f62d That was so nice I'm crying!
+
+[letby hothead]
+1f4a2 Go! Get it over with!
+1f624 This once. Just this once.
+[letby veteran]
+1f474 Not worth the risk. Go.
+1f44c Off you go.
+[letby pro]
+1f4cb Ceding the position. Strategically.
+1f9d0 I'll let you through. For safety.
+[letby rival]
+1f612 Go. Enjoy it. It won't last.
+1f525 Fine. I'll take it back.
+[letby gentleman]
+1f91d Do go ahead.
+[letby rookie]
+1f62d Please just pass me!
+[letby sulker]
+1f644 Go on. Everyone does.
+[letby amateur]
+1f631 I'm moving! Am I moving?!
+
+[lockin gentleman]
+1f3a9 I'm closing in, I'm afraid.
+[lockin rookie]
+1f913 I'm following their line!
+[lockin veteran]
+1f3af One mistake. That's all I need.
+[lockin sulker]
+1f611 Not letting you get away.
+[lockin pro]
+1f4cb Attack in two corners.
+[lockin amateur]
+1f631 Chasing a real car!
+[lockin hothead]
+1f988 Smell the fear!
+
+[nogiveback rookie]
+1f97a I thought we were friends...
+1f62d You kept it?!
+[nogiveback veteran]
+1f610 Remembered.
+1f4dd Noted for the debrief.
+[nogiveback pro]
+1f4cb Unsportsmanlike. Recorded.
+1f9d0 Disappointing conduct.
+[nogiveback amateur]
+1f62d That's so mean!
+1f631 Aren't you supposed to give it back?!
+[nogiveback hothead]
+1f94a I'll take it myself, then!
+[nogiveback gentleman]
+1f3a9 Not cricket, that.
+[nogiveback sulker]
+1f611 Knew you wouldn't.
+[nogiveback rival]
+1f608 Fine. I'll take it the hard way.
+
+[pass.grudge gentleman]
+1f3a9 I shan't forget that.
+1f9d0 We'll discuss this. On track.
+[pass.grudge rookie]
+1f62d You'll see! I'll get better!
+1f630 I'm writing this down!
+[pass.grudge veteran]
+1f610 I'll be waiting.
+1f474 Long race. I'm patient.
+[pass.grudge pro]
+1f4cb Retaliation scheduled.
+1f4ca I've marked the corner.
+[pass.grudge amateur]
+1f62d You're the WORST!
+1f631 I'm telling everyone!
+
+[payback rookie]
+1f973 Ha! Got you!
+1f929 Is this what revenge feels like?!
+[payback veteran]
+1f610 What goes around...
+1f474 Told you I'd be back.
+
+[radio.banter hothead]
+1f354 Tell catering I want a steak.
+[radio.banter gentleman]
+1f3a9 Lovely day for it.
+[radio.banter rookie]
+1f4f8 Can someone film me? For my channel?
+[radio.banter veteran]
+1f474 Tracks were longer in my day.
+[radio.banter sulker]
+1f611 Remind me why I do this?
+[radio.banter pro]
+1f4cb Remind marketing about my interview.
+[radio.banter amateur]
+1f60d I love racing SO much!
+
+[radio.car hothead]
+1f4a2 This gearbox is made of cheese!
+[radio.car gentleman]
+1f375 A touch more front wing would be lovely.
+[radio.car rookie]
+1f914 What's a diff?
+[radio.car veteran]
+1f527 Feels like the old car. Good.
+[radio.car sulker]
+1f611 Brakes are worse. Naturally.
+[radio.car pro]
+1f4cb Requesting a minus-one on the front damper.
+[radio.car amateur]
+1f92a There's a button that says DO NOT PRESS!
+
+[radio.catching gentleman]
+1f3a9 Closing on the car ahead, if they don't mind.
+1f697 Shall I have a look up the inside?
+[radio.catching rookie]
+1f62e The car in front is getting bigger!
+1f913 Do I pass now? How?
+[radio.catching veteran]
+1f610 Reeling them in. Steady.
+1f3af I'll have them by the hairpin.
+[radio.catching sulker]
+1f611 Catching. Whatever.
+1f612 They're slow. Like me, apparently.
+[radio.catching hothead]
+1f40e Faster! FASTER!
+[radio.catching pro]
+1f4cb Passing opportunity at turn one.
+[radio.catching amateur]
+1f631 I'm GOING to crash into them! Or pass! One of those!
+
+[radio.fans gentleman]
+1f3a9 Do wave to them for me.
+1f44f Marvellous crowd.
+[radio.fans veteran]
+1f474 Fans haven't changed. Loud as ever.
+1f44b Same faces every year.
+[radio.fans amateur]
+1f929 Is that MY banner?!
+1f4f8 Did they see me?!
+[radio.fans hothead]
+1f4e3 Louder!
+[radio.fans rookie]
+1f973 They're cheering for me! Probably!
+[radio.fans sulker]
+1f327 They're booing. It's me, isn't it?
+[radio.fans pro]
+1f4cb Sponsors in grandstand B. Acknowledged.
+
+[radio.fuel hothead]
+26fd Fuel saving?! Are you serious?!
+1f525 I'm not lifting. Find more fuel.
+[radio.fuel gentleman]
+1f3a9 Do let me know if I need to economise.
+26fd Fuel's adequate, I trust?
+[radio.fuel rookie]
+26fd Which gauge is the fuel?
+1f630 Will I run out?!
+[radio.fuel sulker]
+1f611 We're going to run dry. I can feel it.
+1f327 Of course the fuel's tight.
+[radio.fuel veteran]
+1f44c Saving a bit for the end.
+[radio.fuel pro]
+1f4ca Two laps of margin. Comfortable.
+[radio.fuel amateur]
+1f62d Can I stop at a garage?!
+
+[radio.good veteran]
+1f44c Running sweet.
+1f610 No complaints.
+[radio.good amateur]
+1f973 Everything works! I think!
+1f929 Best day of my life!
+[radio.good hothead]
+1f4aa Unstoppable today.
+[radio.good gentleman]
+1f375 Couldn't ask for better.
+[radio.good rookie]
+1f60d The car likes me!
+[radio.good sulker]
+1f612 Nothing's broken. Yet.
+[radio.good pro]
+1f4ca Lap times within target. Good.
+
+[radio.hounded hothead]
+1f4a2 Tell them to back off!
+1f525 Let them try!
+[radio.hounded gentleman]
+1f3a9 Rather a close follower.
+1f9d0 They're awfully keen behind.
+[radio.hounded pro]
+1f4cb Defending as planned.
+1f4ca Gap behind: two tenths. Managing.
+[radio.hounded amateur]
+1f631 THERE'S A CAR IN MY MIRROR!
+1f62d Make them go away!
+[radio.hounded rookie]
+1f630 Do I let them by?
+[radio.hounded veteran]
+1f474 Let them sweat.
+[radio.hounded sulker]
+1f611 Go on. Pass. Everyone does.
+
+[radio.last hothead]
+1f621 Last?! This is a joke!
+1f525 Watch me climb!
+[radio.last gentleman]
+1f3a9 Someone must hold the rear, I suppose.
+1f375 A gentle afternoon drive.
+[radio.last rookie]
+1f62c At least I'm still on track!
+1f97a Everyone's so fast...
+[radio.last veteran]
+1f610 Long race. Plenty of time.
+1f474 Seen the back before. Seen the front too.
+[radio.last sulker]
+1f611 Last. Where I belong.
+[radio.last pro]
+1f4cb Starting the climb. Scheduled.
+[radio.last amateur]
+1f92a Last but having FUN!
+
+[radio.leading gentleman]
+1f3a9 Leading, I'm told. How lovely.
+1f3c6 Let's keep it tidy.
+[radio.leading veteran]
+1f610 Up front. Don't jinx it.
+1f474 Feels like the old days.
+[radio.leading sulker]
+1f611 Leading. Something will go wrong.
+1f327 Can't enjoy it. Someone's catching.
+[radio.leading amateur]
+1f631 Am I really winning?!
+1f62d I'm crying in the lead!
+[radio.leading hothead]
+1f451 King of the hill!
+[radio.leading rookie]
+1f929 First! Me! Wow!
+[radio.leading pro]
+1f4ca Gap to second: healthy.
+
+[radio.rival gentleman]
+1f3a9 Where is my nemesis?
+1f9d0 How far to that rascal?
+[radio.rival rookie]
+1f630 Is the scary one close?
+1f62c Tell me when they're behind me!
+[radio.rival veteran]
+1f610 Gap to them. Now.
+1f3af I want that one.
+[radio.rival sulker]
+1f612 They're ahead. Of course.
+1f327 They're always ahead.
+[radio.rival amateur]
+1f631 Where's my NEMESIS?!
+1f92f I have a rival! Me!
+[radio.rival hothead]
+1f525 Point me at them!
+[radio.rival pro]
+1f4ca Rival's sectors: improving. Unacceptable.
+
+[radio.strategy gentleman]
+1f3a9 What's the plan, chaps?
+1f9d0 Shall we push or preserve?
+[radio.strategy rookie]
+1f914 Plan? Drive fast?
+1f913 Should I push? How much is push?
+[radio.strategy veteran]
+1f610 I'll push in the last laps.
+231b Wait. Then strike.
+[radio.strategy sulker]
+1f611 Plan's rubbish. As usual.
+1f612 Why do we have a plan if it never works?
+[radio.strategy hothead]
+1f4aa Attack, attack, attack.
+[radio.strategy pro]
+1f4ca Executing the undercut.
+[radio.strategy amateur]
+1f92a My strategy is to not crash!
+
+[radio.stressed gentleman]
+1f3a9 Rather taxing, this.
+1f375 Could do with a cup of tea.
+[radio.stressed veteran]
+1f610 Tough one today.
+1f62e Breathing. Just breathing.
+[radio.stressed sulker]
+1f62b Why does everything happen to me?
+1f327 Worst race ever.
+[radio.stressed amateur]
+1f631 I think I'm panicking!
+1f62d Is this what pressure is?!
+[radio.stressed hothead]
+1f30b I'm going to explode!
+[radio.stressed rookie]
+1f630 My hands are sweaty!
+[radio.stressed pro]
+1f4cb Elevated, but under control.
+
+[radio.team veteran]
+1f610 Stop talking, I know.
+1f474 Yes, yes. Copy.
+[radio.team gentleman]
+1f91d Thank you, team.
+[radio.team rookie]
+1f97a Am I doing okay?
+[radio.team sulker]
+1f327 Thanks for nothing.
+[radio.team pro]
+1f4cb Radio silence until the final lap.
+[radio.team amateur]
+1f92a Hi team! I'm racing!
+
+[radio.tired hothead]
+1f624 Tired? Never.
+1f62b Fine, maybe a bit.
+[radio.tired gentleman]
+1f3a9 Rather weary, I must confess.
+1f971 A long afternoon.
+[radio.tired rookie]
+1f62b My arms feel like noodles!
+1f634 How long is this race?!
+[radio.tired veteran]
+1f474 Not as young as I used to be.
+1f610 Body's tired. Mind's fine.
+[radio.tired sulker]
+1f62b Exhausted. Obviously.
+1f327 Can it be over now?
+[radio.tired pro]
+1f4cb Hydration protocol initiated.
+[radio.tired amateur]
+1f62d I need a sit down! Wait, I am sitting!
+
+[radio.tyres gentleman]
+1f3a9 The tyres are past their best, I fear.
+1f6de Rather slippery now.
+[radio.tyres rookie]
+1f62e Is sliding normal?
+1f630 The car keeps wiggling!
+[radio.tyres veteran]
+1f610 Managing them.
+1f6de Tyres are old. So am I.
+[radio.tyres hothead]
+1f4a2 These tyres are garbage!
+[radio.tyres sulker]
+1f611 Tyres are dead. Like my hopes.
+[radio.tyres pro]
+1f4ca Degradation within the model.
+[radio.tyres amateur]
+1f92f Tyres can WEAR OUT?!
+
+[rival.new hothead]
+1f525 You and me. All race.
+[rival.new gentleman]
+1f91d A worthy adversary, it seems.
+[rival.new rookie]
+1f631 A rival?! Me?!
+[rival.new veteran]
+1f3af Got my eye on you now.
+[rival.new sulker]
+1f612 Another enemy. Great.
+[rival.new pro]
+1f4ca Threat level: elevated.
+[rival.new amateur]
+1f973 I have a RIVAL! So cool!
+
+[start.revenge hothead]
+1f525 Payback day.
+1f94a I owe you one.
+[start.revenge gentleman]
+1f3a9 I trust you'll find me improved.
+1f9d0 A rematch, then.
+[start.revenge rookie]
+1f4aa I've been practising! Really!
+1f630 I'm ready this time! I think!
+[start.revenge veteran]
+1f610 Different result today.
+1f474 Old dog. New tricks.
+[start.revenge sulker]
+1f612 Still annoyed about last time.
+1f4d3 I kept the score.
+[start.revenge pro]
+1f4cb Setup revised. Rematch accepted.
+[start.revenge amateur]
+1f973 New car smell! New me!
+
+[start.rival hothead]
+1f94a Let's go. Right now.
+[start.rival gentleman]
+1f91d May the better driver win. That's me.
+[start.rival rookie]
+1f62c They're here. Be brave.
+[start.rival veteran]
+1f3af I know your moves.
+[start.rival sulker]
+1f611 Of course you're here.
+[start.rival pro]
+1f4ca I have a plan for you.
+[start.rival amateur]
+1f62d Why is my nemesis here?!

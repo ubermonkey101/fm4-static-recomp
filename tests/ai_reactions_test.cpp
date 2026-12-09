@@ -2,12 +2,17 @@
 
 #include <array>
 #include <cmath>
+#include <filesystem>
+#include <fstream>
+#include <sstream>
 #include <set>
 #include <string>
 #include <vector>
 
 #include "ai_paddock.h"
 #include "ai_pressure.h"
+#include "ai_drama.h"
+#include "ai_lines.h"
 #include "ai_field.h"
 #include "ai_racecraft.h"
 #include "ai_reactions_logic.h"
@@ -1049,7 +1054,21 @@ TEST_CASE("A long clean fight is a fair fight; a touch spoils it", "[ai_reaction
 
 TEST_CASE("Radio chatter: now and then, near the player, on topic", "[ai_reactions]") {
   RadioContext fresh;
-  REQUIRE(Radio::Topics(fresh) == std::vector<RadioTopic>{RadioTopic::kGood});
+  // Nothing going on: all good (twice) and the chatter.
+  REQUIRE(Radio::Topics(fresh) ==
+          std::vector<RadioTopic>{RadioTopic::kGood, RadioTopic::kGood, RadioTopic::kTeam,
+                                  RadioTopic::kCar, RadioTopic::kFans, RadioTopic::kBanter,
+                                  RadioTopic::kStrategy});
+  RadioContext leader;
+  leader.position = 1;
+  leader.car_count = 12;
+  leader.stress = 0.7f;
+  leader.rival = true;
+  const auto race = Radio::Topics(leader);
+  for (const RadioTopic topic : {RadioTopic::kLeading, RadioTopic::kStressed, RadioTopic::kRival}) {
+    REQUIRE(std::count(race.begin(), race.end(), topic) == 2);
+  }
+  REQUIRE(RadioSituation(RadioTopic::kBanter) == "radio.banter");
   RadioContext busy;
   busy.progress = 1.5;
   busy.fatigue = 0.6f;
@@ -1095,9 +1114,9 @@ TEST_CASE("Speed comes from torque: lock-in, focus, fired up, improved rivals", 
   REQUIRE(SettingsFor(Nerve::kFear).torque == 1.0f);
   REQUIRE(SettingsFor(Mood::kFiredUp).torque == 1.6f);
   REQUIRE(ImprovedRivalSettings().torque == 1.3f);
-  // Combined they multiply, never past x2.
+  // Combined they multiply, never past x2.5.
   const DriveSettings both = Combine(ImprovedRivalSettings(), SettingsFor(Nerve::kLockIn));
-  REQUIRE(both.torque == 2.0f);
+  REQUIRE(both.torque == 2.5f);
   REQUIRE(std::abs(Combine(ImprovedRivalSettings(), SettingsFor(Nerve::kFocus)).torque - 1.95f) <
           0.001f);
   REQUIRE(Combine(DriveSettings{}, DriveSettings{}).torque == 1.0f);
@@ -1138,4 +1157,269 @@ TEST_CASE("The debug view's row and tag show a driver's state", "[ai_reactions]"
   calm.nerve = "steady";
   calm.craft = "racing";
   REQUIRE(DebugTag(calm) == "P2 plain f0.0");
+}
+
+TEST_CASE("Stress builds under pressure, settles into focus and can be shaken off",
+          "[ai_reactions]") {
+  Proximity proximity;
+  proximity.Reset(2);
+  Fatigue fatigue;
+  fatigue.Reset(2);
+  StressOptions options;
+  options.shake_min = options.shake_max = 1000.0;  // no shaking off in this part
+  Stress stress(options, 7);
+  stress.Reset(2);
+  // Car 1 pressed by the player (8 m behind it) for 20 s.
+  double t = 0;
+  for (; t < 20.0; t += 0.1) {
+    proximity.Update(t, {Car(0, 92, 0, 30), Car(0, 100, 0, 30)});
+    REQUIRE(stress.Update(t, 0.1, proximity, fatigue).empty());
+  }
+  REQUIRE(stress.Level(1) > 0.8f);
+  // Free and clear: it falls, and once calm the driver focuses, once.
+  int focus = 0;
+  for (; t < 60.0; t += 0.1) {
+    proximity.Update(t, {Car(0, 0, 0, 30), Car(0, 300, 0, 30)});
+    for (const StressEvent& event : stress.Update(t, 0.1, proximity, fatigue)) {
+      REQUIRE(event.kind == StressEventKind::kFocus);
+      REQUIRE(event.car == 1);
+      REQUIRE(event.before > 0.8f);
+      ++focus;
+    }
+  }
+  REQUIRE(focus == 1);
+  REQUIRE(stress.Level(1) < 0.05f);  // the pressure lingers half a second
+
+  // Shaking it off: due 20 to 60 s after stress turns moderate.
+  Stress shaker(StressOptions{}, 3);
+  shaker.Reset(2);
+  shaker.SetLevel(1, 0.9f);
+  std::vector<StressEvent> shakes;
+  for (double s = 0; s < 70.0; s += 0.5) {
+    proximity.Update(100 + s, {Car(0, 92, 0, 30), Car(0, 100, 0, 30)});  // still pressed
+    for (const StressEvent& event : shaker.Update(s, 0.5, proximity, fatigue)) {
+      shakes.push_back(event);
+    }
+  }
+  REQUIRE(!shakes.empty());
+  REQUIRE(shakes[0].kind == StressEventKind::kShakeItOff);
+  REQUIRE(shakes[0].time >= 20.0);
+  REQUIRE(shakes[0].time <= 60.5);
+  REQUIRE(shakes[0].after < shakes[0].before * 0.4f);
+  REQUIRE(shaker.Boosted(1, shakes[0].time + 1.0));
+  REQUIRE(!shaker.Boosted(1, shakes[0].time + 9.0));
+  REQUIRE(ShakeItOffSettings().torque > 1.0f);
+}
+
+TEST_CASE("The gap clock turns progress into seconds", "[ai_reactions]") {
+  GapClock clock;
+  // A 100 s lap.
+  for (int i = 0; i <= 100; ++i) {
+    clock.Update(0.1, i * 0.001);
+  }
+  REQUIRE(std::abs(clock.Rate() - 0.01) < 1e-6);
+  REQUIRE(std::abs(clock.Gap(0.5, 0.48) - 2.0) < 1e-6);   // behind by 2 s
+  REQUIRE(std::abs(clock.Gap(0.5, 0.53) + 3.0) < 1e-6);   // ahead by 3 s
+}
+
+TEST_CASE("A driver with clear road behind the player may come for them", "[ai_reactions]") {
+  Fatigue fatigue;
+  fatigue.Reset(3);
+  std::vector<Personality> personalities(3, PersonalityOf(Temperament::kVeteran));
+  Charge charge(ChargeOptions{}, 5);
+  charge.Reset(3);
+  // Too close, too far: nothing.
+  REQUIRE(charge.Update(0, 2, 0.5, personalities, fatigue).empty());
+  REQUIRE(charge.Update(0, 2, 9.0, personalities, fatigue).empty());
+  int charges = 0;
+  for (double t = 0; t < 400; t += 1.0) {
+    for (const ChargeEvent& event : charge.Update(t, 2, 3.0, personalities, fatigue)) {
+      REQUIRE(event.car == 2);
+      REQUIRE(charge.Active(2, t + 5));
+      ++charges;
+    }
+  }
+  // At most one every 30 s, and a confident driver takes most chances.
+  REQUIRE(charges >= 5);
+  REQUIRE(charges <= 14);
+  REQUIRE(Charge::Chance(PersonalityOf(Temperament::kVeteran), 0) >
+          Charge::Chance(PersonalityOf(Temperament::kRookie), 0));
+  REQUIRE(ChargeSettings(true).torque > ChargeSettings(false).torque);
+}
+
+TEST_CASE("The rubber band pulls the field to the player", "[ai_reactions]") {
+  // Player in the top 3: cars behind get torque by their gap, in steps.
+  REQUIRE(RubberBand(1, 0.5, false) == DriveSettings{});
+  REQUIRE(RubberBand(2, 10.0, false).torque == 1.8f);
+  REQUIRE(RubberBand(3, 5.5, false).torque == 1.4f);
+  REQUIRE(RubberBand(2, -5.0, false) == DriveSettings{});  // ahead of the player: nothing
+  // Player further back: the cars ahead ease off, rivals do not.
+  REQUIRE(std::abs(RubberBand(6, -10.0, false).pace - 0.90f) < 1e-6f);
+  REQUIRE(RubberBand(6, -10.0, true) == DriveSettings{});
+  REQUIRE(RubberBand(6, 4.0, false) == DriveSettings{});  // behind the player: nothing
+  // Combined with a lock-in, the cap is 2.5.
+  DriveSettings lock;
+  lock.torque = 2.0f;
+  REQUIRE(Combine(RubberBand(1, 10.0, false), lock).torque == 2.5f);
+}
+
+TEST_CASE("At most two rivals a race, and their changes are stronger", "[ai_reactions]") {
+  RaceRivals rivals;
+  REQUIRE(!rivals.Add(0));  // never the player
+  REQUIRE(rivals.Add(4));
+  REQUIRE(!rivals.Add(4));
+  REQUIRE(rivals.Add(7));
+  REQUIRE(!rivals.Add(2));
+  REQUIRE(rivals.Is(7));
+  REQUIRE(!rivals.Is(2));
+  DriveSettings fear;
+  fear.pace = 0.92f;
+  fear.clearance = 1.5f;
+  const DriveSettings big = Magnify(fear, 1.5f);
+  REQUIRE(std::abs(big.pace - 0.88f) < 1e-5f);
+  REQUIRE(*big.clearance == 2.25f);
+  DriveSettings lock;
+  lock.torque = 2.0f;
+  REQUIRE(Magnify(lock, 1.5f).torque == 2.5f);
+}
+
+TEST_CASE("Confident drivers defend more", "[ai_reactions]") {
+  Personality bold = PersonalityOf(Temperament::kVeteran);
+  Personality timid = PersonalityOf(Temperament::kRookie);
+  REQUIRE(Racecraft::DefendChance(bold, false, true, 0) -
+              Racecraft::DefendChance(timid, false, true, 0) >
+          0.5f * (bold.confidence - timid.confidence) + 0.15f);
+}
+
+namespace {
+std::string ReadRepoFile(const char* relative) {
+  const auto path = std::filesystem::path(__FILE__).parent_path().parent_path() / relative;
+  std::ifstream in(path, std::ios::binary);
+  std::stringstream text;
+  text << in.rdbuf();
+  return text.str();
+}
+}  // namespace
+
+TEST_CASE("The lines file reads cleanly and covers every voice", "[ai_reactions]") {
+  std::vector<std::string> problems;
+  const LineBook book = LineBook::Parse(ReadRepoFile("assets/ai-lines.txt"), &problems);
+  REQUIRE(problems.empty());
+  REQUIRE(book.LineCount() > 1000);
+  // Every situation the mod uses, with enough lines in every voice.
+  const char* const kSituations[] = {
+      "contact", "rammed", "rammed.hard", "rammed.again", "rammed.count", "touched", "hit",
+      "incident", "wall", "pass.clean", "pass.dirty", "pass.grudge", "passed", "payback", "flare",
+      "focus", "fear", "backdown", "lockin", "shake", "charge", "defend", "blue.yield",
+      "blue.hold", "giveback", "nogiveback", "fairfight", "letby", "start.rival",
+      "start.revenge", "rival.new", "field.hit", "field.payback", "radio.tyres", "radio.fuel",
+      "radio.catching", "radio.hounded", "radio.tired", "radio.good", "radio.team", "radio.car",
+      "radio.fans", "radio.banter", "radio.strategy", "radio.leading", "radio.last",
+      "radio.stressed", "radio.rival"};
+  for (const char* situation : kSituations) {
+    const std::string name = situation;
+    REQUIRE(book.Find(name, Voice::kAny) != nullptr);
+    REQUIRE(book.Find(name, Voice::kAny)->size() >= 3);
+    for (Voice voice : {Voice::kHothead, Voice::kGentleman, Voice::kRookie, Voice::kVeteran,
+                        Voice::kSulker, Voice::kPro, Voice::kAmateur}) {
+      REQUIRE(book.Find(name, voice) != nullptr);
+      REQUIRE(book.Find(name, voice)->size() >= 2);
+    }
+  }
+  for (const char* gesture : {"gesture.blocked", "gesture.fairfight", "gesture.hit", "gesture.pass"}) {
+    REQUIRE(book.Find(gesture, Voice::kAny) != nullptr);
+    REQUIRE(book.Find(gesture, Voice::kAny)->front().text.empty());
+  }
+  // Every emoji has its image.
+  for (const std::string& emoji : book.Emoji()) {
+    const auto image = std::filesystem::path(__FILE__).parent_path().parent_path() / "assets" /
+                       "twemoji" / (emoji + ".png");
+    REQUIRE(std::filesystem::exists(image));
+  }
+}
+
+TEST_CASE("Lines come in the speaker's voices and do not repeat in a race", "[ai_reactions]") {
+  std::vector<std::string> problems;
+  const LineBook book = LineBook::Parse(
+      "[greet any]\n1f44b Hi.\n1f44b Hello.\n[greet rookie]\n1f633 Um, hi!\n"
+      "[greet rival]\n1f608 You.\n[shrug any]\n1f937 ~\n[bad]\nnot a line\n",
+      &problems);
+  REQUIRE(problems.size() == 2);  // the section without a voice, and the line under nothing
+  REQUIRE(book.Find("shrug", Voice::kAny)->front().text.empty());
+  LinePicker picker(book, 11);
+  Speaker plain;
+  std::set<std::string> said;
+  for (int i = 0; i < 2; ++i) {
+    said.insert(picker.Pick("greet", plain)->text);
+  }
+  REQUIRE(said == std::set<std::string>{"Hi.", "Hello."});  // no repeat until all are said
+  REQUIRE(picker.Pick("greet", plain).has_value());       // then they start over
+  REQUIRE(!picker.Pick("nothing", plain).has_value());
+  // A rookie rival: rookie and rival lines come up far more than the plain ones.
+  Speaker rookie{Temperament::kRookie, false, false, false, true};
+  int narrow = 0;
+  for (int i = 0; i < 400; ++i) {
+    picker.NewRace();
+    const std::string text = picker.Pick("greet", rookie)->text;
+    narrow += text == "Um, hi!" || text == "You.";
+  }
+  REQUIRE(narrow > 300);
+  REQUIRE(Fill("Watch it, {name}! That's {n}.", "B. Giese", 3) == "Watch it, B. Giese! That's 3.");
+  REQUIRE(Fill("Hi {name}", "", 0) == "Hi you");
+}
+
+TEST_CASE("Some drivers are extra-professional, some extra-amateur", "[ai_reactions]") {
+  Personality vet = PersonalityOf(Temperament::kVeteran);
+  vet.confidence = 0.92f;
+  REQUIRE(IsPro(vet));
+  vet.confidence = 0.8f;
+  REQUIRE(!IsPro(vet));
+  Personality rookie = PersonalityOf(Temperament::kRookie);
+  rookie.confidence = 0.2f;
+  REQUIRE(IsAmateur(rookie));
+  REQUIRE(!IsPro(rookie));
+  REQUIRE(!IsAmateur(Personality{}));  // a plain driver is neither
+  // Across many names, a fair share of each.
+  int pros = 0, amateurs = 0;
+  for (int i = 0; i < 500; ++i) {
+    const Personality p = PersonalityFor("Driver " + std::to_string(i));
+    pros += IsPro(p);
+    amateurs += IsAmateur(p);
+  }
+  REQUIRE(pros > 40);
+  REQUIRE(amateurs > 40);
+}
+
+TEST_CASE("The Director speaks the lines file's words, harder for rivals", "[ai_reactions]") {
+  Director director;
+  director.Reset(3);
+  RaceOrder order;
+  order.Reset(3);
+  std::vector<std::string> asked;
+  director.SetLineSource([&](std::string_view situation, const Personality&, bool rival,
+                             int count) -> std::optional<SpokenLine> {
+    asked.push_back(std::string(situation) + (rival ? " rival" : ""));
+    return SpokenLine{"1f525", std::format("line {}", count)};
+  });
+  director.Remember(1, 0.0, 0.0f, 0.0f, 3.0f, true, true);
+  const auto hello = director.OnStart(1.0, order);
+  REQUIRE(hello);
+  REQUIRE(hello->text == "line 0");
+  REQUIRE(hello->EmojiCode() == "1f525");
+  REQUIRE(hello->rival);
+  REQUIRE(asked.back() == "start.revenge rival");
+  director.SetRaceRival(2, true);
+  const auto charge = director.Speak(5.0, 2, order, Cause::kComingForYou, Emoji::kCool,
+                                     "fallback", "test", false, "charge");
+  REQUIRE(charge);
+  REQUIRE(charge->rival);
+  REQUIRE(asked.back() == "charge rival");
+  // Without a source, the Director's own words.
+  Director plain;
+  plain.Reset(3);
+  const auto own = plain.Speak(5.0, 1, order, Cause::kComingForYou, Emoji::kCool, "fallback",
+                               "test", false, "charge");
+  REQUIRE(own->text == "fallback");
+  REQUIRE(own->EmojiCode() == EmojiCodePoint(Emoji::kCool));
+  REQUIRE(SituationFor(Cause::kShakeItOff) == "shake");
 }

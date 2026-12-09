@@ -23,6 +23,8 @@ class ImmediateDrawer;
 namespace fm4_static_recomp::aireactions {
 
 bool Enabled();
+// The lap count race setup gave the next race (game thread); 0: unknown.
+void SetRaceLaps(int laps);
 
 // --- From the game hooks (src/game_hooks.cpp) ---
 // The CAICar constructor has finished (any thread).
@@ -58,6 +60,10 @@ struct FloatingEmote {
   Placement placement;
   float alpha = 1.0f;
   float scale = 1.0f;
+  std::string emoji_code;     // the Twemoji code point; empty: `emoji`'s
+  bool grey = false;          // between AI drivers: grey and smaller
+  std::string name;           // the driver's, under the bubble
+  bool rival_marker = false;  // a rival of the player's this race: a small mark all race
 };
 std::vector<FloatingEmote> FloatingEmotes();
 // The reputation meter, when it is on screen.
