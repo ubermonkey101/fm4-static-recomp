@@ -22,5 +22,7 @@ using GuestCall = std::function<uint32_t(uint32_t address, uint32_t argument, do
 
 // Once per main loop iteration, on the game thread.
 void Tick(uint8_t* base, double step_seconds, const GuestCall& call);
+// R3b: at 0x822F8660 (the AI follower's steering, the target point just read from its line).
+void SteerTarget(uint8_t* base, uint32_t r1, uint32_t point, uint32_t follower);
 
 }  // namespace fm4_static_recomp::aispike

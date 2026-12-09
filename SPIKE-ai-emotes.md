@@ -583,3 +583,42 @@ left the road and nearly stopped.
   `_lane_seconds`.
 - Per-period dumps of each car's dynamics (kind 3), passing driver (4), meta driver (5) and
   follower (6) go to `--fm4_ai_spike_dump`.
+
+## R3b: offsetting the steering target (2026-12-08): PASS
+
+**Where the AI steers.**
+- The clearances at `CPassingDriver+0x2D8`/`+0x2DC` only feed its speed: `sub_82A91C08` blends
+  them into 15 values and `sub_82A976D8` (the follow state) turns them into a target speed.
+  They do not move the car across.
+- The follower's steering is `sub_822F8498`. It asks its line for the point ahead (line vtable
+  `+4`), copies it to the stack at `r1+144`, and steers at it through `sub_822ECDB8`; steer =
+  clamp(`+740` × the result).
+- Byte `+688` switches it to an override target (point `+640`, direction `+624`). Only the
+  passing code sets it (`sub_82A95AD0`, from `CPassingDriver+0x8B0`). Writing a point ahead on
+  the racing line there every frame made the cars crawl (0–10 km/h while held), so that path
+  is not a plain "steer here".
+
+**The lever.** A mid-function hook at `0x822F8660` (`Fm4AiSteerTarget`, r1/r3/r31), after the
+line's point is copied and before the steering loads it. It adds N metres to the left of the
+car's direction of travel for the chosen followers. Probe: `--fm4_ai_spike_offset=<m>` with
+`fm4_ai_spike_only`, `_lane_at`, `_lane_seconds`. It also logs `LATERAL` every 0.2 s: each AI
+car's distance from its own line's target, sideways.
+
+**Measured.** Odd cars shifted from 35 s to 45 s; even cars are the control. Scripted Quick Race,
+Bernese Alps, full throttle. "Change" is the car's sideways distance from its own line, during
+minus before.
+
+| Offset | Odd cars' change | Even cars' | Odd cars' speed held / controls |
+|---:|---:|---:|---|
+| +4 m | +4.49 m (+2.2 to +6.0) | +0.01 m | 107–153 / 110–139 km/h |
+| −4 m | −4.61 m (−2.8 to −5.8) | −0.20 m | 87–132 / 117–155 km/h |
+
+- The cars hold the offset, at racing speed, and return to the line when released.
+- ±3 m runs measured against the field's spread instead of each car's own line were too noisy
+  to read (that measure, `r3_lane.py`, swings ±5 m on its own).
+
+**Result.** A per-car lateral offset around the racing line works. E6 (moving across to block,
+moving to the outside to let the player by) can build on it.
+- Not yet checked: larger offsets, the track edge (the offset is not clamped to the road), and
+  how it fights the AI's own avoidance when the player is alongside.
+- The hook is Rev 1 only (`config/rexglue/analysis/fragments-rev1.toml`).

@@ -646,6 +646,14 @@ address = 0x82A98B88
 name = "Fm4AiDriverConfigured"
 registers = ["r31"]
 
+# The AI follower's steering (sub_822F8498): the target point its line returned, in the
+# caller's stack copy at r3 = r1 + 144, before lvx128 v127 loads it; r31 the follower. The AI
+# spike's R3b probe (--fm4_ai_spike_offset) moves it to steer a car off its line.
+[[midasm_hook]]
+address = 0x822F8660
+name = "Fm4AiSteerTarget"
+registers = ["r1", "r3", "r31"]
+
 # Tonemap controls (Rev 1 only; no 1.0 addresses known): fm4_exposure_offset and the
 # fm4_tonemap_override diagnostics adjust the block the tonemap constant setter reads
 # (src/game_hooks.cpp, src/tonemap_adjust.h).

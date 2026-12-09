@@ -944,6 +944,14 @@ void Fm4AiCarCreated(PPCRegister& r31) {
   fm4_static_recomp::aireactions::NoteAiCar(r31.u32);
 }
 
+// The AI follower's steering (sub_822F8498, Rev 1) with its line's target point in the stack copy
+// at r3 = r1 + 144: the AI spike's R3b probe moves it to steer a car off its line.
+void Fm4AiSteerTarget(PPCRegister& r1, PPCRegister& r3, PPCRegister& r31) {
+  FM4_HOOK_CENSUS();
+  fm4_static_recomp::aispike::SteerTarget(rex::system::kernel_state()->memory()->virtual_membase(),
+                                         r1.u32, r3.u32, r31.u32);
+}
+
 void Fm4AiDriverConfigured(PPCRegister& r31) {
   FM4_HOOK_CENSUS();
   fm4_static_recomp::aireactions::NoteAiDriver(r31.u32);

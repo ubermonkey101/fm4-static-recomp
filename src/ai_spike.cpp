@@ -68,6 +68,10 @@ REXCVAR_DEFINE_INT32(fm4_ai_spike_lane, -1, "Forza Motorsport 4",
                      "AI spike (R3): force the chosen AI cars (fm4_ai_spike_only) onto this AI "
                      "line (0-7 the alternates, 8 the racing line) for fm4_ai_spike_lane_seconds "
                      "from fm4_ai_spike_lane_at; -1 off");
+REXCVAR_DEFINE_DOUBLE(fm4_ai_spike_offset, 0.0, "Forza Motorsport 4",
+                      "AI spike (R3b): steer the chosen AI cars (fm4_ai_spike_only) this many "
+                      "metres off the racing line (+ left) through the follower's target override, "
+                      "for fm4_ai_spike_lane_seconds from fm4_ai_spike_lane_at; 0 off");
 REXCVAR_DEFINE_DOUBLE(fm4_ai_spike_lane_at, 35.0, "Forza Motorsport 4",
                       "AI spike (R3): seconds after the cars start stepping to force the line");
 REXCVAR_DEFINE_DOUBLE(fm4_ai_spike_lane_seconds, 10.0, "Forza Motorsport 4",
@@ -1332,6 +1336,121 @@ struct LaneTest {
 };
 LaneTest g_lane;
 
+// R3b: steering a car off its line. The follower's steering (sub_822F8498) asks its line for
+// the target point ahead (line vtable +4, at 0x822F8660 the point is in the caller's stack copy
+// at r1+144) and steers at it (sub_822ECDB8). A hook there (SteerTarget) moves that point to the
+// left of the car's direction of travel by the metres the tick set for that follower.
+struct SteerShift {
+  float left_x = 0, left_z = 0;  // unit vector to the car's left
+  float metres = 0;
+};
+std::mutex g_shift_mutex;
+std::map<uint32_t, SteerShift> g_shifts;  // by follower
+// Each follower's target point as its line gave it (x, z), while the offset test is configured.
+std::map<uint32_t, std::pair<float, float>> g_targets;
+bool g_record_targets = false;
+uint64_t g_shift_applied = 0, g_shift_skipped = 0;
+
+struct OffsetTest {
+  bool started = false, ended = false;
+  double next_log = 0;
+};
+OffsetTest g_offset;
+
+void SteerOffset(uint8_t* base) {
+  const double offset = REXCVAR_GET(fm4_ai_spike_offset);
+  if (offset == 0.0) {
+    return;
+  }
+  const double t = g_clock - g_race.started;
+  {
+    // Every AI car: how far left of its line's own target it is (target ahead in the car's
+    // frame; the line's offset from the car is minus this), every 0.2 s from 20 s to 65 s.
+    std::map<uint32_t, std::pair<float, float>> targets;
+    {
+      const std::lock_guard lock(g_shift_mutex);
+      g_record_targets = true;
+      targets = g_targets;
+    }
+    static double next_sample = 0;
+    if (t >= 20.0 && t < 65.0 && g_clock >= next_sample) {
+      next_sample = g_clock + 0.2;
+      std::string list;
+      const std::lock_guard lock(g_roster_mutex);
+      for (const Entry& entry : g_roster) {
+        if (entry.human) {
+          continue;
+        }
+        const uint32_t follower = Follower(base, entry);
+        const auto it = targets.find(follower);
+        if (!follower || it == targets.end()) {
+          continue;
+        }
+        const Vec3 p = LoadVec3(base, entry.dyn + kDynPosition);
+        const Vec3 v = LoadVec3(base, entry.dyn + kDynVelocity);
+        const float speed = std::hypot(v.x, v.z);
+        if (speed < 1.0f) {
+          continue;
+        }
+        const float tx = it->second.first - p.x, tz = it->second.second - p.z;
+        // The target's offset to the car's left: dot with (-vz, vx).
+        const float left = (tx * -v.z + tz * v.x) / speed;
+        list += fmt::format(" {}:{:.2f}", entry.index, -left);
+      }
+      REXLOG_INFO("AI spike: LATERAL t={:.1f}{}", t, list);
+    }
+  }
+  if (g_offset.ended) {
+    return;
+  }
+  const double from = REXCVAR_GET(fm4_ai_spike_lane_at);
+  const double until = from + REXCVAR_GET(fm4_ai_spike_lane_seconds);
+  if (t < from) {
+    return;
+  }
+  const bool ending = t >= until;
+  const bool log = !g_offset.started || ending || g_clock >= g_offset.next_log;
+  std::map<uint32_t, SteerShift> shifts;
+  std::string list;
+  {
+    const std::lock_guard lock(g_roster_mutex);
+    for (const Entry& entry : g_roster) {
+      if (ending || entry.human || !Chosen(entry)) {
+        continue;
+      }
+      const uint32_t follower = Follower(base, entry);
+      if (!follower) {
+        continue;
+      }
+      const Vec3 v = LoadVec3(base, entry.dyn + kDynVelocity);
+      const float speed = std::hypot(v.x, v.z);
+      if (speed < 1.0f) {
+        continue;
+      }
+      // Left of the direction of travel: (-vz, vx) (the analysis's sign).
+      shifts[follower] = {-v.z / speed, v.x / speed, float(offset)};
+      if (log) {
+        list += fmt::format(" #{}", entry.index);
+      }
+    }
+  }
+  uint64_t applied, skipped;
+  {
+    const std::lock_guard lock(g_shift_mutex);
+    g_shifts = std::move(shifts);
+    applied = g_shift_applied;
+    skipped = g_shift_skipped;
+  }
+  if (log) {
+    REXLOG_INFO("AI spike: OFFSET {} t={:.1f} ({:+.1f} m) cars:{}; targets moved {}, skipped {}",
+                !g_offset.started ? "start" : ending ? "end (released)" : "hold", t, offset, list,
+                applied, skipped);
+    g_offset.next_log = g_clock + 1.0;
+  }
+  g_offset.started = true;
+  g_offset.ended = ending;
+}
+
 void ForceLane(uint8_t* base) {
   const int lane = REXCVAR_GET(fm4_ai_spike_lane);
   if (lane < 0 || g_lane.ended) {
@@ -1836,6 +1955,12 @@ void Tick(uint8_t* base, double step_seconds, const GuestCall& call) {
     }
     g_skill_done = false;
     g_lane = LaneTest{};
+    g_offset = OffsetTest{};
+    {
+      const std::lock_guard lock(g_shift_mutex);
+      g_shifts.clear();
+      g_targets.clear();
+    }
     g_camera_stage = 0;
     g_camera_next = 0;
     g_race.active = true;
@@ -1868,6 +1993,7 @@ void Tick(uint8_t* base, double step_seconds, const GuestCall& call) {
     }
     MeasureDriving(base);
     ForceLane(base);
+    SteerOffset(base);
     FindCamera(base);
   }
   if (g_clock < g_race.next_log) {
@@ -1923,6 +2049,40 @@ void Tick(uint8_t* base, double step_seconds, const GuestCall& call) {
   if (events) {
     LogRoster(base);
   }
+}
+
+void SteerTarget(uint8_t* base, uint32_t r1, uint32_t point, uint32_t follower) {
+  const std::lock_guard lock(g_shift_mutex);
+  if (g_record_targets && point == r1 + 144) {
+    uint32_t x, z;
+    std::memcpy(&x, base + point, 4);
+    std::memcpy(&z, base + point + 8, 4);
+    g_targets[follower] = {std::bit_cast<float>(__builtin_bswap32(x)),
+                           std::bit_cast<float>(__builtin_bswap32(z))};
+  }
+  if (g_shifts.empty()) {
+    return;
+  }
+  const auto it = g_shifts.find(follower);
+  if (it == g_shifts.end()) {
+    return;
+  }
+  if (point != r1 + 144) {
+    ++g_shift_skipped;  // not the stack copy: the line's own data, never written
+    return;
+  }
+  const SteerShift& shift = it->second;
+  const auto shift_float = [&](uint32_t address, float by) {
+    uint32_t word;
+    std::memcpy(&word, base + address, 4);
+    float value = std::bit_cast<float>(__builtin_bswap32(word));
+    value += by;
+    word = __builtin_bswap32(std::bit_cast<uint32_t>(value));
+    std::memcpy(base + address, &word, 4);
+  };
+  shift_float(point, shift.left_x * shift.metres);
+  shift_float(point + 8, shift.left_z * shift.metres);
+  ++g_shift_applied;
 }
 
 }  // namespace fm4_static_recomp::aispike

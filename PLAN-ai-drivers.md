@@ -395,7 +395,7 @@ If R3 fails, stop and report: blocking stays aggression-only, and letting by sta
   - **E5:** 143 Twemoji v17.0.3 images are built in. Grey copies are made when they are drawn.
   - 53 unit tests pass. Not yet checked in a race.
   - **Still to do:**
-    - E6 (steering): R3 failed for the line index (see below).
+    - E6 (steering): R3 failed for the line index; R3b passed (see below).
     - The wish list's separate head-motion sliders for forward and back movement.
 - **R3 (2026-12-08): FAIL for the line index.**
   - The AI's per-car line (follower `+760`) steers at once.
@@ -403,3 +403,8 @@ If R3 fails, stop and report: blocking stays aggression-only, and letting by sta
     car off the road.
   - Blocking stays aggression-only and letting by stays a slow-down.
   - Next lead: the clearance-driven offset around the racing line (SPIKE-ai-emotes.md, R3).
+- **R3b (2026-12-08): PASS for a steering-target offset.**
+  - A hook on the follower's steering (`0x822F8660`) moves the line's target point sideways.
+  - ±4 m moved the chosen cars 4.5 m from their line at racing speed; the controls did not move.
+  - E6 can use it: move across to block, move to the outside to let the player by.
+  - Still to check: the track edge, larger offsets, and the AI's own avoidance alongside the player.
