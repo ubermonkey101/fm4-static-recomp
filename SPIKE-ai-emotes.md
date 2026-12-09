@@ -251,9 +251,7 @@ drawer's own font setup later freed (crash in `ImFontCalcTextSizeEx`); the feed 
 font. Grid contacts before the start no longer count.
 
 Known gaps and follow-ups:
-- Drivers are labelled by race position, not name: the name comes from the game database
-  (`SELECT Name FROM AIPlayers WHERE Id=`, 0x8201BDA0, read by `sub_82456018` into a database
-  value object), not yet decoded.
+- ~~Drivers are labelled by race position, not name~~: done 2026-12-08, see "Driver names".
 - ImGui's built-in font is small and pixelated at 720p; the game's own fonts (as the host UI
   draws them) would look better.
 - No off-track (grass/gravel) reactions; the off-track field is still not found.
