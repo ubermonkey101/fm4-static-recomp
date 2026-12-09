@@ -102,6 +102,17 @@ constexpr std::string_view kBackDownLines[] = {
 constexpr std::string_view kLockInLines[] = {
     "Locking in.", "I'm coming for you.", "Got you in my sights.", "Here I come.",
     "Reeling you in."};
+constexpr std::string_view kGiveBackLines[] = {
+    "Thanks, respect.", "Fair play.", "Appreciated.", "That's how it's done.", "Classy. Thanks."};
+constexpr std::string_view kNoGiveBackLines[] = {
+    "Keeping it, huh?", "Not giving it back? Noted.", "So that's how it is.",
+    "You owe me one.", "Unbelievable."};
+constexpr std::string_view kBlueYieldLines[] = {
+    "Go ahead.", "Blue flag, all yours.", "Through you go.", "Lapping me? Fine.", "After you."};
+constexpr std::string_view kBlueHoldLines[] = {
+    "Make me.", "Blue flag? Never heard of it.", "Earn it.", "I'm racing too!", "Not so fast."};
+constexpr std::string_view kDefendLines[] = {
+    "Door's shut.", "Not through here.", "Covering the inside.", "Nice try.", "Mine."};
 constexpr std::string_view kLaugh[] = {
     "Ouch!", "Nice wall.", "That'll buff out.", "Walls aren't brakes!", "Hope that's a rental.",
     "Need a map?"};
@@ -590,6 +601,26 @@ std::optional<Reaction> Director::OnNerve(double time, int car, Cause cause,
   }
 }
 
+std::optional<Reaction> Director::OnCraft(double time, int car, Cause cause,
+                                          const RaceOrder& order) {
+  if (car <= 0 || size_t(car) >= cars_.size()) {
+    return std::nullopt;
+  }
+  switch (cause) {
+    case Cause::kBlueYield:
+      return Reply(time, car, order, cause, Emoji::kThumbsUp, Pick(kBlueYieldLines),
+                   "blue flag: lets the player lap it");
+    case Cause::kBlueHold:
+      return Reply(time, car, order, cause, Emoji::kSmirk, Pick(kBlueHoldLines),
+                   "blue flag: holds the line against the player");
+    case Cause::kDefend:
+      return Reply(time, car, order, cause, Emoji::kShield, Pick(kDefendLines),
+                   "defending against the player", true);
+    default:
+      return std::nullopt;
+  }
+}
+
 float Director::GrudgeValue(size_t car, double time) const {
   return car < cars_.size() ? FadedGrudge(cars_[car], time) : 0.0f;
 }
@@ -725,6 +756,8 @@ std::optional<Reaction> Director::OnOvertake(const Overtake& overtake, const Rac
     CarMemory& memory = cars_[ai];
     if (time - memory.last_player_hit <= options_.dirty_pass_window) {
       Wrong(memory, time);
+      memory.owed = true;
+      memory.give_back_until = time + options_.give_back_seconds;
       conduct_.push_back({time, ai, Conduct::kDirtyPass});
       return Reply(time, ai, order, Cause::kDirtyPass, Emoji::kRage, Pick(kDirty),
                    std::format("player passed it right after hitting it (grudge {})",
@@ -746,6 +779,17 @@ std::optional<Reaction> Director::OnOvertake(const Overtake& overtake, const Rac
   if (overtake.passed == 0 && overtake.passer > 0 && size_t(overtake.passer) < cars_.size()) {
     const int ai = overtake.passer;
     CarMemory& memory = cars_[ai];
+    if (memory.owed && time <= memory.give_back_until) {
+      // The place given back: the grudge for it is gone.
+      memory.owed = false;
+      memory.grudge = 0;
+      memory.respect += memory.personality.respect_gain * 2.0f;
+      conduct_.push_back({time, ai, Conduct::kGiveBack});
+      return Reply(time, ai, order, Cause::kGiveBack, Emoji::kHandshake, Pick(kGiveBackLines),
+                   std::format("player gave the place back (respect {:.1f})", memory.respect),
+                   true);
+    }
+    memory.owed = false;
     const int grudge = GrudgeAt(size_t(ai), time);
     if (grudge > 0) {
       return Reply(time, ai, order, Cause::kPayback, Emoji::kSmirk, Pick(kPayback),
@@ -765,6 +809,19 @@ std::optional<Reaction> Director::OnNear(double time, const RaceOrder& order,
   std::optional<Reaction> reply;
   for (size_t i = 1; i < cars.size() && i < cars_.size(); ++i) {
     CarMemory& memory = cars_[i];
+    if (memory.owed && time > memory.give_back_until) {
+      // Not given back: the grudge grows.
+      memory.owed = false;
+      Wrong(memory, time);
+      if (!reply) {
+        reply = Reply(time, int(i), order, Cause::kNoGiveBack, Emoji::kAngry,
+                      Pick(kNoGiveBackLines),
+                      std::format("player kept a place taken by contact (grudge {})",
+                                  GrudgeAt(i, time)),
+                      true);
+      }
+      continue;
+    }
     const float distance = Distance(cars[i], cars[0]);
     const bool was_near = memory.close_by;
     if (distance <= options_.flare_near) {

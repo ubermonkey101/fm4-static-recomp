@@ -187,6 +187,11 @@ enum class Cause : uint8_t {
   kFear,             // under the player's pressure, rattled
   kBackDown,         // under the player's pressure, lets them through
   kLockIn,           // chasing the player, raises their game
+  kGiveBack,         // the player gave back a place taken by contact
+  kNoGiveBack,       // ... and did not, in time
+  kBlueYield,        // being lapped: lets the player by
+  kBlueHold,         // being lapped: makes the player work for it
+  kDefend,           // chased by the player: shuts the door
 };
 
 // What the player did, for their reputation: every one, replied to or not.
@@ -249,6 +254,7 @@ class Director {
     float hard_intensity = 50.0f;
     // A pass this soon after the player hit that car is a dirty pass.
     double dirty_pass_window = 5.0;
+    double give_back_seconds = 10.0;  // to give back a place taken by contact
     // A wall hit this strong makes the nearest AI car laugh, if one is this close (metres).
     float wall_laugh_intensity = 30.0f;  // scraping along a wall is about 16
     float wall_laugh_distance = 60.0f;
@@ -289,6 +295,12 @@ class Director {
   // A driver's nerves answering the player's pressure (`cause`: kFocus, kFear, kBackDown or
   // kLockIn).
   std::optional<Reaction> OnNerve(double time, int car, Cause cause, const RaceOrder& order);
+  // Racecraft against the player (`cause`: kBlueYield, kBlueHold or kDefend).
+  std::optional<Reaction> OnCraft(double time, int car, Cause cause, const RaceOrder& order);
+  // Whether the player owes `car` a place taken by contact.
+  bool Owed(size_t car, double time) const {
+    return car < cars_.size() && cars_[car].owed && time <= cars_[car].give_back_until;
+  }
   // The player's conduct since the last call.
   std::vector<ConductEvent> TakeConduct() { return std::exchange(conduct_, {}); }
   // The grudge, unrounded, faded by `time`.
@@ -320,6 +332,8 @@ class Director {
     float rivalry = 0;
     bool rival = false;
     bool beaten_last = false;
+    double give_back_until = -1e9;  // the player owes this car a place until then
+    bool owed = false;
   };
 
   float FadedGrudge(const CarMemory& memory, double time) const;

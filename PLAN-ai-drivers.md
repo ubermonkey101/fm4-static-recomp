@@ -226,3 +226,38 @@ source and licence as the first 13:
     - A driver stuck in the pack reached fatigue 0.83 and got sloppy, which is what led to the
       slower rate under pressure.
     - 36 unit tests pass.
+- **C1–C4 done (2026-12-08).** C1 is in the Director; C2–C4 are in `src/ai_racecraft.*`.
+  - **Give-back:**
+    - A dirty pass means the player owes that car a place for 10 s.
+    - Letting it back by clears its grudge, adds twice the usual respect and +5 reputation
+      ("Thanks, respect." 🤝).
+    - Keeping it is one more wrong, which feeds the rivalry ("Keeping it, huh?" 😠).
+    - Both replies are priority.
+  - **Blue flags:**
+    - When the player is 0.75 laps or more ahead and close behind, gentlemen, rookies and
+      veterans yield for 10 s (pace 0.85, aggression 0, 3 m room, "Go ahead." 👍).
+    - Hotheads and sulkers hold the line (aggression 1, no room, "Make me." 😏).
+    - At most once every 40 s per car.
+  - **Defending:**
+    - After 1.5 s chased from behind on the same lap, a driver may defend for 6 s
+      (aggression 1, 0.3 m room) and won't decide again for 12 s.
+    - The chance is 0.15 + 0.5 × confidence. Add 0.15 if it flares, 0.3 if fired up, and up
+      to 0.3 more against a dirty player; take 0.2 off against a clean one.
+    - The player is always told ("Door's shut." 🛡, priority).
+    - Blocking moves wait for R3.
+  - **Pack:** within 30 m of the player:
+
+    | Player's reputation | Pack's driving |
+    |---|---|
+    | -40 or lower | aggression 1, 0.3 m room |
+    | -20 or lower | aggression 0.8 |
+    | 20 or higher | 1.5 m room |
+    | 40 or higher | 2.5 m room |
+
+  - **What wins when several apply:** base, then pack, then sloppy, then defending, then nerves,
+    then blue flag, then mood.
+  - **Checked in a scripted race with reputation -50:**
+    - The pack drove at aggression 1.
+    - 10 defends, one against the player.
+    - A rattled driver's room overrode defending.
+    - 38 unit tests pass.

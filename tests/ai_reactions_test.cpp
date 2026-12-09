@@ -8,6 +8,7 @@
 
 #include "ai_paddock.h"
 #include "ai_pressure.h"
+#include "ai_racecraft.h"
 #include "ai_reactions_logic.h"
 
 using namespace fm4_static_recomp::aireactions;
@@ -851,4 +852,114 @@ TEST_CASE("Nerves answer pressure by personality, skill and reputation", "[ai_re
   const auto fear = director.OnNerve(1.0, 1, Cause::kFear, order);
   REQUIRE(fear);
   REQUIRE(fear->emoji == Emoji::kAnxious);
+}
+
+TEST_CASE("Giving back a place taken by contact clears the grudge", "[ai_reactions]") {
+  RaceOrder order;
+  const auto cars = TwoCars(0.0f, 5.0f);
+  order.Update(0.0, cars);
+  Director director;
+  REQUIRE(director.OnContact({0, 1, 10.0, 10.0, 30.0f, 3, 0, 1.0f}, order, cars));
+  REQUIRE(director.OnOvertake({11.5, 0, 1}, order)->cause == Cause::kDirtyPass);
+  REQUIRE(director.Owed(1, 12.0));
+  REQUIRE(director.GrudgeAt(1, 12.0) > 0);
+  // The player lets it back by within 10 s.
+  const auto thanks = director.OnOvertake({18.0, 1, 0}, order);
+  REQUIRE(thanks);
+  REQUIRE(thanks->cause == Cause::kGiveBack);
+  REQUIRE(thanks->emoji == Emoji::kHandshake);
+  REQUIRE(director.GrudgeAt(1, 18.5) == 0);
+  REQUIRE_FALSE(director.Owed(1, 18.5));
+  const auto conduct = director.TakeConduct();
+  REQUIRE(conduct.back().conduct == Conduct::kGiveBack);
+
+  // Kept: after 10 s the grudge grows, said once.
+  Director kept;
+  REQUIRE(kept.OnContact({0, 1, 10.0, 10.0, 30.0f, 3, 0, 1.0f}, order, cars));
+  REQUIRE(kept.OnOvertake({11.5, 0, 1}, order));
+  const int before = kept.GrudgeAt(1, 20.0);
+  REQUIRE_FALSE(kept.OnNear(20.0, order, TwoCars(0.0f, 80.0f)));
+  const auto noted = kept.OnNear(22.0, order, TwoCars(0.0f, 80.0f));
+  REQUIRE(noted);
+  REQUIRE(noted->cause == Cause::kNoGiveBack);
+  REQUIRE(kept.GrudgeAt(1, 22.0) > before);
+  REQUIRE_FALSE(kept.OnNear(30.0, order, TwoCars(0.0f, 80.0f)));
+  REQUIRE(kept.Wrongs(1) == 3);  // the ram, the dirty pass, the place kept
+}
+
+TEST_CASE("Blue flags, defending and the pack", "[ai_reactions]") {
+  // Who yields to the lapping player.
+  REQUIRE(Racecraft::Yields(PersonalityOf(Temperament::kGentleman)));
+  REQUIRE(Racecraft::Yields(PersonalityOf(Temperament::kRookie)));
+  REQUIRE_FALSE(Racecraft::Yields(PersonalityOf(Temperament::kHothead)));
+  REQUIRE_FALSE(Racecraft::Yields(PersonalityOf(Temperament::kSulker)));
+  REQUIRE(SettingsFor(Craft::kYield).aggression == 0.0f);
+  REQUIRE(SettingsFor(Craft::kHoldLine).clearance == 0.0f);
+
+  // The player close behind car 1 (a hothead) and car 2 (a gentleman), a lap ahead of both.
+  Proximity proximity;
+  proximity.Reset(3);
+  const std::vector<Personality> people = {Personality{}, PersonalityOf(Temperament::kHothead),
+                                           PersonalityOf(Temperament::kGentleman)};
+  const std::vector<CarState> cars = {Car(0, 92, 0, 30), Car(0, 100, 0, 30),
+                                      Car(40, 300, 0, 30)};
+  Racecraft craft(RacecraftOptions{}, 3);
+  craft.Reset(3);
+  std::vector<CraftEvent> events;
+  for (int i = 0; i <= 20; ++i) {
+    const double t = i * 0.1;
+    proximity.Update(t, cars);
+    for (const auto& event : craft.Update(t, proximity, {2.1, 1.2, 1.3}, people, {}, 0.0f)) {
+      events.push_back(event);
+    }
+  }
+  REQUIRE(events.size() == 1);
+  REQUIRE(events[0].car == 1);
+  REQUIRE(events[0].craft == Craft::kHoldLine);
+  REQUIRE(craft.Current(1, 5.0) == Craft::kHoldLine);
+  REQUIRE(craft.Current(1, 13.0) == Craft::kNone);
+
+  // Defending: more likely when fired up, against a dirty player; less against a clean one.
+  const Personality veteran = PersonalityOf(Temperament::kVeteran);
+  const float base = Racecraft::DefendChance(veteran, false, true, 0.0f);
+  REQUIRE(Racecraft::DefendChance(veteran, true, true, 0.0f) > base);
+  REQUIRE(Racecraft::DefendChance(veteran, false, true, -80.0f) > base);
+  REQUIRE(Racecraft::DefendChance(veteran, false, true, 60.0f) < base);
+  REQUIRE(Racecraft::DefendChance(PersonalityOf(Temperament::kRookie), false, true, 0.0f) < base);
+  // Chased on the same lap, a driver decides once per cooldown.
+  int defended = 0, decided = 0;
+  for (int run = 0; run < 40; ++run) {
+    Racecraft chase(RacecraftOptions{}, 100 + run);
+    Proximity near;
+    for (int i = 0; i <= 50; ++i) {
+      const double t = i * 0.1;
+      near.Update(t, {Car(0, 92, 0, 30), Car(0, 100, 0, 30)});
+      for (const auto& event :
+           chase.Update(t, near, {1.0, 1.01}, {Personality{}, veteran}, {false, true}, 0.0f)) {
+        REQUIRE(event.craft == Craft::kDefend);
+        REQUIRE(event.against == 0);
+        REQUIRE(event.time >= 1.5);
+        ++defended;
+      }
+    }
+    ++decided;
+  }
+  REQUIRE(defended > 20);  // a fired-up veteran mostly defends
+  REQUIRE(defended <= decided);
+
+  // The pack: dirty raced harder, clean given room.
+  REQUIRE(PackSettings(-60.0f).aggression == 1.0f);
+  REQUIRE(PackSettings(-25.0f).aggression == 0.8f);
+  REQUIRE(PackSettings(0.0f) == DriveSettings{});
+  REQUIRE(PackSettings(50.0f).clearance == 2.5f);
+
+  // The Director words the player's side of it.
+  RaceOrder order;
+  order.Update(0.0, TwoCars(0.0f, 5.0f));
+  Director director;
+  director.Reset(2);
+  const auto defend = director.OnCraft(1.0, 1, Cause::kDefend, order);
+  REQUIRE(defend);
+  REQUIRE(defend->emoji == Emoji::kShield);
+  REQUIRE(defend->priority);  // the player is always told
 }

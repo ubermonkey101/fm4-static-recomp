@@ -4,6 +4,7 @@
 
 #include "ai_paddock.h"
 #include "ai_pressure.h"
+#include "ai_racecraft.h"
 
 #ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
@@ -164,6 +165,8 @@ struct Race {
   PlayerSkill skill;
   Fatigue fatigue;
   Nerves nerves;
+  Racecraft craft;
+  std::vector<DriveSettings> pack;             // by car: the pack's answer to the reputation
   uint64_t name_cursor = 0;                    // the name search, 0 once it is done
 };
 Race g_race;
@@ -516,19 +519,31 @@ void UpdateMoods(uint8_t* base, const GuestCall& call) {
     const Mood mood = g_race.moods.Get(car, g_clock);
     const Nerve nerve = g_race.nerves.Current(car, g_clock);
     const bool sloppy = g_race.fatigue.Sloppy(car, g_clock);
-    DriveSettings own = g_race.drivers[car]->base;
+    const Craft craft = g_race.craft.Current(car, g_clock);
+    const DriveSettings pack = car < g_race.pack.size() ? g_race.pack[car] : DriveSettings{};
+    DriveSettings own = Combine(g_race.drivers[car]->base, pack);
     if (sloppy) {
       own = Combine(own, SloppySettings());
     }
-    const DriveSettings settings =
-        Combine(Combine(own, SettingsFor(nerve)), SettingsFor(mood));
+    // Later ones win: defending gives way to nerves, nerves to a blue flag, all to the mood.
+    DriveSettings settings = own;
+    if (craft == Craft::kDefend) {
+      settings = Combine(settings, SettingsFor(craft));
+    }
+    settings = Combine(settings, SettingsFor(nerve));
+    if (craft != Craft::kDefend) {
+      settings = Combine(settings, SettingsFor(craft));
+    }
+    settings = Combine(settings, SettingsFor(mood));
     if (settings == g_race.drivers[car]->applied) {
       continue;
     }
-    REXLOG_INFO("AI reactions: t={:.2f} P{} (#{}) {}, {}{}{}: pace x{:.2f}, aggression {}, "
+    REXLOG_INFO("AI reactions: t={:.2f} P{} (#{}) {}, {}{}{}{}{}: pace x{:.2f}, aggression {}, "
                 "clearance {}, boost {}",
                 g_clock - g_race.started, g_race.order.Position(car), car, MoodName(mood),
                 NerveName(nerve), sloppy ? ", sloppy" : "",
+                craft != Craft::kNone ? std::format(", {}", CraftName(craft)) : std::string(),
+                pack == DriveSettings{} ? "" : ", pack",
                 g_race.drivers[car]->base == DriveSettings{} ? "" : " (improved rival)",
                 settings.pace,
                 settings.aggression ? std::format("{:.2f}", *settings.aggression) : "game's",
@@ -795,6 +810,7 @@ void StartRace(std::vector<uint32_t> ai_cars, std::vector<uint32_t> dynamics) {
   g_race.skill.Reset();
   g_race.fatigue.Reset(g_race.ai_cars.size());
   g_race.nerves.Reset(g_race.ai_cars.size());
+  g_race.craft.Reset(g_race.ai_cars.size());
   g_race.drivers.clear();
   g_race.names.assign(g_race.ai_cars.size(), std::string());
   g_race.improved.assign(g_race.ai_cars.size(), false);
@@ -1016,6 +1032,45 @@ void UpdatePressure(double step_seconds) {
                                                         : Cause::kBackDown;
     React(g_race.director.OnNerve(g_clock, event.car, cause, g_race.order));
   }
+  g_race.pack.assign(g_race.cars.size(), DriveSettings{});
+  const DriveSettings pack = PackSettings(g_reputation.score());
+  for (size_t car = 1; car < g_race.cars.size(); ++car) {
+    const float dx = g_race.cars[car].position.x - g_race.cars[0].position.x;
+    const float dz = g_race.cars[car].position.z - g_race.cars[0].position.z;
+    if (dx * dx + dz * dz <= 30.0f * 30.0f) {
+      g_race.pack[car] = pack;
+    }
+  }
+  std::vector<bool> fired_up(g_race.cars.size(), false);
+  for (size_t car = 1; car < fired_up.size(); ++car) {
+    fired_up[car] = g_race.moods.Get(car, g_clock) == Mood::kFiredUp;
+  }
+  if (g_race.personalities.size() != g_race.cars.size()) {
+    g_race.personalities.resize(g_race.cars.size());
+  }
+  for (const CraftEvent& event :
+       g_race.craft.Update(g_clock, g_race.proximity, progress, g_race.personalities, fired_up,
+                           g_reputation.score())) {
+    const size_t car = size_t(event.car);
+    REXLOG_INFO("AI reactions: t={:.2f} P{} (#{}{}) {} against #{}{}", event.time - g_race.started,
+                g_race.order.Position(car), car,
+                car < g_race.names.size() && !g_race.names[car].empty() ? " " + g_race.names[car]
+                                                                        : "",
+                CraftName(event.craft), event.against,
+                event.craft == Craft::kDefend
+                    ? std::format(" (chance {:.2f})",
+                                  Racecraft::DefendChance(g_race.personalities[car], fired_up[car],
+                                                          event.against == 0,
+                                                          g_reputation.score()))
+                    : std::string());
+    if (event.against != 0 || !REXCVAR_GET(fm4_ai_reactions_behaviour)) {
+      continue;
+    }
+    const Cause cause = event.craft == Craft::kYield      ? Cause::kBlueYield
+                        : event.craft == Craft::kHoldLine ? Cause::kBlueHold
+                                                          : Cause::kDefend;
+    React(g_race.director.OnCraft(g_clock, event.car, cause, g_race.order));
+  }
 }
 
 }  // namespace
@@ -1154,6 +1209,7 @@ void Tick(uint8_t* base, double step_seconds, const GuestCall& call) {
     g_race.skill.Reset();
     g_race.fatigue.Reset(g_race.cars.size());
     g_race.nerves.Reset(g_race.cars.size());
+    g_race.craft.Reset(g_race.cars.size());
     if (REXCVAR_GET(fm4_ai_reactions_behaviour)) {
       LinkDrivers(base);
     }
