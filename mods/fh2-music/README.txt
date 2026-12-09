@@ -17,6 +17,8 @@ What you get
 - In the launcher, SETTINGS -> CUSTOM SOUNDTRACK -> RACE MUSIC chooses how the songs play:
     REPLACE ORIGINAL (the default): races play only the FH2 radio.
     ADD TO ORIGINAL: each new race song comes from FH2 or from FM4's own soundtrack, half and half.
+- The launcher's MODS page lists FORZA HORIZON 2 RADIO. Switching it off makes races play FM4's
+  own music again and keeps the songs installed.
 - FM4 shuffles each set and controls the fades and volume as it does for its own soundtrack.
   The MUSIC ON CRASH option applies to these songs too.
   MUSIC FILTER does not apply, because FM4 never filters custom music.

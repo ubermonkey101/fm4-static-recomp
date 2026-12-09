@@ -20,6 +20,8 @@ REXCVAR_DEFINE_STRING(fm4_menu_music_folder, "", "Forza Motorsport 4",
                       "Shuffled menu MP3/WAV folder; empty uses the original soundtrack (restart required)");
 REXCVAR_DEFINE_STRING(fm4_race_music_folder, "", "Forza Motorsport 4",
                       "Shuffled race MP3/WAV folder; empty uses the original soundtrack (restart required)");
+REXCVAR_DEFINE_BOOL(fm4_custom_race_music, true, "Forza Motorsport 4",
+                    "Play the race music folder; false keeps the original race soundtrack (restart required)");
 REXCVAR_DEFINE_STRING(fm4_custom_music_mode, "replace", "Forza Motorsport 4",
                       "replace: only the custom folders play; add: each song is picked from the custom folder "
                       "or the original soundtrack, half and half (restart required)");
@@ -128,6 +130,10 @@ void InitializeCustomMusic() {
                                           REXCVAR_GET(fm4_race_music_folder)};
   for (size_t i = 0; i < folders.size(); ++i) {
     if (folders[i].empty()) continue;
+    if (i == 1 && !REXCVAR_GET(fm4_custom_race_music)) {
+      REXLOG_INFO("Custom race music: switched off on the MODS page; using the original soundtrack");
+      continue;
+    }
     auto& playlist = g_playlists[i];
     playlist.tracks = rex::audio::HostMusicPlayer::FindTracks(rex::to_path(folders[i]));
     if (playlist.tracks.empty()) {

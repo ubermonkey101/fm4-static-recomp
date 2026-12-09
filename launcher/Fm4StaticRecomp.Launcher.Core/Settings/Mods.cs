@@ -88,6 +88,11 @@ public static class Mods
         new("hud_toggle", "HUD TOGGLE",
             "Lap time and position starts hidden while driving; the right stick's click (or F8) shows and hides it.",
             "fm4_hud_timers_toggle"),
+        new("fh2_music", "FORZA HORIZON 2 RADIO",
+            "Races play the three FH2 radio stations, copied from your own FH2 disc by the mod's Install-Mod.ps1 " +
+            "into the RACE MUSIC FOLDER. SETTINGS -> CUSTOM SOUNDTRACK chooses whether they replace FM4's songs " +
+            "or join them. Off: races play FM4's own music; the songs stay installed.",
+            "fm4_custom_race_music"),
         new("tonemap_controls", "TONEMAP CONTROLS",
             "EXPOSURE and CONTRAST at the end of the game's GRAPHICS page (F6).",
             "fm4_tonemap_controls"),

@@ -178,12 +178,14 @@ public class LaunchArgumentsTests
         using var _ = temp;
         Directory.CreateDirectory(Path.GetDirectoryName(layout.LauncherToml)!);
         settings.ModsOn["head_motion"] = false;
+        settings.ModsOn["fh2_music"] = false;
         settings.Save();
         Assert.Contains("mod_head_motion = false", File.ReadAllText(layout.LauncherToml));
         Assert.Contains("mod_ai_reactions = true", File.ReadAllText(layout.LauncherToml));
         settings = LauncherSettings.Load(layout.LauncherToml);
         var args = LaunchArguments.ForPlay(layout, "0.3.3", profile, settings, new WindowsPlatform());
         Assert.Contains("--fm4_head_motion=false", args);
+        Assert.Contains("--fm4_custom_race_music=false", args);
         Assert.DoesNotContain(args, a => a.StartsWith("--fm4_ai_reactions="));
         settings.CommandLineOptions = "--fm4_head_motion=true";
         args = LaunchArguments.ForPlay(layout, "0.3.3", profile, settings, new WindowsPlatform());
