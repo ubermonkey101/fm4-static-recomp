@@ -183,6 +183,10 @@ enum class Cause : uint8_t {
   kRacingIncident,   // a hit both drove into: no one's fault
   kFlareUp,          // an old grudge, the player near again
   kRivalGreeting,    // a rival from earlier races, at the start
+  kFocus,            // under the player's pressure, raises their game
+  kFear,             // under the player's pressure, rattled
+  kBackDown,         // under the player's pressure, lets them through
+  kLockIn,           // chasing the player, raises their game
 };
 
 // What the player did, for their reputation: every one, replied to or not.
@@ -282,6 +286,9 @@ class Director {
                 bool beaten_last);
   // At the start: the fiercest rival says hello.
   std::optional<Reaction> OnStart(double time, const RaceOrder& order);
+  // A driver's nerves answering the player's pressure (`cause`: kFocus, kFear, kBackDown or
+  // kLockIn).
+  std::optional<Reaction> OnNerve(double time, int car, Cause cause, const RaceOrder& order);
   // The player's conduct since the last call.
   std::vector<ConductEvent> TakeConduct() { return std::exchange(conduct_, {}); }
   // The grudge, unrounded, faded by `time`.

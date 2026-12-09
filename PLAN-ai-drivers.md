@@ -188,3 +188,41 @@ source and licence as the first 13:
   - **Concern:** Quick Race draws its field from a large pool of drivers, so a rival seldom
     comes back, except after a restart. Bringing rivals back would need writing a rival's name
     into a driver on the grid. That is not tried yet.
+- **B1–B3 done (2026-12-08), in `src/ai_pressure.*`.**
+  - **Proximity:** each frame it works out who is close behind whom (2–14 m back, within 3 m
+    to the side) and who is alongside (within 5 m along, 1–4.5 m to the side). It keeps a car
+    under pressure through gaps of up to 0.6 s.
+  - **Player skill (0 to 1):** your progress rate over the last minute against the middle of
+    the field. 10% slower is 0 and 10% faster is 1.
+  - **Fatigue (0 to 1):**
+
+    | What happens | Rate |
+    |---|---|
+    | Racing | +0.0015 a second |
+    | Under pressure | +0.007 a second more |
+    | Each contact | +0.08 |
+    | Free and clear | -0.004 a second |
+
+    From 0.7 a driver gets a chance of a 3 s sloppy spell every 15 s: pace 0.92, aggression 1,
+    no room left. Real offroad mistakes wait for R2.
+  - **Nerves:** after 3 s of pressure a driver answers once, then not again for 15 s:
+    - focused: aggression 1
+    - rattled: pace 0.92, 1.5 m room
+    - nothing
+    - backing down: pace 0.85, aggression 0, 3 m room
+    - **What the weights depend on:**
+      - The driver's confidence, lowered by fatigue.
+      - Your skill when the pressure is yours.
+      - Your reputation: dirty is feared, clean is let through.
+      - Only drivers with confidence under 0.5 back down.
+    - **Locking in:** after 4 s chasing a car, a driver may lock in (aggression 1). The chance
+      is confidence × (1 − fatigue) × 0.5.
+    - Speed for focus and locking in waits for R1.
+  - **What you see:** replies ("Not today." 😎, "Too close!" 😰, "After you." 🙏, "Locking in."
+    😎) show only for pressure from you. They need the behaviour flag, because only then does
+    the driving change. The usual per-driver cooldown and show gate apply.
+  - **Checked in a scripted race:**
+    - 16 nerve answers in two minutes, one of them to the player.
+    - A driver stuck in the pack reached fatigue 0.83 and got sloppy, which is what led to the
+      slower rate under pressure.
+    - 36 unit tests pass.

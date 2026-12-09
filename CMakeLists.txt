@@ -43,6 +43,7 @@ set(FM4_HOST_SOURCES
     src/ai_reactions_logic.cpp
     src/ai_reactions_overlay.cpp
     src/ai_paddock.cpp
+    src/ai_pressure.cpp
     src/car_dirt.cpp
     src/code_image_check.cpp
     src/shadow_map.cpp
@@ -151,6 +152,7 @@ if(FM4_BUILD_TESTS)
         tests/ai_reactions_test.cpp
         src/ai_reactions_logic.cpp
         src/ai_paddock.cpp
+        src/ai_pressure.cpp
         src/car_dirt.cpp
         src/audio_gain.cpp
         src/dlc_licenses.cpp

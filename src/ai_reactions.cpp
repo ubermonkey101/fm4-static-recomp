@@ -3,6 +3,7 @@
 #include "ai_reactions.h"
 
 #include "ai_paddock.h"
+#include "ai_pressure.h"
 
 #ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
@@ -158,6 +159,11 @@ struct Race {
   std::vector<std::optional<Driver>> drivers;  // by car index
   std::vector<std::string> names;              // by car index, empty until found
   std::vector<bool> improved;                  // by car index: a rival the player beat last race
+  std::vector<Personality> personalities;      // by car index, plain until named
+  Proximity proximity;
+  PlayerSkill skill;
+  Fatigue fatigue;
+  Nerves nerves;
   uint64_t name_cursor = 0;                    // the name search, 0 once it is done
 };
 Race g_race;
@@ -508,13 +514,21 @@ void UpdateMoods(uint8_t* base, const GuestCall& call) {
       continue;
     }
     const Mood mood = g_race.moods.Get(car, g_clock);
-    const DriveSettings settings = Combine(g_race.drivers[car]->base, SettingsFor(mood));
+    const Nerve nerve = g_race.nerves.Current(car, g_clock);
+    const bool sloppy = g_race.fatigue.Sloppy(car, g_clock);
+    DriveSettings own = g_race.drivers[car]->base;
+    if (sloppy) {
+      own = Combine(own, SloppySettings());
+    }
+    const DriveSettings settings =
+        Combine(Combine(own, SettingsFor(nerve)), SettingsFor(mood));
     if (settings == g_race.drivers[car]->applied) {
       continue;
     }
-    REXLOG_INFO("AI reactions: t={:.2f} P{} (#{}) {}{}: pace x{:.2f}, aggression {}, clearance {}, "
-                "boost {}",
+    REXLOG_INFO("AI reactions: t={:.2f} P{} (#{}) {}, {}{}{}: pace x{:.2f}, aggression {}, "
+                "clearance {}, boost {}",
                 g_clock - g_race.started, g_race.order.Position(car), car, MoodName(mood),
+                NerveName(nerve), sloppy ? ", sloppy" : "",
                 g_race.drivers[car]->base == DriveSettings{} ? "" : " (improved rival)",
                 settings.pace,
                 settings.aggression ? std::format("{:.2f}", *settings.aggression) : "game's",
@@ -710,6 +724,9 @@ void ReadPlayer(const uint8_t* base, uint32_t at) {
         if (i > 0) {
           g_race.director.SetPersonality(i, personality);
           g_race.moods.SetPersonality(i, personality);
+          if (i < g_race.personalities.size()) {
+            g_race.personalities[i] = personality;
+          }
           RememberDriver(i, name);
         }
         REXLOG_INFO("AI reactions: car #{} is driven by \"{}\" (CPlayer {:08X}){}", i, name, at,
@@ -773,6 +790,11 @@ void StartRace(std::vector<uint32_t> ai_cars, std::vector<uint32_t> dynamics) {
   g_race.director.Reset(g_race.ai_cars.size());
   g_race.merger.Clear();
   g_race.moods.Reset(g_race.ai_cars.size());
+  g_race.personalities.assign(g_race.ai_cars.size(), Personality{});
+  g_race.proximity.Reset(g_race.ai_cars.size());
+  g_race.skill.Reset();
+  g_race.fatigue.Reset(g_race.ai_cars.size());
+  g_race.nerves.Reset(g_race.ai_cars.size());
   g_race.drivers.clear();
   g_race.names.assign(g_race.ai_cars.size(), std::string());
   g_race.improved.assign(g_race.ai_cars.size(), false);
@@ -938,11 +960,61 @@ void UpdateFloating() {
 void LogCars() {
   for (size_t i = 0; i < g_race.cars.size(); ++i) {
     const CarState& car = g_race.cars[i];
+    const int pressed = g_race.proximity.PressedBy(i);
     REXLOG_INFO("AI reactions: t={:.1f} #{}{} P{} ({:.1f},{:.1f},{:.1f}) {:.0f} km/h lap {:.4f} "
-                "grudge {}",
+                "grudge {} fatigue {:.2f} {}{}",
                 g_clock - g_race.started, i, i == 0 ? " player" : "", g_race.order.Position(i),
                 car.position.x, car.position.y, car.position.z, Speed(car) * 3.6f,
-                g_race.order.Progress(i), g_race.director.GrudgeAt(i, g_clock));
+                g_race.order.Progress(i), g_race.director.GrudgeAt(i, g_clock),
+                g_race.fatigue.Level(i), NerveName(g_race.nerves.Current(i, g_clock)),
+                pressed >= 0 ? std::format(", pressed by #{}{} for {:.1f} s", pressed,
+                                           g_race.proximity.Alongside(i) ? " alongside" : "",
+                                           g_race.proximity.PressedSeconds(i, g_clock))
+                             : std::string());
+  }
+  REXLOG_INFO("AI reactions: t={:.1f} player skill {:.2f}", g_clock - g_race.started,
+              g_race.skill.Skill());
+}
+
+// Pressure, the player's skill, fatigue and nerves, each frame after the start.
+void UpdatePressure(double step_seconds) {
+  g_race.proximity.Update(g_clock, g_race.cars);
+  std::vector<double> progress(g_race.cars.size());
+  for (size_t i = 0; i < progress.size(); ++i) {
+    progress[i] = g_race.order.Progress(i);
+  }
+  g_race.skill.Update(g_clock, progress);
+  g_race.fatigue.Update(g_clock, step_seconds, g_race.proximity);
+  for (const int car : g_race.fatigue.TakeNewlySloppy()) {
+    REXLOG_INFO("AI reactions: t={:.2f} P{} (#{}) is tired and gets sloppy (fatigue {:.2f})",
+                g_clock - g_race.started, g_race.order.Position(size_t(car)), car,
+                g_race.fatigue.Level(size_t(car)));
+  }
+  const auto events =
+      g_race.nerves.Update(g_clock, g_race.proximity, g_race.fatigue, g_race.personalities,
+                           g_race.skill.Skill(), g_reputation.score());
+  for (const NerveEvent& event : events) {
+    const size_t car = size_t(event.car);
+    const auto weights =
+        Nerves::Weights(g_race.personalities[car], g_race.fatigue.Level(car), event.by == 0,
+                        g_race.skill.Skill(), g_reputation.score());
+    REXLOG_INFO("AI reactions: t={:.2f} P{} (#{}{}) {} ({} #{}; focus {:.2f} fear {:.2f} "
+                "nothing {:.2f} back down {:.2f}, fatigue {:.2f}, player skill {:.2f})",
+                event.time - g_race.started, g_race.order.Position(car), car,
+                car < g_race.names.size() && !g_race.names[car].empty() ? " " + g_race.names[car]
+                                                                        : "",
+                NerveName(event.nerve), event.nerve == Nerve::kLockIn ? "chasing" : "pressed by",
+                event.by, weights[0], weights[1], weights[2], weights[3],
+                g_race.fatigue.Level(car), g_race.skill.Skill());
+    // Shown only when it is about the player, and only when the driving changes with it.
+    if (event.by != 0 || !REXCVAR_GET(fm4_ai_reactions_behaviour)) {
+      continue;
+    }
+    const Cause cause = event.nerve == Nerve::kFocus    ? Cause::kFocus
+                        : event.nerve == Nerve::kFear   ? Cause::kFear
+                        : event.nerve == Nerve::kLockIn ? Cause::kLockIn
+                                                        : Cause::kBackDown;
+    React(g_race.director.OnNerve(g_clock, event.car, cause, g_race.order));
   }
 }
 
@@ -1078,6 +1150,10 @@ void Tick(uint8_t* base, double step_seconds, const GuestCall& call) {
     g_race.set_off = g_clock;
     g_race.mood_test_done = false;
     g_race.order.Reset(g_race.cars.size());
+    g_race.proximity.Reset(g_race.cars.size());
+    g_race.skill.Reset();
+    g_race.fatigue.Reset(g_race.cars.size());
+    g_race.nerves.Reset(g_race.cars.size());
     if (REXCVAR_GET(fm4_ai_reactions_behaviour)) {
       LinkDrivers(base);
     }
@@ -1117,6 +1193,8 @@ void Tick(uint8_t* base, double step_seconds, const GuestCall& call) {
                 contact.b < 0 ? std::string("the world") : std::format("#{}", contact.b),
                 contact.end - contact.start, contact.samples, contact.peak_intensity,
                 contact.closing_speed, contact.aggressor);
+    g_race.fatigue.OnContact(contact.a);
+    g_race.fatigue.OnContact(contact.b);
     React(g_race.director.OnContact(contact, g_race.order, g_race.cars));
   }
   for (const Overtake& overtake : g_race.order.Update(g_clock, g_race.cars)) {
@@ -1126,6 +1204,7 @@ void Tick(uint8_t* base, double step_seconds, const GuestCall& call) {
     React(g_race.director.OnOvertake(overtake, g_race.order));
   }
   React(g_race.director.OnNear(g_clock, g_race.order, g_race.cars));
+  UpdatePressure(step_seconds);
   UpdateReputation();
   if (REXCVAR_GET(fm4_ai_reactions_behaviour)) {
     const std::string test = REXCVAR_GET(fm4_ai_reactions_behaviour_test);

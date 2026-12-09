@@ -93,6 +93,15 @@ constexpr std::string_view kRivalHello[] = {
 constexpr std::string_view kRivalRevenge[] = {
     "Not this time.", "I've been practising.", "Revenge time.", "You got lucky last race.",
     "Today's my day."};
+constexpr std::string_view kFocusLines[] = {
+    "Not today.", "Bring it.", "Focus...", "You won't get by.", "Hold the line."};
+constexpr std::string_view kFearLines[] = {
+    "Too close!", "Back off, please!", "Easy, easy...", "Don't hit me!", "Gah, pressure!"};
+constexpr std::string_view kBackDownLines[] = {
+    "After you.", "Go on then.", "Take it.", "Not worth it.", "Fine, pass."};
+constexpr std::string_view kLockInLines[] = {
+    "Locking in.", "I'm coming for you.", "Got you in my sights.", "Here I come.",
+    "Reeling you in."};
 constexpr std::string_view kLaugh[] = {
     "Ouch!", "Nice wall.", "That'll buff out.", "Walls aren't brakes!", "Hope that's a rental.",
     "Need a map?"};
@@ -555,6 +564,30 @@ std::optional<Reaction> Director::OnStart(double time, const RaceOrder& order) {
                             : std::span<const std::string_view>(kRivalHello)),
                std::format("a rival (rivalry {:.1f}){}", memory.rivalry,
                            revenge ? ", beaten by the player last race" : ""));
+}
+
+std::optional<Reaction> Director::OnNerve(double time, int car, Cause cause,
+                                          const RaceOrder& order) {
+  if (car <= 0 || size_t(car) >= cars_.size()) {
+    return std::nullopt;
+  }
+  const CarMemory& memory = cars_[size_t(car)];
+  switch (cause) {
+    case Cause::kFocus:
+      return Reply(time, car, order, cause, Emoji::kCool, Say(memory, cause, kFocusLines),
+                   "focused under the player's pressure");
+    case Cause::kFear:
+      return Reply(time, car, order, cause, Emoji::kAnxious, Say(memory, cause, kFearLines),
+                   "rattled by the player's pressure");
+    case Cause::kBackDown:
+      return Reply(time, car, order, cause, Emoji::kPray, Say(memory, cause, kBackDownLines),
+                   "backing down under the player's pressure");
+    case Cause::kLockIn:
+      return Reply(time, car, order, cause, Emoji::kCool, Say(memory, cause, kLockInLines),
+                   "locked in, chasing the player");
+    default:
+      return std::nullopt;
+  }
 }
 
 float Director::GrudgeValue(size_t car, double time) const {

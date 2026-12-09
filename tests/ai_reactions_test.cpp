@@ -7,6 +7,7 @@
 #include <vector>
 
 #include "ai_paddock.h"
+#include "ai_pressure.h"
 #include "ai_reactions_logic.h"
 
 using namespace fm4_static_recomp::aireactions;
@@ -712,4 +713,142 @@ TEST_CASE("A rival greets the player, and comes back sharper after losing", "[ai
   REQUIRE(sorry.aggression == 0.0f);
   REQUIRE(sorry.pace < 1.0f);
   REQUIRE(Combine(DriveSettings{}, SettingsFor(Mood::kNormal)) == DriveSettings{});
+}
+
+TEST_CASE("Proximity knows who is close behind or alongside whom", "[ai_reactions]") {
+  Proximity proximity;
+  proximity.Reset(3);
+  // All heading +z at 30 m/s: car 1 eight metres behind car 0, car 2 alongside car 0.
+  std::vector<CarState> cars = {Car(0, 100, 0, 30), Car(0.5f, 92, 0, 30), Car(3.0f, 101, 0, 30)};
+  for (int i = 0; i <= 40; ++i) {
+    proximity.Update(i * 0.1, cars);
+  }
+  REQUIRE(proximity.PressedBy(0) == 2);  // the nearest: alongside
+  REQUIRE(proximity.Alongside(0));
+  REQUIRE(proximity.Chasing(1) == 0);
+  REQUIRE(proximity.ChasingSeconds(1, 4.0) > 3.9);
+  REQUIRE(proximity.PressedBy(1) == -1);
+  // Car 1 falls back out of range: the chase ends after the gap.
+  cars[1] = Car(0.5f, 60, 0, 30);
+  proximity.Update(5.0, cars);
+  REQUIRE(proximity.Chasing(1) == -1);
+  // Stopped cars are not racing.
+  proximity.Update(6.0, {Car(0, 100, 0, 0), Car(0, 92, 0, 0), Car(3, 101, 0, 0)});
+  REQUIRE(proximity.PressedBy(0) == -1);
+}
+
+TEST_CASE("The player's skill comes from their pace against the field", "[ai_reactions]") {
+  PlayerSkill skill;
+  REQUIRE(skill.Skill() == 0.5f);
+  // The player 10% faster than the field for 30 s.
+  for (int i = 0; i <= 60; ++i) {
+    const double t = i * 0.5;
+    skill.Update(t, {t * 0.011, t * 0.010, t * 0.010, t * 0.0102});
+  }
+  REQUIRE(skill.Skill() > 0.95f);
+  PlayerSkill slow;
+  for (int i = 0; i <= 60; ++i) {
+    const double t = i * 0.5;
+    slow.Update(t, {t * 0.0088, t * 0.010, t * 0.010});
+  }
+  REQUIRE(slow.Skill() == 0.0f);
+}
+
+TEST_CASE("Drivers tire under pressure and get sloppy", "[ai_reactions]") {
+  Proximity proximity;
+  proximity.Reset(2);
+  Fatigue fatigue(FatigueOptions{}, 5);
+  fatigue.Reset(2);
+  // Car 1 pressed from behind by the player.
+  const std::vector<CarState> cars = {Car(0, 92, 0, 30), Car(0, 100, 0, 30)};
+  bool sloppy = false;
+  for (int i = 0; i <= 1200; ++i) {
+    const double t = i * 0.1;
+    proximity.Update(t, cars);
+    fatigue.Update(t, 0.1, proximity);
+    sloppy |= !fatigue.TakeNewlySloppy().empty();
+  }
+  REQUIRE(fatigue.Level(1) > 0.9f);
+  REQUIRE(fatigue.Level(0) == 0.0f);  // the player does not tire
+  REQUIRE(sloppy);
+  // Free and clear, it recovers slowly.
+  Fatigue rested;
+  rested.Reset(2);
+  rested.SetLevel(1, 0.5f);
+  Proximity clear;
+  clear.Reset(2);
+  clear.Update(0.0, {Car(0, 0, 0, 30), Car(0, 500, 0, 30)});
+  rested.Update(0.0, 10.0, clear);
+  REQUIRE(rested.Level(1) < 0.5f);
+}
+
+TEST_CASE("Nerves answer pressure by personality, skill and reputation", "[ai_reactions]") {
+  const Personality rookie = PersonalityOf(Temperament::kRookie);
+  const Personality veteran = PersonalityOf(Temperament::kVeteran);
+  // A veteran mostly focuses; a rookie fears or backs down, more so against a strong player.
+  const auto vet = Nerves::Weights(veteran, 0.0f, true, 0.5f, 0.0f);
+  REQUIRE(vet[0] > vet[1]);
+  REQUIRE(vet[3] == 0.0f);  // a confident driver never just lets the player by
+  const auto rook = Nerves::Weights(rookie, 0.0f, true, 0.5f, 0.0f);
+  REQUIRE(rook[1] > rook[0]);
+  REQUIRE(rook[3] > 0.0f);
+  REQUIRE(Nerves::Weights(rookie, 0.0f, true, 1.0f, 0.0f)[3] > rook[3]);
+  // A clean player gets let through more, a dirty one is feared more.
+  REQUIRE(Nerves::Weights(rookie, 0.0f, true, 0.5f, 60.0f)[3] > rook[3]);
+  REQUIRE(Nerves::Weights(rookie, 0.0f, true, 0.5f, -60.0f)[1] > rook[1]);
+  // Tired drivers lose their focus.
+  REQUIRE(Nerves::Weights(veteran, 0.9f, true, 0.5f, 0.0f)[0] < vet[0]);
+
+  // Pressed long enough, a driver answers once, then not again for a while.
+  Proximity proximity;
+  proximity.Reset(2);
+  Fatigue fatigue;
+  fatigue.Reset(2);
+  Nerves nerves(NervesOptions{}, 9);
+  nerves.Reset(2);
+  const std::vector<Personality> people = {Personality{}, rookie};
+  const std::vector<CarState> cars = {Car(0, 92, 0, 30), Car(0, 100, 0, 30)};
+  int answers = 0;
+  for (int i = 0; i <= 140; ++i) {  // 14 s
+    const double t = i * 0.1;
+    proximity.Update(t, cars);
+    for (const NerveEvent& event : nerves.Update(t, proximity, fatigue, people, 0.5f, 0.0f)) {
+      REQUIRE(event.car == 1);
+      REQUIRE(event.by == 0);
+      REQUIRE(event.time >= 3.0);
+      ++answers;
+    }
+  }
+  REQUIRE(answers <= 1);
+  REQUIRE(SettingsFor(Nerve::kBackDown).aggression == 0.0f);
+  REQUIRE(SettingsFor(Nerve::kFear).pace < 1.0f);
+  REQUIRE(SettingsFor(Nerve::kNone) == DriveSettings{});
+
+  // A confident driver chasing the player may lock in.
+  Nerves chasers(NervesOptions{}, 4);
+  Proximity chase;
+  int locked = 0;
+  for (int run = 0; run < 20; ++run) {
+    chasers.Reset(2);
+    chase.Reset(2);
+    for (int i = 0; i <= 60; ++i) {
+      const double t = run * 100.0 + i * 0.1;
+      chase.Update(t, {Car(0, 100, 0, 30), Car(0, 92, 0, 30)});
+      for (const NerveEvent& event :
+           chasers.Update(t, chase, fatigue, {Personality{}, veteran}, 0.5f, 0.0f)) {
+        locked += event.nerve == Nerve::kLockIn ? 1 : 0;
+      }
+    }
+  }
+  REQUIRE(locked > 2);
+  REQUIRE(locked < 20);
+
+  // The Director words each answer.
+  RaceOrder order;
+  order.Update(0.0, TwoCars(0.0f, 5.0f));
+  Director director;
+  director.Reset(2);
+  const auto fear = director.OnNerve(1.0, 1, Cause::kFear, order);
+  REQUIRE(fear);
+  REQUIRE(fear->emoji == Emoji::kAnxious);
 }
