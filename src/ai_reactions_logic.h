@@ -67,6 +67,7 @@ struct ContactSample {
   // Who drove into whom at this sample (BlameContact), when both are cars.
   int aggressor = -1;
   float closing_speed = 0;  // m/s, along the line between the cars
+  float shared = 0;         // SharedBlame
 };
 
 // A contact once it has gone quiet: the samples of one pair merged.
@@ -80,11 +81,15 @@ struct Contact {
   // From the sample with the highest closing speed.
   int aggressor = -1;
   float closing_speed = 0;
+  float shared = 0;
 };
 
 // Who drove into whom: the car whose velocity points more into the other. Returns the index
 // given for that car and the closing speed (m/s, never negative).
 std::pair<int, float> BlameContact(int a, const CarState& car_a, int b, const CarState& car_b);
+// How evenly two cars drove into each other: the smaller speed into the other over the larger,
+// 0 when only one of them did. Near 1 is a racing incident.
+float SharedBlame(const CarState& car_a, const CarState& car_b);
 
 // The collision sound fires every frame during a scrape: merges one pair's samples until
 // `quiet_seconds` pass without one.
@@ -168,7 +173,32 @@ enum class Cause : uint8_t {
   kAiPassed,         // it passed the player
   kPayback,          // it passed the player, holding a grudge
   kWallLaugh,        // the player hit a wall near it
+  kRacingIncident,   // a hit both drove into: no one's fault
+  kFlareUp,          // an old grudge, the player near again
 };
+
+// --- Personalities --------------------------------------------------------------------------
+
+enum class Temperament : uint8_t { kHothead, kGentleman, kRookie, kVeteran, kSulker, kCount };
+std::string_view TemperamentName(Temperament temperament);
+
+// How a driver takes things. The defaults are the plain driver the mod had before.
+struct Personality {
+  Temperament temperament = Temperament::kVeteran;
+  bool plain = true;                // no temperament's words
+  float grudge_gain = 1.0f;         // grudge added per wrong
+  double grudge_fade_seconds = 60;  // a point of grudge fades after this long without a wrong
+  float respect_gain = 1.0f;        // respect added per clean pass
+  float confidence = 0.5f;          // 0 timid to 1 bold
+  float mood_length = 1.0f;         // a factor on how long moods last
+  int fired_up_grudge = 2;          // a ram fires it up from this grudge on
+  bool apologises = true;           // drops back after hitting the player
+  bool flares = false;              // an old grudge flares up when the player is near again
+  bool operator==(const Personality&) const = default;
+};
+Personality PersonalityOf(Temperament temperament);
+// The same name always gives the same driver.
+Personality PersonalityFor(std::string_view name);
 
 struct Reaction {
   double time = 0;
@@ -205,6 +235,13 @@ class Director {
     double wall_laugh_cooldown = 20.0;
     // Picks the words among each reply's variations; 0 seeds from the system.
     uint32_t seed = 0;
+    // A contact this evenly shared (SharedBlame) is a racing incident.
+    float incident_share = 0.5f;
+    // An old grudge flares up when the player comes this close (metres) after being this far,
+    // at most once per `flare_gap` seconds per car.
+    float flare_near = 12.0f;
+    float flare_far = 40.0f;
+    double flare_gap = 30.0;
   };
 
   Director() : Director(Options{}) {}
@@ -216,23 +253,46 @@ class Director {
   std::optional<Reaction> OnContact(const Contact& contact, const RaceOrder& order,
                                     const std::vector<CarState>& cars);
   std::optional<Reaction> OnOvertake(const Overtake& overtake, const RaceOrder& order);
+  // Each frame: an old grudge may flare up as the player comes near again.
+  std::optional<Reaction> OnNear(double time, const RaceOrder& order,
+                                 const std::vector<CarState>& cars);
 
-  // How many times the player has wronged this car (rams, dirty passes).
-  int Grudge(size_t car) const { return car < cars_.size() ? cars_[car].grudge : 0; }
+  void SetPersonality(size_t car, const Personality& personality);
+  const Personality& PersonalityOfCar(size_t car) const;
+
+  // How much this car holds against the player, as it was after the last wrong.
+  int Grudge(size_t car) const;
+  // The same, faded by `time`.
+  int GrudgeAt(size_t car, double time) const;
+  // How many times the player drove into this car.
+  int Hits(size_t car) const { return car < cars_.size() ? cars_[car].hits : 0; }
+  float Respect(size_t car) const { return car < cars_.size() ? cars_[car].respect : 0.0f; }
 
  private:
   struct CarMemory {
-    int grudge = 0;
+    Personality personality;
+    float grudge = 0;               // as of last_wrong
+    double last_wrong = -1e9;
+    int hits = 0;
+    float respect = 0;
     double last_player_hit = -1e9;  // the player drove into this car
     double last_reply = -1e9;
     uint32_t replies = 0;
+    bool close_by = false;          // the player close by (OnNear)
+    double last_flare = -1e9;
   };
+
+  float FadedGrudge(const CarMemory& memory, double time) const;
+  void Wrong(CarMemory& memory, double time, float amount = 1.0f);
+  // The car's words for `cause` if its temperament has some (most of the time), else `texts`.
+  std::string Say(const CarMemory& memory, Cause cause, std::span<const std::string_view> texts);
 
   // 0 light, 1 medium, 2 hard.
   int Severity(const Contact& contact) const;
   std::optional<Reaction> Reply(double time, int car, const RaceOrder& order, Cause cause,
                                 Emoji emoji, std::string text, std::string why,
                                 bool priority = false);
+  static const Personality kPlain;
 
   // One of `texts` at random, never the one this list gave last time.
   std::string Pick(std::span<const std::string_view> texts);
@@ -427,13 +487,16 @@ class Moods {
     double touch_seconds = 4.0;   // after a touch
     double room_seconds = 5.0;    // after the player's clean pass
     double fired_up_seconds = 20.0;
-    int fired_up_grudge = 2;  // a ram makes the car fired up from this grudge on
+    double flare_seconds = 10.0;  // an old grudge flaring up
+    // (a ram fires a car up from its personality's fired_up_grudge on; all moods last its
+    // mood_length times these)
   };
 
   Moods() : Moods(Options{}) {}
   explicit Moods(Options options) : options_(options) {}
 
   void Reset(size_t car_count);
+  void SetPersonality(size_t car, const Personality& personality);
   void OnReaction(const Reaction& reaction);
   Mood Get(size_t car, double now) const;
 
@@ -441,6 +504,7 @@ class Moods {
   struct State {
     Mood mood = Mood::kNormal;
     double until = 0;
+    Personality personality;
   };
   void Set(int car, Mood mood, double from, double seconds);
 

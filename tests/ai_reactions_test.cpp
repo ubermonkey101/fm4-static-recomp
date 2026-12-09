@@ -489,3 +489,120 @@ TEST_CASE("A reply soon after another is less likely to be shown", "[ai_reaction
   REQUIRE(shown > 600);
   REQUIRE(shown < 800);
 }
+
+TEST_CASE("A driver's name gives the same personality every time", "[ai_reactions]") {
+  REQUIRE(PersonalityFor("M. Collins") == PersonalityFor("M. Collins"));
+  REQUIRE_FALSE(PersonalityFor("M. Collins").plain);
+  std::set<Temperament> seen;
+  for (int i = 0; i < 60; ++i) {
+    const Personality p = PersonalityFor("Driver " + std::to_string(i));
+    seen.insert(p.temperament);
+    REQUIRE(p.confidence >= 0.05f);
+    REQUIRE(p.confidence <= 0.95f);
+  }
+  REQUIRE(seen.size() == size_t(Temperament::kCount));
+  REQUIRE(TemperamentName(Temperament::kSulker) == "sulker");
+}
+
+TEST_CASE("A hit both drove into is a racing incident, with no grudge", "[ai_reactions]") {
+  // Head-on at the same speed: shared evenly. A rear-end: not shared.
+  REQUIRE(SharedBlame(Car(0, 0, 0, 10), Car(0, 4, 0, -10)) > 0.99f);
+  REQUIRE(SharedBlame(Car(0, 0, 0, 40), Car(0, 4, 0, 30)) == 0.0f);
+
+  RaceOrder order;
+  const auto cars = TwoCars(0.0f, 5.0f);
+  order.Update(0.0, cars);
+  Director director;
+  director.Reset(2);
+  Contact both{0, 1, 0.0, 0.3, 30.0f, 10, 0, 4.0f, 0.8f};
+  const auto reply = director.OnContact(both, order, cars);
+  REQUIRE(reply);
+  REQUIRE(reply->cause == Cause::kRacingIncident);
+  REQUIRE(director.Grudge(1) == 0);
+  REQUIRE(director.Hits(1) == 0);
+}
+
+TEST_CASE("Temperaments change how drivers take things", "[ai_reactions]") {
+  RaceOrder order;
+  const auto cars = TwoCars(0.0f, 5.0f);
+  order.Update(0.0, cars);
+  Director::Options options;
+  options.seed = 11;
+  Director director(options);
+  director.Reset(2);
+  Moods moods;
+  moods.Reset(2);
+  const Personality hothead = PersonalityOf(Temperament::kHothead);
+  director.SetPersonality(1, hothead);
+  moods.SetPersonality(1, hothead);
+
+  // One medium ram is enough to fire a hothead up, and for longer.
+  Contact ram{0, 1, 0.0, 0.2, 30.0f, 10, 0, 3.0f};
+  auto reply = director.OnContact(ram, order, cars);
+  REQUIRE(reply);
+  moods.OnReaction(*reply);
+  REQUIRE(moods.Get(1, 20.0) == Mood::kFiredUp);
+  REQUIRE(moods.Get(1, 25.0) == Mood::kFiredUp);  // 20 s x 1.3
+  REQUIRE(moods.Get(1, 27.0) == Mood::kNormal);
+
+  // A hothead that hits the player does not back off.
+  Contact hit{0, 1, 40.0, 40.2, 60.0f, 10, 1, 8.0f};
+  reply = director.OnContact(hit, order, cars);
+  REQUIRE(reply);
+  REQUIRE(reply->cause == Cause::kAiHitPlayer);
+  moods.OnReaction(*reply);
+  REQUIRE(moods.Get(1, 41.0) == Mood::kNormal);
+
+  // A hothead's words come from its own lines or the shared ones.
+  const std::set<std::string> allowed = {"Eat my dust!", "Too slow!", "Later, loser!", "See ya!",
+                                         "Coming through!", "Bye bye!", "Later!",
+                                         "Catch me if you can!"};
+  Director fresh(options);
+  fresh.Reset(2);
+  fresh.SetPersonality(1, hothead);
+  bool own = false;
+  for (int i = 0; i < 30; ++i) {
+    const auto pass = fresh.OnOvertake(Overtake{i * 10.0, 1, 0}, order);
+    REQUIRE(pass);
+    REQUIRE(allowed.contains(pass->text));
+    own |= pass->text == "Eat my dust!" || pass->text == "Too slow!" || pass->text == "Later, loser!";
+  }
+  REQUIRE(own);
+}
+
+TEST_CASE("Grudges fade, and an old one flares up when the player is near again",
+          "[ai_reactions]") {
+  RaceOrder order;
+  auto cars = TwoCars(0.0f, 5.0f);
+  order.Update(0.0, cars);
+  Director director;
+  director.Reset(2);
+
+  // A gentleman lets a ram go after half a minute.
+  director.SetPersonality(1, PersonalityOf(Temperament::kGentleman));
+  Contact ram{0, 1, 0.0, 0.2, 30.0f, 10, 0, 3.0f};
+  REQUIRE(director.OnContact(ram, order, cars));
+  REQUIRE(director.GrudgeAt(1, 10.0) == 1);
+  REQUIRE(director.GrudgeAt(1, 31.0) == 0);
+
+  // A sulker does not, and says so when the player comes back.
+  Director sulky;
+  sulky.Reset(2);
+  sulky.SetPersonality(1, PersonalityOf(Temperament::kSulker));
+  REQUIRE(sulky.OnContact(ram, order, cars));
+  REQUIRE_FALSE(sulky.OnNear(1.0, order, cars));  // still close from the ram: no flare
+  cars = TwoCars(0.0f, 80.0f);
+  REQUIRE_FALSE(sulky.OnNear(35.0, order, cars));  // far apart
+  cars = TwoCars(0.0f, 8.0f);
+  const auto flare = sulky.OnNear(40.0, order, cars);
+  REQUIRE(flare);
+  REQUIRE(flare->cause == Cause::kFlareUp);
+  REQUIRE_FALSE(sulky.OnNear(41.0, order, cars));  // once
+
+  // A plain driver never flares.
+  Director plain;
+  plain.Reset(2);
+  REQUIRE(plain.OnContact(ram, order, TwoCars(0.0f, 5.0f)));
+  REQUIRE_FALSE(plain.OnNear(35.0, order, TwoCars(0.0f, 80.0f)));
+  REQUIRE_FALSE(plain.OnNear(40.0, order, TwoCars(0.0f, 8.0f)));
+}

@@ -563,7 +563,16 @@ void ReadPlayer(const uint8_t* base, uint32_t at) {
       const std::string name = DriverName(raw);
       if (!name.empty() && g_race.names[i].empty()) {
         g_race.names[i] = name;
-        REXLOG_INFO("AI reactions: car #{} is driven by \"{}\" (CPlayer {:08X})", i, name, at);
+        const Personality personality = PersonalityFor(name);
+        if (i > 0) {
+          g_race.director.SetPersonality(i, personality);
+          g_race.moods.SetPersonality(i, personality);
+        }
+        REXLOG_INFO("AI reactions: car #{} is driven by \"{}\" (CPlayer {:08X}){}", i, name, at,
+                    i > 0 ? std::format(", a {} (confidence {:.2f})",
+                                        TemperamentName(personality.temperament),
+                                        personality.confidence)
+                          : std::string());
       }
       return;
     }
@@ -782,7 +791,7 @@ void LogCars() {
                 "grudge {}",
                 g_clock - g_race.started, i, i == 0 ? " player" : "", g_race.order.Position(i),
                 car.position.x, car.position.y, car.position.z, Speed(car) * 3.6f,
-                g_race.order.Progress(i), g_race.director.Grudge(i));
+                g_race.order.Progress(i), g_race.director.GrudgeAt(i, g_clock));
   }
 }
 
@@ -937,6 +946,8 @@ void Tick(uint8_t* base, double step_seconds, const GuestCall& call) {
                                                      before[size_t(sample.b)]);
       sample.aggressor = aggressor;
       sample.closing_speed = closing;
+      sample.shared =
+          SharedBlame(before[size_t(sample.a)], before[size_t(sample.b)]);
     }
     g_race.merger.Note(sample);
   }
@@ -955,6 +966,7 @@ void Tick(uint8_t* base, double step_seconds, const GuestCall& call) {
                 g_race.order.Position(0));
     React(g_race.director.OnOvertake(overtake, g_race.order));
   }
+  React(g_race.director.OnNear(g_clock, g_race.order, g_race.cars));
   if (REXCVAR_GET(fm4_ai_reactions_behaviour)) {
     const std::string test = REXCVAR_GET(fm4_ai_reactions_behaviour_test);
     if (!test.empty() && !g_race.mood_test_done && g_clock - g_race.set_off >= 5.0) {

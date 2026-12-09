@@ -140,3 +140,21 @@ come with `fm4_ai_reactions`.
   - 🤝 fair fight
 
   Until then, existing emoji stand in.
+
+## Progress
+
+- **A1 to A3 done (2026-12-08).**
+  - Each named driver gets a temperament from a hash of their name (`PersonalityFor`). The log
+    says so: `car #8 is driven by "T. Newell" ..., a sulker (confidence 0.51)`.
+  - Each temperament has its own lines for 6 to 8 kinds of reply, used 70% of the time.
+  - Personality changes moods:
+    - Moods last longer or shorter by temperament.
+    - Hotheads are fired up by one ram and never back off after hitting the player.
+    - Gentlemen and rookies take three.
+  - A medium or hard hit that both cars drove into (`SharedBlame` 0.5 or more) is a racing
+    incident: no grudge and no hit counted.
+  - Grudges fade one point per `grudge_fade_seconds` (gentleman 30 s, sulker 180 s).
+  - Hotheads and sulkers flare up ("You again...", fired up for 10 s) when the player comes
+    within 12 m after being 40 m away, at most once every 30 s.
+  - 28 unit tests pass. In a scripted race all 11 drivers got temperaments, covering all five.
+  - Not yet seen on screen in a race.
