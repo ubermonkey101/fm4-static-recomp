@@ -74,6 +74,8 @@ REXCVAR_DEFINE_DOUBLE(fm4_ai_reactions_repeat_chance, 0.35, "Forza Motorsport 4"
                       "fm4_ai_reactions_quiet_seconds; with two, this squared, and so on. The "
                       "replies that matter most (hard hits, dirty passes, a third strike) are "
                       "always shown. 1 shows every reply");
+REXCVAR_DEFINE_BOOL(fm4_ai_reactions_debug_view, false, "Forza Motorsport 4",
+                    "AI reactions (testing): the debug view (]) is on from the start of a race");
 REXCVAR_DEFINE_BOOL(fm4_ai_reactions_markers, false, "Forza Motorsport 4",
                     "AI reactions (testing): mark every AI car on screen with its race position");
 
@@ -104,6 +106,7 @@ constexpr uint32_t kMetaDrivatar = 0x3C;
 constexpr uint32_t kDrivatarFollower = 68;
 constexpr uint32_t kFollowerCar = 788;
 constexpr uint32_t kFollowerSteer = 288;
+constexpr uint32_t kFollowerBrake = 296;
 constexpr uint32_t kAggressionBlend = 0x82A91C08;  // re-blends the passing values
 constexpr uint32_t kSkill = 280;                   // the AISkills block in the config
 constexpr uint32_t kPaceFields[] = {36, 40, 44, 48};  // braking min/max, cornering min/max
@@ -208,12 +211,61 @@ struct Race {
   GapClock gaps;
   Charge charge;
   RaceRivals rivals;
+  std::vector<DriveSettings> rival_settings;   // by car: a rival's boost and aggression
   Steering steering;
+  Mistakes mistakes;
+  CornerLearning learning;
+  std::vector<float> heading, yaw;             // by car: travel direction, and its rate
+  std::vector<uint32_t> colors;   // by car: its paint, 0xRRGGBB; 0: not known
+  bool quick = false;     // a Quick Race: nothing remembered, a neutral start
+  bool paused = false;    // the cars stopped stepping but are still there
+  double paused_since = 0;
   std::vector<DriveSettings> band;             // by car: the rubber band's
   std::mt19937 field_random{std::random_device{}()};
   uint64_t name_cursor = 0;                    // the name search, 0 once it is done
 };
 Race g_race;
+
+// The debug view's sliders (the UI thread sets them, the game thread reads them).
+std::mutex g_intensity_mutex;
+Intensity g_intensity;
+
+Intensity CurrentIntensity() {
+  const std::lock_guard lock(g_intensity_mutex);
+  return g_intensity;
+}
+
+}  // namespace
+
+Intensity GetIntensity() { return CurrentIntensity(); }
+
+void SetIntensity(const Intensity& intensity) {
+  Intensity before;
+  {
+    const std::lock_guard lock(g_intensity_mutex);
+    before = g_intensity;
+    g_intensity = intensity;
+  }
+  for (const IntensitySlider& slider : kIntensitySliders) {
+    if (before.*slider.field != intensity.*slider.field) {
+      REXLOG_INFO("AI reactions: intensity {} x{:.2f} (was x{:.2f})", slider.label,
+                  intensity.*slider.field, before.*slider.field);
+    }
+  }
+}
+
+namespace {
+
+// A behaviour's settings at `k` times their strength (0: none).
+DriveSettings Scaled(const DriveSettings& settings, float k) {
+  if (k == 1.0f) {
+    return settings;
+  }
+  if (k <= 0.0f) {
+    return DriveSettings{};
+  }
+  return Magnify(settings, k);
+}
 
 // The lines (assets/ai-lines.txt, built in), none twice in a race. The game thread's.
 LinePicker& Lines() {
@@ -612,6 +664,7 @@ void ApplySettings(uint8_t* base, const GuestCall& call, size_t car,
 }
 
 void UpdateMoods(uint8_t* base, const GuestCall& call) {
+  const Intensity k = CurrentIntensity();
   for (size_t car = 1; car < g_race.drivers.size(); ++car) {
     if (!g_race.drivers[car]) {
       continue;
@@ -620,12 +673,17 @@ void UpdateMoods(uint8_t* base, const GuestCall& call) {
     const Nerve nerve = g_race.nerves.Current(car, g_clock);
     const bool sloppy = g_race.fatigue.Sloppy(car, g_clock);
     const Craft craft = g_race.craft.Current(car, g_clock);
-    const DriveSettings pack = car < g_race.pack.size() ? g_race.pack[car] : DriveSettings{};
+    const DriveSettings pack =
+        Scaled(car < g_race.pack.size() ? g_race.pack[car] : DriveSettings{}, k.pack);
     DriveSettings own = Combine(g_race.drivers[car]->base, pack);
+    // Corners learned from the player: a little more pace.
+    const float learned = g_race.learning.Gain(car);
+    own.pace *= 1.0f + learned;
     if (sloppy) {
       own = Combine(own, SloppySettings());
     }
-    const DriveSettings band = car < g_race.band.size() ? g_race.band[car] : DriveSettings{};
+    const DriveSettings band =
+        Scaled(car < g_race.band.size() ? g_race.band[car] : DriveSettings{}, k.band);
     own = Combine(own, band);
     const bool shook = g_race.stress.Boosted(car, g_clock);
     if (shook) {
@@ -634,8 +692,13 @@ void UpdateMoods(uint8_t* base, const GuestCall& call) {
     const bool rival = g_race.rivals.Is(int(car));
     const bool charging = g_race.charge.Active(car, g_clock);
     if (charging) {
-      own = Combine(own, ChargeSettings(rival));
+      own = Combine(own, Scaled(ChargeSettings(rival), k.charge));
     }
+    const DriveSettings threat =
+        rival && car < g_race.rival_settings.size()
+            ? Scaled(g_race.rival_settings[car], k.rivals)
+            : DriveSettings{};
+    own = Combine(own, threat);
     // Later ones win: defending gives way to nerves, nerves to a blue flag, all to the mood.
     DriveSettings settings = own;
     const int chased = g_race.proximity.Chasing(car);
@@ -648,22 +711,34 @@ void UpdateMoods(uint8_t* base, const GuestCall& call) {
     if (craft == Craft::kDefend) {
       settings = Combine(settings, SettingsFor(craft));
     }
-    settings = Combine(settings, SettingsFor(nerve));
+    settings = Combine(settings, Scaled(SettingsFor(nerve), k.nerves));
     if (craft != Craft::kDefend) {
       settings = Combine(settings, SettingsFor(craft));
     }
-    settings = Combine(settings, SettingsFor(mood));
+    settings = Combine(settings, Scaled(SettingsFor(mood), k.moods));
     if (rival) {
       // A rival of the player's: every change stronger.
-      settings = Magnify(settings, 1.5f);
+      settings = Magnify(settings, 1.0f + 0.5f * k.rivals);
+    }
+    // A braking point taken too early: a moment of lower pace.
+    const bool early = g_race.mistakes.Early(car, g_clock);
+    if (early) {
+      settings = Combine(settings, g_race.mistakes.EarlySettings());
     }
     if (settings == g_race.drivers[car]->applied) {
       continue;
     }
-    REXLOG_INFO("AI reactions: t={:.2f} P{} (#{}) {}, {}{}{}{}{}{}{}{}{}{}: pace x{:.2f}, "
+    REXLOG_INFO("AI reactions: t={:.2f} P{} (#{}) {}, {}{}{}{}{}{}{}{}{}{}{}{}{}: pace x{:.2f}, "
                 "aggression {}, clearance {}, torque x{:.2f}",
                 g_clock - g_race.started, g_race.order.Position(car), car, MoodName(mood),
-                NerveName(nerve), sloppy ? ", sloppy" : "",
+                NerveName(nerve),
+                early ? ", braked too early" : "",
+                learned > 0 ? std::format(", learned +{:.1f}%", learned * 100) : std::string(),
+                threat == DriveSettings{}
+                    ? std::string()
+                    : std::format(", rival threat torque {:.2f}{}", threat.torque,
+                                  threat.aggression ? " hunting the player" : ""),
+                sloppy ? ", sloppy" : "",
                 band == DriveSettings{} ? std::string()
                                         : std::format(", band pace {:.2f} torque {:.2f}",
                                                       band.pace, band.torque),
@@ -783,6 +858,9 @@ void SaveMemory() {
 
 // A named driver's memory of the player, into this race.
 void RememberDriver(size_t car, const std::string& name) {
+  if (g_race.quick) {
+    return;  // a Quick Race starts neutral: no one remembers anything
+  }
   LoadMemory();
   const DriverRecord* record = g_paddock.Find(name);
   if (!record) {
@@ -819,8 +897,8 @@ void UpdateReputation() {
       g_meter.ShowChange(WallSeconds(), g_reputation.score(), change);
     }
   }
-  // Kept during the race too, in case the game is closed before it ends.
-  if (g_reputation_unsaved && g_clock - g_reputation_saved_at >= 10.0) {
+  // Kept during the race too, in case the game is closed before it ends (not in a Quick Race).
+  if (g_reputation_unsaved && !g_race.quick && g_clock - g_reputation_saved_at >= 10.0) {
     g_reputation_unsaved = false;
     g_reputation_saved_at = g_clock;
     SaveMemory();
@@ -834,6 +912,14 @@ void RecordRace() {
   }
   g_race.recorded = true;
   UpdateReputation();
+  if (g_race.quick) {
+    // Nothing from a Quick Race is kept: the career's reputation comes back.
+    g_reputation_unsaved = false;
+    g_reputation.set_score(g_paddock.reputation);
+    REXLOG_INFO("AI reactions: a Quick Race: nothing remembered (reputation back to {:.1f})",
+                g_reputation.score());
+    return;
+  }
   constexpr double kMinimumSeconds = 60.0;
   const double driven = g_clock - g_race.set_off;
   if (driven >= kMinimumSeconds) {
@@ -844,7 +930,8 @@ void RecordRace() {
       }
       results.push_back({g_race.names[i], g_race.director.GrudgeValue(i, g_clock),
                          g_race.director.Respect(i), g_race.director.Wrongs(i),
-                         g_race.order.Position(0) < g_race.order.Position(i)});
+                         g_race.order.Position(0) < g_race.order.Position(i),
+                         g_race.rivals.Is(int(i))});
     }
     g_paddock.Record(results);
     REXLOG_INFO("AI reactions: race recorded for {} drivers after {:.0f} s (player P{})",
@@ -965,6 +1052,12 @@ void StartRace(std::vector<uint32_t> ai_cars, std::vector<uint32_t> dynamics) {
   g_race.gaps.Reset();
   g_race.charge.Reset(g_race.ai_cars.size());
   g_race.rivals.Reset();
+  g_race.rival_settings.assign(g_race.ai_cars.size(), DriveSettings{});
+  g_race.mistakes.Reset(g_race.ai_cars.size());
+  g_race.heading.assign(g_race.ai_cars.size(), 0.0f);
+  g_race.yaw.assign(g_race.ai_cars.size(), 0.0f);
+  g_race.paused = false;
+  g_race.colors.assign(g_race.ai_cars.size(), 0);
   g_race.band.assign(g_race.ai_cars.size(), DriveSettings{});
   Lines().NewRace();
   g_race.director.SetLineSource(
@@ -976,6 +1069,13 @@ void StartRace(std::vector<uint32_t> ai_cars, std::vector<uint32_t> dynamics) {
   g_race.improved.assign(g_race.ai_cars.size(), false);
   g_gate.Reset();
   LoadMemory();
+  // The Quick Race setup gave this race its lap count; a career event does not.
+  g_race.quick = g_race_laps.load(std::memory_order_relaxed) > 0;
+  // The career's reputation, or a neutral one for a Quick Race.
+  g_reputation.set_score(g_race.quick ? 0.0f : g_paddock.reputation);
+  REXLOG_INFO("AI reactions: {}", g_race.quick
+                                      ? "a Quick Race: everyone starts neutral, nothing is kept"
+                                      : "a career race: drivers remember, and this race is kept");
   g_race.name_cursor = 0x10000;
   ResetCamera();
   std::map<uint32_t, int> index;
@@ -1037,6 +1137,17 @@ void StopRace(uint8_t* base, const GuestCall& call, const char* why) {
   g_collisions.clear();
 }
 
+// The race's cars still exist (paused, not gone).
+bool CarsThere(const uint8_t* base) {
+  for (size_t i = 0; i < g_race.ai_cars.size(); ++i) {
+    if (Word(base, g_race.ai_cars[i]) != kAiCarVtable ||
+        Word(base, g_race.dynamics[i]) != kDynVtable) {
+      return false;
+    }
+  }
+  return true;
+}
+
 bool ReadCars(const uint8_t* base) {
   g_race.previous_cars = g_race.cars;
   for (size_t i = 0; i < g_race.ai_cars.size(); ++i) {
@@ -1059,12 +1170,27 @@ float Speed(const CarState& car) {
                    car.velocity.z * car.velocity.z);
 }
 
+// A car's colour for the overlay: its paint when known, else one that stays with its driver.
+uint32_t CarColor(int car) {
+  if (car < 0) {
+    return 0;
+  }
+  if (size_t(car) < g_race.colors.size() && g_race.colors[size_t(car)] != 0) {
+    return g_race.colors[size_t(car)];
+  }
+  return FallbackColor(size_t(car) < g_race.names.size() ? g_race.names[size_t(car)] : "", car);
+}
+
 void React(std::optional<Reaction> reaction) {
   if (!reaction) {
     return;
   }
   if (reaction->car >= 0 && size_t(reaction->car) < g_race.names.size()) {
     reaction->name = g_race.names[size_t(reaction->car)];
+  }
+  reaction->color = CarColor(reaction->car);
+  if (reaction->text.empty()) {
+    reaction->text = "...";  // never an emoji on its own
   }
   // Every reply counts; fewer are shown while others are still fresh.
   ShowGate::Options gate;
@@ -1141,6 +1267,9 @@ void UpdateFloating() {
           emote.emoji_code = bubble.emoji_code;
           emote.grey = !bubble.to_player;
           emote.name = DriverLabel(bubble.name, emote.position);
+          emote.text = bubble.text;
+          emote.color = bubble.color;
+          emote.rival = bubble.rival;
           floating.push_back(std::move(emote));
         }
       }
@@ -1150,6 +1279,8 @@ void UpdateFloating() {
           FloatingEmote mark{false, Emoji::kAngry, g_race.order.Position(size_t(car)), *at};
           mark.emoji_code = "1f5e1";
           mark.rival_marker = true;
+          mark.rival = true;
+          mark.color = CarColor(car);
           mark.name = DriverLabel(
               size_t(car) < g_race.names.size() ? g_race.names[size_t(car)] : std::string(),
               mark.position);
@@ -1295,11 +1426,17 @@ void Gesture(int car, std::string_view situation, Emoji emoji, std::string_view 
   if (size_t(car) < g_race.names.size()) {
     reaction.name = g_race.names[size_t(car)];
   }
-  if (const auto line = LineFor(situation, PersonalityOfCar(car), RivalOfPlayer(car))) {
+  reaction.rival = RivalOfPlayer(car);
+  if (const auto line = LineFor(situation, PersonalityOfCar(car), reaction.rival)) {
     reaction.emoji_code = line->emoji;
+    reaction.text = line->text;
   }
-  REXLOG_INFO("AI reactions: t={:.2f} P{} (#{}) gestures {}: {}", g_clock - g_race.started,
-              reaction.position, car, reaction.EmojiCode(), why);
+  if (reaction.text.empty()) {
+    reaction.text = "...";  // never an emoji on its own
+  }
+  reaction.color = CarColor(car);
+  REXLOG_INFO("AI reactions: t={:.2f} P{} (#{}) gestures {} \"{}\": {}", g_clock - g_race.started,
+              reaction.position, car, reaction.EmojiCode(), reaction.text, why);
   {
     const std::lock_guard lock(g_feed_mutex);
     g_bubbles.Add(WallSeconds(), reaction);
@@ -1384,29 +1521,93 @@ void UpdateRadio() {
 
 // A driver becomes one of this race's rivals (at most two): marked over the car all race, its
 // driving changes stronger, its words harder.
-void AddRaceRival(int car, std::string_view why) {
-  if (car <= 0 || g_race.rivals.Is(car) || !g_race.rivals.Add(car)) {
-    return;
-  }
+std::string CarLabel(size_t car);
+
+// A driver became a rival, or took the spot from another: told, and shown.
+void HandleRivalChange(const RivalChange& change, std::string_view why) {
+  const int car = change.car;
   g_race.director.SetRaceRival(size_t(car), true);
-  REXLOG_INFO("AI reactions: t={:.2f} P{} (#{}{}) becomes a rival this race: {}",
-              g_clock - g_race.started, g_race.order.Position(size_t(car)), car,
-              size_t(car) < g_race.names.size() && !g_race.names[size_t(car)].empty()
-                  ? " " + g_race.names[size_t(car)]
-                  : "",
-              why);
+  std::string replaced;
+  if (change.replaced > 0) {
+    g_race.director.SetRaceRival(size_t(change.replaced), false);
+    replaced = size_t(change.replaced) < g_race.names.size() &&
+                       !g_race.names[size_t(change.replaced)].empty()
+                   ? g_race.names[size_t(change.replaced)]
+                   : std::format("P{}", g_race.order.Position(size_t(change.replaced)));
+  }
+  REXLOG_INFO("AI rivals: t={:.2f} P{} ({}) becomes a rival this race{} ({:.1f} points): {}",
+              g_clock - g_race.started, g_race.order.Position(size_t(car)), CarLabel(size_t(car)),
+              change.replaced > 0
+                  ? std::format(", taking over from #{} {} ({:.1f} points)", change.replaced,
+                                replaced, g_race.rivals.Points(change.replaced))
+                  : std::string(),
+              change.points, why);
+  if (change.replaced > 0) {
+    if (const auto line = LineFor("rival.takeover", PersonalityOfCar(car), true, replaced)) {
+      auto reaction = g_race.director.Speak(
+          g_clock, car, g_race.order, Cause::kRivalTakeover, Emoji::kTriumph, line->text,
+          std::format("takes the rival spot from #{}: {} [rival.takeover]", change.replaced, why),
+          true);
+      if (reaction) {
+        reaction->emoji_code = line->emoji;
+      }
+      React(std::move(reaction));
+      return;
+    }
+  }
   React(g_race.director.Speak(g_clock, car, g_race.order, Cause::kNewRival, Emoji::kTriumph,
                               "This just got personal.", std::format("new rival: {}", why), true,
                               "rival.new"));
+}
+
+void AddRaceRival(int car, std::string_view why) {
+  if (car <= 0 || g_race.rivals.Is(car)) {
+    return;
+  }
+  if (g_race.rivals.Add(car)) {
+    HandleRivalChange({car, -1, g_race.rivals.Points(car)}, why);
+  } else if (const auto change = g_race.rivals.Note(car, 0.0f)) {
+    HandleRivalChange(*change, why);
+  }
+}
+
+// Rivalry points for something that happened between `car` and the player.
+void NoteRivalry(int car, float points, std::string_view why) {
+  if (car <= 0 || points <= 0.0f) {
+    return;
+  }
+  const float k = std::max(0.0f, CurrentIntensity().rivals);
+  if (const auto change = g_race.rivals.Note(car, points * std::max(0.25f, k))) {
+    HandleRivalChange(*change, why);
+  }
 }
 
 // Stress and shaking it off, the charge from clear road behind the player, the rubber band and
 // new rivals, each frame after the start (PLAN-ai-drivers.md, phase E).
 void UpdateDrama(double step_seconds, const std::vector<double>& progress) {
   const bool behaviour = REXCVAR_GET(fm4_ai_reactions_behaviour);
-  for (const StressEvent& event :
-       g_race.stress.Update(g_clock, step_seconds, g_race.proximity, g_race.fatigue)) {
+  const Intensity intensity = CurrentIntensity();
+  for (const StressEvent& event : g_race.stress.Update(g_clock, step_seconds, g_race.proximity,
+                                                       g_race.fatigue, intensity.stress)) {
     const size_t car = size_t(event.car);
+    if (event.kind == StressEventKind::kHigh) {
+      const int by = g_race.proximity.PressedBy(car);
+      REXLOG_INFO("AI reactions: t={:.2f} P{} ({}) is stressed out (stress {:.2f}, pressed by "
+                  "#{}; brake mistakes now {:.0f}% a braking point)",
+                  g_clock - g_race.started, g_race.order.Position(car), CarLabel(car),
+                  event.before, by, Mistakes::Chance(event.before, MistakeOptions{}) * 100);
+      if (NearPlayer(event.car, 100.0f)) {
+        auto reaction = g_race.director.Speak(
+            g_clock, event.car, g_race.order, Cause::kStressed, Emoji::kAnxious,
+            "Too much pressure!", std::format("stressed out ({:.2f})", event.before), by == 0,
+            "stress");
+        if (reaction) {
+          reaction->to_player = by == 0 || NearPlayer(event.car, 40.0f);
+        }
+        React(std::move(reaction));
+      }
+      continue;
+    }
     if (event.kind == StressEventKind::kFocus) {
       // Nerves settling after a stressful spell: the driver raises their game.
       g_race.nerves.Set(car, Nerve::kFocus, g_clock + g_race.stress.FocusSeconds());
@@ -1442,10 +1643,21 @@ void UpdateDrama(double step_seconds, const std::vector<double>& progress) {
     }
   }
   g_race.band.assign(progress.size(), DriveSettings{});
+  g_race.rival_settings.assign(progress.size(), DriveSettings{});
+  g_race.rivals.Fade(step_seconds);
+  const float close = g_race.rivals.options().close_metres;
   for (size_t car = 1; car < progress.size(); ++car) {
     const double gap = g_race.gaps.Gap(progress[0], progress[car]);
     if (behaviour) {
       g_race.band[car] = RubberBand(player_position, gap, g_race.rivals.Is(int(car)));
+      if (g_race.rivals.Is(int(car))) {
+        g_race.rival_settings[car] = RivalSettings(gap, NearPlayer(int(car), 30.0f));
+      }
+    }
+    // Time spent close to the player builds a rivalry.
+    if (NearPlayer(int(car), close)) {
+      NoteRivalry(int(car), g_race.rivals.options().close * float(step_seconds),
+                  "stayed close to the player");
     }
   }
   if (behind > 0 && behaviour) {
@@ -1461,9 +1673,8 @@ void UpdateDrama(double step_seconds, const std::vector<double>& progress) {
                                   "charge"));
     }
   }
-  // A grudge this big makes a rival for the rest of the race.
-  for (size_t car = 1; car < progress.size() && g_race.rivals.Cars().size() < RaceRivals::kMax;
-       ++car) {
+  // A grudge this big makes a rival (or takes the spot from a quieter one).
+  for (size_t car = 1; car < progress.size(); ++car) {
     if (!g_race.rivals.Is(int(car)) && g_race.director.GrudgeAt(car, g_clock) >= 2) {
       AddRaceRival(int(car), std::format("grudge {}", g_race.director.GrudgeAt(car, g_clock)));
     }
@@ -1493,7 +1704,8 @@ void UpdatePressure(double step_seconds) {
   }
   const auto events =
       g_race.nerves.Update(g_clock, g_race.proximity, g_race.fatigue, g_race.personalities,
-                           g_race.skill.Skill(), g_reputation.score());
+                           g_race.skill.Skill(), g_reputation.score(),
+                           CurrentIntensity().nerves);
   for (const NerveEvent& event : events) {
     const size_t car = size_t(event.car);
     const auto weights =
@@ -1537,7 +1749,7 @@ void UpdatePressure(double step_seconds) {
   }
   for (const CraftEvent& event :
        g_race.craft.Update(g_clock, g_race.proximity, progress, g_race.personalities, fired_up,
-                           g_reputation.score())) {
+                           g_reputation.score(), CurrentIntensity().racecraft)) {
     const size_t car = size_t(event.car);
     REXLOG_INFO("AI reactions: t={:.2f} P{} (#{}{}) {} against #{}{}", event.time - g_race.started,
                 g_race.order.Position(car), car,
@@ -1597,17 +1809,115 @@ void LogSteer(const SteerEvent& event) {
   }
 }
 
-// E6: blocking and moving aside. Decides each car's offset and hands the hook its shift.
+// How sloppily a driver steers its moves: rookies the most, the timid a little.
+float SloppinessOf(const Personality& personality) {
+  if (personality.temperament == Temperament::kRookie) {
+    return 0.9f;
+  }
+  return std::clamp((0.5f - personality.confidence) * 1.2f, 0.0f, 0.6f);
+}
+
+void SayMistake(const MistakeEvent& event) {
+  const size_t car = size_t(event.car);
+  const bool late = event.kind == MistakeKind::kLate;
+  REXLOG_INFO("AI mistakes: t={:.2f} P{} ({}) brakes too {} (stress {:.2f}, chance {:.0f}%)",
+              event.time - g_race.started, g_race.order.Position(car), CarLabel(car),
+              late ? "late and runs wide" : "early", event.stress, event.chance * 100);
+  if (!NearPlayer(event.car, 80.0f)) {
+    return;
+  }
+  auto reaction = g_race.director.Speak(
+      g_clock, event.car, g_race.order, Cause::kMistake, late ? Emoji::kAnxious : Emoji::kUnamused,
+      late ? "Too late on the brakes!" : "Braked too early!",
+      std::format("braked too {} (stress {:.2f})", late ? "late" : "early", event.stress), false,
+      late ? "mistake.late" : "mistake.early");
+  if (reaction) {
+    reaction->to_player = NearPlayer(event.car, 40.0f);
+  }
+  React(std::move(reaction));
+}
+
+void SayLearned(const LearnEvent& event) {
+  const size_t car = size_t(event.car);
+  REXLOG_INFO("AI learning: t={:.2f} P{} ({}) learns a corner from the player ({:.0f} km/h "
+              "against its {:.0f}; now +{:.1f}% pace, learns at x{:.2f})",
+              event.time - g_race.started, g_race.order.Position(car), CarLabel(car),
+              event.player_speed * 3.6f, event.speed * 3.6f, event.gain * 100,
+              g_race.learning.Rate(car));
+  React(g_race.director.Speak(g_clock, event.car, g_race.order, Cause::kLearned, Emoji::kCool,
+                              "Watching and learning.",
+                              std::format("learned a corner (+{:.1f}% pace)", event.gain * 100),
+                              false, "learn"));
+}
+
+// Each car's yaw rate, from how its direction of travel turned since the last frame.
+void UpdateYaw(double step_seconds) {
+  if (g_race.heading.size() != g_race.cars.size()) {
+    g_race.heading.assign(g_race.cars.size(), 0.0f);
+    g_race.yaw.assign(g_race.cars.size(), 0.0f);
+  }
+  for (size_t car = 0; car < g_race.cars.size(); ++car) {
+    const CarState& state = g_race.cars[car];
+    if (Speed(state) < 3.0f || step_seconds <= 0) {
+      g_race.yaw[car] = 0.0f;
+      continue;
+    }
+    const float heading = std::atan2(state.velocity.x, -state.velocity.z);
+    float turn = heading - g_race.heading[car];
+    while (turn > 3.14159265f) turn -= 6.2831853f;
+    while (turn < -3.14159265f) turn += 6.2831853f;
+    g_race.heading[car] = heading;
+    // Left positive, as the steering's left; smoothed over a few frames.
+    const float rate = std::clamp(turn / float(step_seconds), -3.0f, 3.0f);
+    g_race.yaw[car] += (rate - g_race.yaw[car]) * 0.25f;
+  }
+}
+
+// E6: blocking and moving aside, stressed drivers' brake-point mistakes and corners learned from
+// the player. Decides each car's offset and hands the hook its shift.
 void UpdateSteering(const uint8_t* base, double step_seconds) {
+  const Intensity intensity = CurrentIntensity();
+  const bool moves = REXCVAR_GET(fm4_ai_steering);
+  UpdateYaw(step_seconds);
+  if (!g_race.cars.empty()) {
+    g_race.learning.Player(g_clock, g_race.cars[0].lap_fraction, Speed(g_race.cars[0]),
+                           g_race.yaw[0]);
+  }
   std::map<uint32_t, TargetShift> shifts;
   for (size_t car = 1; car < g_race.cars.size() && car < g_race.drivers.size(); ++car) {
+    // Corners learned from the player (any driver close behind them).
+    {
+      const float dx = g_race.cars[car].position.x - g_race.cars[0].position.x;
+      const float dz = g_race.cars[car].position.z - g_race.cars[0].position.z;
+      const float distance = std::sqrt(dx * dx + dz * dz);
+      const float behind =
+          g_race.order.Progress(0) >= g_race.order.Progress(car) ? distance : -distance;
+      if (const auto lesson =
+              g_race.learning.Car(g_clock, car, g_race.cars[car].lap_fraction,
+                                  Speed(g_race.cars[car]), g_race.yaw[car], behind,
+                                  intensity.learning)) {
+        SayLearned(*lesson);
+      }
+    }
     const auto& driver = g_race.drivers[car];
     if (!driver || !driver->follower || !InGuest(driver->follower, 0x400) ||
         Word(base, driver->follower + kFollowerCar) != g_race.ai_cars[car]) {
       continue;
     }
+    // A stressed driver's braking points.
+    const Personality& personality = PersonalityOfCar(int(car));
+    const float brake = Float(base, driver->follower + kFollowerBrake);
+    if (const auto mistake = g_race.mistakes.Update(
+            g_clock, car, std::isfinite(brake) ? std::clamp(brake, 0.0f, 1.0f) : 0.0f,
+            g_race.yaw[car], g_race.stress.Level(car),
+            intensity.mistakes * (1.0f + SloppinessOf(personality) * 0.5f))) {
+      SayMistake(*mistake);
+    }
     SteerInput input;
     input.car = g_race.cars[car];
+    input.extra = g_race.mistakes.Wide(car, g_clock);
+    input.sloppiness = SloppinessOf(personality);
+    input.scale = intensity.steering;
     const int by = g_race.proximity.PressedBy(car);
     if (by >= 0 && size_t(by) < g_race.cars.size()) {
       input.has_chaser = true;
@@ -1626,6 +1936,9 @@ void UpdateSteering(const uint8_t* base, double step_seconds) {
       input.want = test == "block" ? SteerMove::kBlock
                    : test == "aside" ? SteerMove::kAside
                                      : SteerMove::kNone;
+    }
+    if (!moves) {
+      input.want = SteerMove::kNone;  // blocking and letting by switched off: mistakes only
     }
     if (car < g_race.personalities.size()) {
       input.confidence = g_race.personalities[car].confidence;
@@ -1766,10 +2079,71 @@ void SteerTarget(uint8_t* base, uint32_t r1, uint32_t point, uint32_t follower) 
   ++g_shifts_applied;
 }
 
+namespace {
+void TickRace(uint8_t* base, double step_seconds, const GuestCall& call);
+
+// Where the mod's time goes, logged every 5 s while a race runs: the game thread's update and
+// the overlay's drawing (on the UI thread).
+struct PerfWindow {
+  double started = 0;  // wall seconds
+  uint64_t ticks = 0, draws = 0;
+  double tick_ms = 0, tick_max = 0, draw_ms = 0, draw_max = 0;
+};
+std::mutex g_perf_mutex;
+PerfWindow g_perf;
+
+void LogPerf(double now) {
+  PerfWindow window;
+  {
+    const std::lock_guard lock(g_perf_mutex);
+    if (g_perf.started == 0) {
+      g_perf.started = now;
+      return;
+    }
+    if (now - g_perf.started < 5.0) {
+      return;
+    }
+    window = g_perf;
+    g_perf = PerfWindow{now};
+  }
+  const double seconds = now - window.started;
+  if (!g_race.active) {
+    return;
+  }
+  REXLOG_INFO("AI reactions: perf over {:.1f} s: {:.1f} game ticks/s, update {:.3f} ms mean "
+              "{:.2f} ms max; overlay {:.1f} draws/s, {:.3f} ms mean {:.2f} ms max",
+              seconds, window.ticks / seconds, window.ticks ? window.tick_ms / window.ticks : 0.0,
+              window.tick_max, window.draws / seconds,
+              window.draws ? window.draw_ms / window.draws : 0.0, window.draw_max);
+}
+}  // namespace
+
+void NoteOverlayDraw(double milliseconds) {
+  const std::lock_guard lock(g_perf_mutex);
+  ++g_perf.draws;
+  g_perf.draw_ms += milliseconds;
+  g_perf.draw_max = std::max(g_perf.draw_max, milliseconds);
+}
+
 void Tick(uint8_t* base, double step_seconds, const GuestCall& call) {
   if (!Enabled()) {
     return;
   }
+  const auto started = std::chrono::steady_clock::now();
+  TickRace(base, step_seconds, call);
+  const double ms =
+      std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - started).count();
+  {
+    const std::lock_guard lock(g_perf_mutex);
+    ++g_perf.ticks;
+    g_perf.tick_ms += ms;
+    g_perf.tick_max = std::max(g_perf.tick_max, ms);
+  }
+  LogPerf(WallSeconds());
+}
+
+namespace {
+void TickRace(uint8_t* base, double step_seconds, const GuestCall& call) {
   std::vector<uint32_t> stepped;
   {
     const std::lock_guard lock(g_input_mutex);
@@ -1778,6 +2152,44 @@ void Tick(uint8_t* base, double step_seconds, const GuestCall& call) {
     for (const auto& [dynamics, time] : g_stepped) {
       stepped.push_back(dynamics);
     }
+  }
+  // Paused: the cars stop stepping but are still there. The race goes on afterwards; the debug
+  // view keeps its last frame so it can be read.
+  if (stepped.empty() && g_race.active && !g_race.ai_cars.empty() && CarsThere(base) &&
+      (!g_race.paused || g_clock - g_race.paused_since < 1800.0)) {
+    if (!g_race.paused) {
+      g_race.paused = true;
+      g_race.paused_since = g_clock;
+      ClearShifts();
+      REXLOG_INFO("AI reactions: t={:.2f} paused (the cars stopped stepping)",
+                  g_clock - g_race.started);
+      const std::lock_guard lock(g_feed_mutex);
+      if (g_debug_view) {
+        g_debug_view->header += "  PAUSED";
+      }
+    }
+    bool shown;
+    {
+      const std::lock_guard lock(g_feed_mutex);
+      shown = g_debug_view.has_value();
+    }
+    if (g_debug.load(std::memory_order_relaxed) != shown) {
+      // ] pressed while paused: the view of the moment the race stopped.
+      UpdateDebug();
+      const std::lock_guard lock(g_feed_mutex);
+      if (g_debug_view) {
+        g_debug_view->header += "  PAUSED";
+      }
+    }
+    if (g_debug.load(std::memory_order_relaxed)) {
+      ShowOverlay(true);
+    }
+    return;
+  }
+  if (g_race.paused && !stepped.empty()) {
+    g_race.paused = false;
+    REXLOG_INFO("AI reactions: t={:.2f} resumed after {:.1f} s paused", g_clock - g_race.started,
+                g_clock - g_race.paused_since);
   }
   UpdateDebug();
   bool overlay_needed;
@@ -1857,6 +2269,8 @@ void Tick(uint8_t* base, double step_seconds, const GuestCall& call) {
       g_race.steering.Reset(g_race.cars.size());
     }
     ClearShifts();
+    g_race.mistakes.Reset(g_race.cars.size());
+    g_race.learning.Reset(g_race.personalities);
     g_race.field.Reset(g_race.cars.size());
     g_race.radio.Reset(g_clock);
     if (REXCVAR_GET(fm4_ai_reactions_behaviour)) {
@@ -1871,6 +2285,10 @@ void Tick(uint8_t* base, double step_seconds, const GuestCall& call) {
     }
     ShowOverlay(true);
     React(g_race.director.OnStart(g_clock, g_race.order));
+    if (REXCVAR_GET(fm4_ai_reactions_debug_view) && !g_debug.load()) {
+      g_debug.store(true);
+      REXLOG_INFO("AI reactions: debug view on (fm4_ai_reactions_debug_view)");
+    }
   }
 
   std::vector<ContactSample> samples;
@@ -1906,13 +2324,28 @@ void Tick(uint8_t* base, double step_seconds, const GuestCall& call) {
       HandleField(event);
     }
     CancelSteering(contact);
+    if (contact.a == 0 || contact.b == 0) {
+      NoteRivalry(contact.a == 0 ? contact.b : contact.a, g_race.rivals.options().contact,
+                  "contact with the player");
+    }
     React(g_race.director.OnContact(contact, g_race.order, g_race.cars));
   }
   for (const Overtake& overtake : g_race.order.Update(g_clock, g_race.cars)) {
     REXLOG_INFO("AI reactions: t={:.2f} #{} passed #{} (player now P{})",
                 overtake.time - g_race.started, overtake.passer, overtake.passed,
                 g_race.order.Position(0));
-    React(g_race.director.OnOvertake(overtake, g_race.order));
+    auto reaction = g_race.director.OnOvertake(overtake, g_race.order);
+    // A pass with the player builds a rivalry; a dirty one more.
+    if (overtake.passer == 0 || overtake.passed == 0) {
+      const int other = overtake.passer == 0 ? overtake.passed : overtake.passer;
+      const bool dirty = reaction && (reaction->cause == Cause::kDirtyPass ||
+                                      reaction->cause == Cause::kPayback ||
+                                      reaction->cause == Cause::kGrudgePass);
+      NoteRivalry(other,
+                  dirty ? g_race.rivals.options().dirty_pass : g_race.rivals.options().clean_pass,
+                  dirty ? "a dirty pass with the player" : "a pass with the player");
+    }
+    React(std::move(reaction));
   }
   if (const int laps = g_race_laps.load(std::memory_order_relaxed);
       laps > 0 && g_race.order.Laps(0) >= laps) {
@@ -1921,7 +2354,7 @@ void Tick(uint8_t* base, double step_seconds, const GuestCall& call) {
   }
   React(g_race.director.OnNear(g_clock, g_race.order, g_race.cars));
   UpdatePressure(step_seconds);
-  if (SteeringOn()) {
+  if (REXCVAR_GET(fm4_ai_reactions_behaviour)) {
     UpdateSteering(base, step_seconds);
   }
   UpdateReputation();
@@ -1948,6 +2381,7 @@ void Tick(uint8_t* base, double step_seconds, const GuestCall& call) {
     LogCars();
   }
 }
+}  // namespace
 
 void SetOverlayHost(std::function<void(bool show)> host) {
   const std::lock_guard lock(g_feed_mutex);

@@ -70,7 +70,7 @@ bool Racecraft::Yields(const Personality& personality) {
 
 float Racecraft::DefendChance(const Personality& personality, bool fired_up, bool by_player,
                               float reputation) {
-  float chance = 0.15f + 0.5f * personality.confidence;
+  float chance = 0.3f + 0.5f * personality.confidence;
   if (personality.flares) {
     chance += 0.15f;
   }
@@ -95,7 +95,8 @@ float Racecraft::DefendChance(const Personality& personality, bool fired_up, boo
 std::vector<CraftEvent> Racecraft::Update(double time, const Proximity& proximity,
                                           const std::vector<double>& progress,
                                           const std::vector<Personality>& personalities,
-                                          const std::vector<bool>& fired_up, float reputation) {
+                                          const std::vector<bool>& fired_up, float reputation,
+                                          float k) {
   if (cars_.size() != personalities.size()) {
     Reset(personalities.size());
   }
@@ -128,7 +129,9 @@ std::vector<CraftEvent> Racecraft::Update(double time, const Proximity& proximit
     }
     state.next_defend = time + options_.defend_cooldown;
     const bool fired = car < fired_up.size() && fired_up[car];
-    const float chance = DefendChance(personalities[car], fired, by == 0, reputation);
+    const float chance = std::clamp(
+        DefendChance(personalities[car], fired, by == 0, reputation) * std::max(0.0f, k), 0.0f,
+        0.97f);
     if (std::uniform_real_distribution<float>(0.0f, 1.0f)(random_) < chance) {
       state.craft = Craft::kDefend;
       // The brave hold the door longer: up to half as long again.

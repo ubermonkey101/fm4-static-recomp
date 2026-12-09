@@ -5,6 +5,7 @@
 // emoji in a bubble over the car that said it.
 #include <algorithm>
 #include <array>
+#include <chrono>
 #include <cmath>
 #include <format>
 #include <cstdint>
@@ -92,6 +93,15 @@ class ReactionsOverlay final : public rex::ui::ImGuiDialog {
     if (io.DisplaySize.y <= 0.0f) {
       return;
     }
+    const auto started = std::chrono::steady_clock::now();
+    struct Timed {
+      std::chrono::steady_clock::time_point started;
+      ~Timed() {
+        NoteOverlayDraw(std::chrono::duration<double, std::milli>(
+                            std::chrono::steady_clock::now() - started)
+                            .count());
+      }
+    } timed{started};
     // ImGui's own font: the app's ImGui drawer builds its font atlas itself, after any font
     // added from outside it.
     ImFont* const font = ImGui::GetFont();
@@ -102,10 +112,50 @@ class ReactionsOverlay final : public rex::ui::ImGuiDialog {
     DrawFeed(io, font, draw);
     DrawReputation(io, font, draw);
     DrawDebug(io, font, draw);
+    DrawIntensity();
+  }
+
+  // With the debug view: a window of sliders, each multiplying one AI behaviour.
+  void DrawIntensity() {
+    if (!VisibleDebug()) {
+      return;
+    }
+    ImGui::SetNextWindowPos(ImVec2(GetIO().DisplaySize.x - 420.0f, 40.0f), ImGuiCond_FirstUseEver);
+    ImGui::SetNextWindowSize(ImVec2(380.0f, 0.0f), ImGuiCond_FirstUseEver);
+    ImGui::SetNextWindowBgAlpha(0.8f);
+    if (!ImGui::Begin("AI behaviour intensity")) {
+      ImGui::End();
+      return;
+    }
+    // While a slider is held, its value here; applied (and logged) when it is let go.
+    Intensity intensity = editing_ ? *editing_ : GetIntensity();
+    bool released = false, held = false;
+    ImGui::TextUnformatted("x0 = off, x1 = normal, x3 = triple");
+    for (const IntensitySlider& slider : kIntensitySliders) {
+      ImGui::SetNextItemWidth(200.0f);
+      ImGui::SliderFloat(slider.label, &(intensity.*slider.field), 0.0f, 3.0f, "x%.2f");
+      released |= ImGui::IsItemDeactivatedAfterEdit();
+      held |= ImGui::IsItemActive();
+    }
+    if (ImGui::Button("Reset all to x1")) {
+      intensity = Intensity{};
+      released = true;
+    }
+    ImGui::End();
+    if (released) {
+      editing_.reset();
+      SetIntensity(intensity);
+    } else if (held) {
+      editing_ = intensity;
+    } else {
+      editing_.reset();
+    }
   }
 
  private:
   // One face at one pixel size, and its texture.
+  std::optional<Intensity> editing_;
+
   struct Text {
     std::unique_ptr<GlyphAtlas> atlas;
     std::unique_ptr<rex::ui::ImmediateTexture> texture;
@@ -262,32 +312,122 @@ class ReactionsOverlay final : public rex::ui::ImGuiDialog {
         continue;
       }
       if (emote.rival_marker) {
-        // A rival of the player's: a small red badge with a dagger, high over the car.
+        // A rival of the player's: a dark badge with a dagger, ringed in the car's colour and
+        // white, high over the car.
         const float r = std::max(9.0f, size * 0.22f);
         const float cy = y - size * 0.95f;
-        draw->AddCircleFilled({x, cy}, r, IM_COL32(200, 30, 40, alpha(0.85f)), 24);
-        draw->AddCircle({x, cy}, r, IM_COL32(255, 255, 255, alpha(0.9f)), 24, 1.5f);
+        draw->AddCircleFilled({x, cy}, r, IM_COL32(15, 15, 18, alpha(0.85f)), 24);
+        draw->AddCircle({x, cy}, r, Rgb(emote.color ? emote.color : 0xD72D32u, alpha(1.0f)), 24, 3.0f);
+        draw->AddCircle({x, cy}, r + 2.0f, IM_COL32(255, 255, 255, alpha(0.9f)), 24, 1.5f);
         const float icon = r * 0.72f;
         DrawImage(draw, emote.emoji_code, false, {x - icon, cy - icon}, {x + icon, cy + icon},
                   alpha(1.0f));
         continue;
       }
-      // Between AI drivers: two thirds the size, grey.
-      const float radius = size * 0.5f * (emote.grey ? 0.67f : 1.0f);
-      const ImU32 fill = emote.grey ? IM_COL32(215, 215, 215, alpha(0.75f))
-                                    : IM_COL32(255, 255, 255, alpha(0.88f));
-      // The tail: a triangle under the bubble.
-      draw->AddTriangleFilled({x - radius * 0.35f, y + radius * 0.75f},
-                              {x + radius * 0.35f, y + radius * 0.75f}, {x, y + radius * 1.35f},
-                              fill);
-      draw->AddCircleFilled({x, y}, radius, fill, 40);
-      const float icon = radius * 0.78f;
-      DrawImage(draw, CodeOf(emote.emoji_code, emote.emoji), emote.grey, {x - icon, y - icon},
-                {x + icon, y + icon}, alpha(1.0f));
-      // The driver's name over the bubble.
-      const float tag = std::clamp(radius * 0.55f, 11.0f, 22.0f);
-      DrawNameTag(draw, font, emote.name, x, y - radius - tag * 1.45f, tag, alpha(1.0f),
-                  emote.grey);
+      DrawSpeech(io, font, draw, emote, x, y, size);
+    }
+  }
+
+  static ImU32 Rgb(uint32_t color, int alpha) {
+    return IM_COL32((color >> 16) & 0xFF, (color >> 8) & 0xFF, color & 0xFF, alpha);
+  }
+
+  // A speech box over the car: the driver's name in their car's colour, the emoji and the
+  // words, a tail down at the car. A rival's has a jagged double frame and a RIVAL tab.
+  void DrawSpeech(ImGuiIO& io, ImFont* font, ImDrawList* draw, const FloatingEmote& emote,
+                  float x, float y, float size) {
+    const bool grey = emote.grey;
+    const float scale = io.DisplaySize.y / 1080.0f * (grey ? 0.75f : 1.0f);
+    const auto alpha = [&](float a) { return int(255.0f * a * emote.alpha * (grey ? 0.85f : 1.0f)); };
+    const uint32_t color = grey ? 0xB4B4B4u : (emote.color ? emote.color : 0xFAC81Eu);
+    // Sizes in whole steps, so few glyph atlases are made.
+    const float name_px = std::round(26.0f * scale);
+    const float words_px = std::round(24.0f * scale);
+    Text* name_text = TextFor(Face::kCondensed, name_px);
+    Text* words_text = TextFor(Face::kMedium, words_px);
+    if (!name_text || !words_text) {
+      name_text = words_text = nullptr;
+    }
+    const std::string& name = emote.name;
+    std::string words = emote.text.empty() ? std::string("...") : emote.text;
+    if (words.size() > 64) {
+      words = words.substr(0, 61) + "...";
+    }
+    if (name_text) {
+      Prepare(*name_text, name);
+      Prepare(*words_text, words);
+    }
+    const auto measure = [&](Text* text, float px, const std::string& string) {
+      return text ? text->atlas->Measure(hostui::DecodeUtf8(string))
+                  : font->CalcTextSizeA(px, 1e9f, 0.0f, string.c_str()).x;
+    };
+    const float pad = 7.0f * scale;
+    const float icon = std::round(44.0f * scale * (0.85f + 0.15f * emote.scale));
+    const float name_h = name_px * 1.05f;
+    const float words_h = words_px * 1.1f;
+    const float text_w = std::max(measure(name_text, name_px, name), measure(words_text, words_px, words));
+    const float box_w = pad + icon + pad + text_w + pad * 1.6f;
+    const float box_h = std::max(icon, name_h + words_h) + pad * 2.0f;
+    // The box's bottom sits a little over the car; it pops up as it appears.
+    const float lift = (1.0f - std::min(1.0f, emote.scale)) * 10.0f * scale;
+    const float bottom = y - size * 0.15f + lift;
+    const float left = std::clamp(x - box_w * 0.5f, 4.0f, io.DisplaySize.x - box_w - 4.0f);
+    const float top = bottom - box_h;
+    const float rounding = 8.0f * scale;
+    const ImU32 fill = grey ? IM_COL32(30, 32, 36, alpha(0.72f)) : IM_COL32(12, 14, 18, alpha(0.82f));
+    const ImU32 trim = Rgb(color, alpha(1.0f));
+    // The tail.
+    const float tail_x = std::clamp(x, left + rounding * 2, left + box_w - rounding * 2);
+    draw->AddTriangleFilled({tail_x - 9.0f * scale, bottom - 1.0f}, {tail_x + 9.0f * scale, bottom - 1.0f},
+                            {tail_x, bottom + 14.0f * scale}, trim);
+    draw->AddRectFilled({left, top}, {left + box_w, bottom}, fill, rounding);
+    if (emote.rival && !grey) {
+      // Jagged teeth all round, then a double frame: a rival's, whatever the colours.
+      const float tooth = 6.0f * scale;
+      for (float tx = left + rounding; tx < left + box_w - rounding - tooth; tx += tooth * 2.2f) {
+        draw->AddTriangleFilled({tx, top}, {tx + tooth * 2.0f, top}, {tx + tooth, top - tooth * 1.4f}, trim);
+        draw->AddTriangleFilled({tx, bottom}, {tx + tooth * 2.0f, bottom}, {tx + tooth, bottom + tooth * 1.4f}, trim);
+      }
+      draw->AddRect({left, top}, {left + box_w, bottom}, IM_COL32(255, 255, 255, alpha(0.95f)), rounding, 0, 2.0f * scale);
+      draw->AddRect({left + 3.0f * scale, top + 3.0f * scale}, {left + box_w - 3.0f * scale, bottom - 3.0f * scale},
+                    trim, rounding * 0.7f, 0, 2.5f * scale);
+      // The RIVAL tab with its dagger, over the box's left corner.
+      const char* label = "RIVAL";
+      const float tab_px = std::round(18.0f * scale);
+      Text* tab_text = TextFor(Face::kCondensed, tab_px);
+      if (tab_text) {
+        Prepare(*tab_text, label);
+      }
+      const float tab_w = measure(tab_text, tab_px, label) + tab_px * 1.6f + pad;
+      const float tab_h = tab_px * 1.3f;
+      const ImVec2 t0{left + rounding, top - tooth * 1.4f - tab_h};
+      draw->AddRectFilled(t0, {t0.x + tab_w, t0.y + tab_h}, IM_COL32(0, 0, 0, alpha(0.9f)), 4.0f * scale);
+      draw->AddRect(t0, {t0.x + tab_w, t0.y + tab_h}, IM_COL32(255, 255, 255, alpha(0.95f)), 4.0f * scale, 0, 1.5f * scale);
+      DrawImage(draw, "1f5e1", false, {t0.x + 3.0f * scale, t0.y + 2.0f * scale},
+                {t0.x + 3.0f * scale + tab_h - 4.0f * scale, t0.y + tab_h - 2.0f * scale}, alpha(1.0f));
+      const float lx = t0.x + tab_h + 2.0f * scale;
+      if (tab_text) {
+        DrawGameText(draw, *tab_text, label, lx, t0.y + (tab_h + tab_text->atlas->ascent() * 0.72f) * 0.5f,
+                     IM_COL32(255, 255, 255, alpha(1.0f)));
+      } else {
+        draw->AddText(font, tab_px, {lx, t0.y}, IM_COL32(255, 255, 255, alpha(1.0f)), label);
+      }
+    } else {
+      draw->AddRect({left, top}, {left + box_w, bottom}, trim, rounding, 0, (grey ? 2.0f : 3.0f) * scale);
+    }
+    DrawImage(draw, CodeOf(emote.emoji_code, emote.emoji), grey, {left + pad, top + (box_h - icon) * 0.5f},
+              {left + pad + icon, top + (box_h - icon) * 0.5f + icon}, alpha(1.0f));
+    const float tx = left + pad + icon + pad;
+    const float block_top = top + (box_h - name_h - words_h) * 0.5f;
+    if (name_text) {
+      DrawGameText(draw, *name_text, name, tx, block_top + name_text->atlas->ascent(), trim);
+      DrawGameText(draw, *words_text, words, tx, block_top + name_h + words_text->atlas->ascent(),
+                   grey ? IM_COL32(200, 200, 200, alpha(1.0f)) : IM_COL32(245, 245, 245, alpha(1.0f)));
+    } else {
+      draw->AddText(font, name_px, {tx, block_top}, trim, name.c_str());
+      draw->AddText(font, words_px, {tx, block_top + name_h},
+                    grey ? IM_COL32(200, 200, 200, alpha(1.0f)) : IM_COL32(245, 245, 245, alpha(1.0f)),
+                    words.c_str());
     }
   }
 
@@ -408,16 +548,23 @@ class ReactionsOverlay final : public rex::ui::ImGuiDialog {
       const float width = pad + label_width + pad + icon + pad + words_width + pad * 1.5f;
       draw->AddRectFilled({x, y}, {x + width, y + row}, IM_COL32(10, 12, 16, alpha(0.62f)),
                           6.0f * scale);
-      // The driver's name (or race position): the game's yellow, red for a rival, grey
-      // between others.
+      // The driver's name (or race position) on their car's colour, grey between others.
+      const uint32_t car_color = grey ? 0xAAAAAAu : (line.color ? line.color : 0xFAC81Eu);
       draw->AddRectFilled({x, y}, {x + pad + label_width + pad * 0.5f, y + row},
-                          grey         ? IM_COL32(170, 170, 170, alpha(0.9f))
-                          : line.rival ? IM_COL32(215, 45, 50, alpha(0.95f))
-                                       : IM_COL32(250, 200, 30, alpha(0.9f)),
-                          6.0f * scale, ImDrawFlags_RoundCornersLeft);
+                          Rgb(car_color, alpha(0.92f)), 6.0f * scale,
+                          ImDrawFlags_RoundCornersLeft);
+      if (line.rival && !grey) {
+        // A rival's row: a white double frame and a dagger after the words.
+        draw->AddRect({x - 2.0f * scale, y - 2.0f * scale}, {x + width + 2.0f * scale, y + row + 2.0f * scale},
+                      IM_COL32(255, 255, 255, alpha(0.95f)), 7.0f * scale, 0, 2.0f * scale);
+        draw->AddRect({x + 1.0f * scale, y + 1.0f * scale}, {x + width - 1.0f * scale, y + row - 1.0f * scale},
+                      Rgb(car_color, alpha(1.0f)), 6.0f * scale, 0, 2.0f * scale);
+        DrawImage(draw, "1f5e1", false, {x + width + 6.0f * scale, y + pad},
+                  {x + width + 6.0f * scale + icon, y + pad + icon}, alpha(1.0f));
+      }
       const float label_x = x + pad + (label_width - measure(label_text, label)) * 0.5f;
-      const ImU32 label_color = line.rival && !grey ? IM_COL32(255, 255, 255, alpha(1.0f))
-                                                    : IM_COL32(10, 12, 16, alpha(1.0f));
+      const ImU32 label_color = DarkTextOn(car_color) ? IM_COL32(10, 12, 16, alpha(1.0f))
+                                                      : IM_COL32(255, 255, 255, alpha(1.0f));
       if (label_text) {
         DrawGameText(draw, *label_text, label, label_x, baseline(label_text, y), label_color);
       } else {

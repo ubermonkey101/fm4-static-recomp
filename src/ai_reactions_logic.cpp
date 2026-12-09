@@ -563,6 +563,8 @@ std::string_view SituationFor(Cause cause) {
     case Cause::kComingForYou: return "charge";
     case Cause::kNewRival: return "rival.new";
     case Cause::kLetBy: return "letby";
+    case Cause::kStressed: return "stress";
+    case Cause::kLearned: return "learn";
     default: return {};  // the field, the radio and gestures name their own
   }
 }
@@ -1041,11 +1043,34 @@ std::string DriverLabel(const std::string& name, int position) {
   return name.empty() ? "P" + std::to_string(position) : name;
 }
 
+uint32_t FallbackColor(std::string_view name, int car) {
+  static constexpr uint32_t kPalette[] = {
+      0xE6194B, 0x3CB44B, 0xFFE119, 0x4363D8, 0xF58231, 0x911EB4, 0x42D4F4, 0xF032E6,
+      0xBFEF45, 0xFABED4, 0x469990, 0xDCBEFF, 0x9A6324, 0xFFFAC8, 0x800000, 0xAAFFC3,
+  };
+  uint32_t hash = 2166136261u;
+  if (name.empty()) {
+    hash ^= uint32_t(car);
+    hash *= 16777619u;
+  }
+  for (const char c : name) {
+    hash ^= uint8_t(c);
+    hash *= 16777619u;
+  }
+  return kPalette[hash % std::size(kPalette)];
+}
+
+bool DarkTextOn(uint32_t color) {
+  const float r = float((color >> 16) & 0xFF), g = float((color >> 8) & 0xFF),
+              b = float(color & 0xFF);
+  return 0.299f * r + 0.587f * g + 0.114f * b > 140.0f;
+}
+
 void Feed::Add(double now, const Reaction& reaction) {
   std::erase_if(lines_, [&](const Line& line) { return now - line.added >= options_.lifetime; });
   lines_.push_back({now, FeedLine{reaction.position, reaction.name, reaction.emoji, reaction.text,
                                   1.0f, std::string(reaction.EmojiCode()), reaction.to_player,
-                                  reaction.rival}});
+                                  reaction.rival, reaction.color}});
   while (lines_.size() > options_.max_lines) {
     lines_.erase(lines_.begin());
   }
@@ -1151,8 +1176,9 @@ void Bubbles::Add(double now, const Reaction& reaction) {
   std::erase_if(bubbles_, [&](const auto& entry) {
     return now - entry.second.added >= options_.lifetime;
   });
-  bubbles_[reaction.car] = {now, reaction.emoji, std::string(reaction.EmojiCode()),
-                            reaction.to_player, reaction.name};
+  bubbles_[reaction.car] = {now,          reaction.emoji, std::string(reaction.EmojiCode()),
+                            reaction.to_player, reaction.name, reaction.text,
+                            reaction.color, reaction.rival};
 }
 
 std::vector<Bubble> Bubbles::Visible(double now) const {
@@ -1162,7 +1188,8 @@ std::vector<Bubble> Bubbles::Visible(double now) const {
     if (age < 0.0 || age >= options_.lifetime) {
       continue;
     }
-    Bubble bubble{car, entry.emoji, 1.0f, 1.0f, entry.emoji_code, entry.to_player, entry.name};
+    Bubble bubble{car,         entry.emoji, 1.0f,        1.0f,        entry.emoji_code,
+                  entry.to_player, entry.name, entry.text, entry.color, entry.rival};
     const double in = options_.fade_in > 0 ? std::min(1.0, age / options_.fade_in) : 1.0;
     const double out =
         options_.fade_out > 0 ? std::min(1.0, (options_.lifetime - age) / options_.fade_out) : 1.0;

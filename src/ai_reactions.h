@@ -67,8 +67,16 @@ struct FloatingEmote {
   bool grey = false;          // between AI drivers: grey and smaller
   std::string name;           // the driver's, under the bubble
   bool rival_marker = false;  // a rival of the player's this race: a small mark all race
+  std::string text;           // the words; a bubble always has some
+  uint32_t color = 0;         // the car's colour, 0xRRGGBB
+  bool rival = false;         // said by a rival: the bubble gets the rival's flare
 };
 std::vector<FloatingEmote> FloatingEmotes();
+// The overlay's drawing time, for the log's perf lines.
+void NoteOverlayDraw(double milliseconds);
+// The debug view's behaviour sliders (any thread).
+Intensity GetIntensity();
+void SetIntensity(const Intensity& intensity);
 // The reputation meter, when it is on screen.
 struct ReputationShown {
   float score = 0;

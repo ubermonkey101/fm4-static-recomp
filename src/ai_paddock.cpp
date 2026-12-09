@@ -197,6 +197,10 @@ void Paddock::Record(const std::vector<Result>& results) {
     record.grudge = std::max(0.0f, result.grudge) * options_.grudge_carry;
     record.respect = std::max(0.0f, result.respect) * options_.respect_carry;
     record.rivalry = record.rivalry * options_.rivalry_carry + float(result.wrongs);
+    if (result.race_rival) {
+      // Still a rival next race.
+      record.rivalry = std::max(record.rivalry, options_.rival_at + 0.5f);
+    }
     ++record.races;
     (result.player_ahead ? record.player_ahead : record.player_behind)++;
     record.beaten_last = result.player_ahead;

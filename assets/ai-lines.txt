@@ -1015,27 +1015,31 @@
 [field.payback pro]
 1f4cb Account with {name}: settled.
 
-# Gestures, no words.
+# Gestures: short words to go with them ({name}: the other driver).
 [gesture.blocked any]
-1f612 ~
-1f644 ~
-1f624 ~
-1f9f1 ~
+1f612 Really, {name}?
+1f644 Wall-to-wall, {name}...
+1f624 Move, {name}!
+1f9f1 That's a brick wall.
+1f92c Block me ONE more time...
 [gesture.fairfight any]
-1f44d ~
-1f91d ~
-1f44f ~
-1f44c ~
+1f44d Good fight, {name}.
+1f91d Respect, {name}.
+1f44f Clean racing!
+1f44c Hard but fair.
+1f929 Now THAT was racing!
 [gesture.hit any]
-1f92c ~
-1f4a2 ~
-1f44e ~
-1f621 ~
+1f92c What the #@%&, {name}?!
+1f4a2 Watch it, {name}!
+1f44e Cheap shot.
+1f621 Seriously?!
+1f480 Son of a-!
 [gesture.pass any]
-1f60f ~
-1f44b ~
-1f60e ~
-1f4a8 ~
+1f60f See ya, {name}.
+1f44b Bye-bye!
+1f60e Too easy.
+1f4a8 Eat my dust.
+1f602 Later, slowpoke!
 
 # ===== Radio ====================================================================================
 
@@ -1777,3 +1781,215 @@
 1f4ca I have a plan for you.
 [start.rival amateur]
 1f62d Why is my nemesis here?!
+
+# ===== PG-13: the angriest and the happiest (censored swearing) =================================
+
+[rammed any]
+1f92c What the f@#% was THAT?!
+1f621 Are you kidding me?!
+1f4a2 Oh, you son of a-!
+1f92f You absolute muppet!
+1f620 Who taught you to drive, a pinball machine?!
+1f480 Holy sh*t, you hit me!
+[rammed hothead]
+1f92c I'm gonna wreck your sorry a**!
+1f4a5 Oh it is ON, you %#@&!
+1f94a Do that again. I dare you. I DOUBLE dare you.
+1f525 You just made the worst mistake of your d*mn life!
+[rammed sulker]
+1f611 Great. Fantastic. Thanks a lot, jerk.
+1f644 Of course. Of COURSE. Bloody typical.
+[rammed rookie]
+1f62d Oh crap, oh crap, oh crap!
+1f631 What the heck, man?!
+[rammed veteran]
+1f610 Twenty years and I've never seen driving that d*mn bad.
+[rammed gentleman]
+1f9d0 Good heavens, you absolute cad!
+[rammed amateur]
+1f92a Ow! My car! My beautiful car! You %$#@!
+
+[rammed.hard any]
+1f92c Holy %#@&! Did you even SEE me?!
+1f4a5 That's it. That's the last d*mn straw.
+1f480 You nearly killed me, you maniac!
+1f621 Are you out of your freaking mind?!
+[rammed.hard hothead]
+1f92c I'll put you in the f@#%ing wall!
+1f94a Pull over. Right now. You and me.
+
+[rammed.again any]
+1f92c AGAIN?! Are you SERIOUS?!
+1f4a2 For f@#%'s sake, stop hitting me!
+1f620 Every. Single. Corner. Dammit!
+[rammed.count any]
+1f92c That's {n} times, you sh*t-for-brains!
+1f4a2 {n}! {n} d*mn hits! I'm counting!
+
+[hit any]
+1f621 Hell no, that's not racing!
+1f92c What the h*ll was that, {name}?
+1f620 Dirty, dirty, d*mn dirty.
+[pass.dirty any]
+1f92c Oh, screw you!
+1f4a2 Cheap-a** move!
+1f621 You call that a pass? That's a crime!
+1f480 Took that place with a crowbar, huh?
+[pass.dirty hothead]
+1f92c You'll pay for that, you $#@%!
+1f525 Bump-and-run? I'll show you bump-and-RUN!
+[pass.dirty sulker]
+1f611 Whatever. Cheaters win. Story of my life.
+[payback any]
+1f608 How'd that taste, huh?!
+1f60f Payback's a b*tch, isn't it?
+1f4a5 Boom! Remember me now?
+[payback hothead]
+1f525 Eat THAT, you %$#@!
+[nogiveback any]
+1f92c Keeping it? Unbelievable. Un-freaking-believable.
+1f621 No give-back? You spineless weasel.
+[wall any]
+1f92c Son of a- WALL!
+1f62b Who put that d*mn wall there?!
+1f480 Well, sh*t.
+[wall rookie]
+1f62d Oh no no no, crap crap crap!
+[wall hothead]
+1f4a2 Stupid f@#%ing wall!
+[flare any]
+1f525 Oh, I remember YOU, you %#@&.
+1f92c Round two, jerk.
+[defend any]
+1f6e1 Not today, a**hat.
+1f9f1 You're not getting by. Ever.
+1f60f Go ahead, try it. I double dare you.
+[defend hothead]
+1f94a Over my dead body!
+[passed any]
+1f62b D*mn it!
+1f92c Crap, crap, crap!
+1f621 Oh come ON!
+[fear any]
+1f630 Holy crap, holy crap...
+1f628 Sh*t, they're right on me!
+[lockin any]
+1f525 Oh, you're mine now.
+1f608 Gotcha in my sights, sucker.
+
+[pass.clean any]
+1f929 Hell YES!
+1f973 Woooo! Did you SEE that?!
+1f525 Oh, that was d*mn beautiful!
+1f60e Smooth as butter, baby!
+[pass.clean hothead]
+1f4aa Get WRECKED! ...cleanly, though.
+[pass.clean rookie]
+1f929 Holy crap, I did it! I actually did it!
+[giveback any]
+1f64f Thanks, mate. That's d*mn decent of you.
+1f91d Respect. Hell of a gesture.
+1f60d Oh, you absolute legend!
+[fairfight any]
+1f929 Hell of a fight. Loved every second.
+1f91d That was racing! D*mn good racing!
+1f44f Best fight I've had all year, no joke.
+[letby any]
+1f64f Go on, go on, get outta here!
+1f937 Fine, take it, you speed demon.
+1f605 Holy crap, you're fast. Go.
+[radio.good any]
+1f929 Car's feeling d*mn amazing!
+1f525 I'm on fire out here!
+1f60e Feeling like a freaking legend today.
+[focus any]
+1f9e0 Okay. Locked in. Let's freaking go.
+
+# ===== Stress, mistakes, learning, rivals ======================================================
+
+# A driver's stress climbs high.
+[stress any]
+1f630 Can't breathe, can't breathe...
+1f62b Hands are shaking, dammit.
+1f625 Too much pressure. Way too much.
+1f92f My head's gonna explode!
+1f628 Why won't they back off?!
+1f62c Keep it together. Keep it together!
+1f92c Get OFF my tail, for f@#%'s sake!
+[stress hothead]
+1f4a2 I'm about to lose it!
+1f621 Stop breathing down my neck!
+[stress rookie]
+1f62d I'm gonna crash, I'm gonna crash...
+1f631 Mommy...
+[stress veteran]
+1f9d8 Breathe. Just breathe.
+1f610 Seen worse. ...Not much worse.
+[stress gentleman]
+1f375 Steady, old chap. Steady...
+[stress sulker]
+1f611 This is why I hate racing.
+[stress pro]
+1f4ca Heart rate's up. Compensating.
+[stress amateur]
+1f92a Aaaaah! Too fast! Too fast!
+
+# Braked too late and ran wide.
+[mistake.late any]
+1f631 Brakes! BRAKES!
+1f62c Oops, too hot!
+1f92f Wayyy too deep!
+1f4a8 Sh*t, outbraked myself!
+1f92c Crap, missed the apex!
+[mistake.late rookie]
+1f62d I forgot where the brake was!
+[mistake.late veteran]
+1f644 Rookie mistake. Ugh.
+[mistake.late hothead]
+1f4a2 Stupid d*mn brakes!
+# Braked too early and lost time.
+[mistake.early any]
+1f40c Ugh, braked way too early.
+1f62b Too cautious. Dammit.
+1f422 Grandma braking, nice one.
+1f644 Lifted for nothing!
+[mistake.early rookie]
+1f630 Is that the corner? That's not the corner.
+[mistake.early pro]
+1f4c9 Braking point off by ten metres.
+
+# Saw the player take a corner faster, and learned it.
+[learn any]
+1f9e0 Huh. So THAT'S how you take it.
+1f440 Watching and learning...
+1f4dd Noted. Faster there.
+1f914 Wait, you can flat that?!
+1f913 Copying your line, thanks.
+1f4c8 Got it. Getting quicker.
+[learn rookie]
+1f929 Ooh! Ooh! I can do that!
+1f97a Teach me, senpai.
+[learn veteran]
+1f610 Old dog, new trick.
+1f9d0 Interesting line. Mine now.
+[learn hothead]
+1f624 Fine. Two can play that game.
+[learn gentleman]
+1f3a9 A splendid line. I'll borrow it.
+[learn sulker]
+1f612 Show-off. ...Okay, it works.
+[learn pro]
+1f4ca Updating the corner model.
+[learn amateur]
+1f92a Monkey see, monkey do!
+
+# A driver takes the rival spot from another.
+[rival.takeover any]
+1f5e1 Move over, {name}. You're mine now.
+1f525 Forget {name}. I'm your real problem.
+1f608 {name} had their chance. My turn.
+1f3af New target acquired.
+[rival.takeover hothead]
+1f94a {name}'s soft. I'm not.
+[rival.takeover rookie]
+1f633 Wait, I'm the rival now? Oh no. Oh yes!

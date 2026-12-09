@@ -94,6 +94,7 @@ class Paddock {
     float respect = 0;  // at the end
     int wrongs = 0;     // rams and dirty passes by the player this race
     bool player_ahead = false;
+    bool race_rival = false;  // a rival of the player's at the end of the race
   };
 
   Paddock() : Paddock(Options{}) {}

@@ -154,10 +154,10 @@ struct NerveEvent {
 };
 
 struct NervesOptions {
-  double pressure_seconds = 3.0;  // pressed this long before the nerves answer
+  double pressure_seconds = 2.5;  // pressed this long before the nerves answer
   double chase_seconds = 4.0;     // chasing this long before locking in can happen
   double effect_seconds = 8.0;
-  double cooldown = 15.0;         // after an answer, per car
+  double cooldown = 10.0;         // after an answer, per car
 };
 
 class Nerves {
@@ -168,9 +168,10 @@ class Nerves {
 
   void Reset(size_t car_count);
   // Each frame. `reputation` is the player's (-100 to 100), `skill` theirs (0 to 1).
+  // `k`: the debug view's intensity, on the chance of any answer but "nothing".
   std::vector<NerveEvent> Update(double time, const Proximity& proximity, const Fatigue& fatigue,
                                  const std::vector<Personality>& personalities, float skill,
-                                 float reputation);
+                                 float reputation, float k = 1.0f);
   Nerve Current(size_t car, double time) const;
   // A nerve from elsewhere (focus once stress settles), until `until`.
   void Set(size_t car, Nerve nerve, double until);

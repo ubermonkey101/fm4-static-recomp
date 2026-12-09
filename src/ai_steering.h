@@ -35,6 +35,11 @@ struct SteerInput {
   float confidence = 0.5f;            // the driver's, 0 to 1: the brave move further
   float magnify = 1.0f;               // 1.5 for the player's rivals
   float steer = 0.0f;                 // the car's own steering output this frame (-1 to 1)
+  // 0 to 1: a rookie's moves are late, overshoot and wobble.
+  float sloppiness = 0.0f;
+  float scale = 1.0f;  // the debug view's intensity: how far the moves go
+  // Metres added on top of the move (a mistake running wide), before the corner scale.
+  float extra = 0.0f;
 };
 
 struct SteerEvent {
@@ -97,6 +102,10 @@ class Steering {
     float offset = 0;   // before the corner scale
     float scale = 1;
     float side = 0;     // the side an aside move keeps to: +1 left, -1 right
+    float aim = 0;      // the target a sloppy driver is steering for, updated late
+    double next_aim = -1e9;
+    float wobble = 0;   // the sloppy wobble, metres
+    float extra = 0;
     float peak = 0;
     int against = -1;
     double blocked_until = -1e9;

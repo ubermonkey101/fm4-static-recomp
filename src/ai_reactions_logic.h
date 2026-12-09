@@ -204,6 +204,10 @@ enum class Cause : uint8_t {
   kComingForYou,     // clear road behind the player: charges
   kNewRival,         // becomes a rival in this race
   kLetBy,            // scared, the player close behind: moves aside
+  kStressed,         // stress high: says so
+  kMistake,          // a stressed driver gets a braking point wrong
+  kLearned,          // took a corner faster after seeing the player do it
+  kRivalTakeover,    // takes the rival spot from another driver
 };
 
 // What the player did, for their reputation: every one, replied to or not.
@@ -251,6 +255,7 @@ struct Reaction {
   std::string why;  // for the log
   bool to_player = true;  // aimed at the player (in colour); else between others (grey, smaller)
   bool rival = false;     // said by a rival of the player's
+  uint32_t color = 0;     // the car's colour, 0xRRGGBB; 0: not known
   // The code point to draw.
   std::string_view EmojiCode() const;
 };
@@ -451,6 +456,7 @@ struct FeedLine {
   std::string emoji_code;  // the Twemoji code point to draw
   bool to_player = true;   // false: between others, drawn grey and smaller
   bool rival = false;
+  uint32_t color = 0;      // the car's colour, 0xRRGGBB; 0: not known
 };
 
 // One AI driver's state for the debug view (the "]" key).
@@ -497,6 +503,11 @@ std::string DriverName(std::u16string_view raw);
 // What the feed shows for a driver: its name, or its race position ("P5") if the name is not
 // known.
 std::string DriverLabel(const std::string& name, int position);
+// A colour for a car whose paint is not known, the same for a name every race: distinct,
+// saturated and never the grey of AI-to-AI lines. 0xRRGGBB.
+uint32_t FallbackColor(std::string_view name, int car);
+// Black or white text over `color`, whichever reads better.
+bool DarkTextOn(uint32_t color);
 
 class Feed {
  public:
@@ -581,6 +592,9 @@ struct Bubble {
   std::string emoji_code;
   bool to_player = true;
   std::string name;
+  std::string text;      // the words, always with the emoji
+  uint32_t color = 0;    // the car's colour, 0xRRGGBB; 0: not known
+  bool rival = false;
 };
 
 class Bubbles {
@@ -608,6 +622,9 @@ class Bubbles {
     std::string emoji_code;
     bool to_player = true;
     std::string name;
+    std::string text;
+    uint32_t color = 0;
+    bool rival = false;
   };
   std::map<int, Entry> bubbles_;  // by car
 };
@@ -631,6 +648,36 @@ struct DriveSettings;
 DriveSettings ImprovedRivalSettings();
 // `mood`'s changes over a driver's own `base`.
 DriveSettings Combine(const DriveSettings& base, const DriveSettings& mood);
+
+// The debug view's sliders: a factor on each AI behaviour's strength (1: as designed, 0: off).
+struct Intensity {
+  float moods = 1;      // moods after a reply (sorry, room, fired up)
+  float nerves = 1;     // focus, fear, backing down, lock-in
+  float racecraft = 1;  // defending and blue flags: how often
+  float steering = 1;   // how far blocks and moves aside go
+  float stress = 1;     // how fast stress builds
+  float mistakes = 1;   // brake-point mistakes: how often
+  float charge = 1;     // coming for the player
+  float band = 1;       // the rubber band
+  float rivals = 1;     // rivals' boosts and aggression
+  float pack = 1;       // the pack's answer to the reputation
+  float learning = 1;   // learning corners from the player
+  bool operator==(const Intensity&) const = default;
+};
+// Each slider: its label and its field.
+struct IntensitySlider {
+  const char* label;
+  float Intensity::*field;
+};
+inline constexpr IntensitySlider kIntensitySliders[] = {
+    {"Moods", &Intensity::moods},           {"Nerves", &Intensity::nerves},
+    {"Defend / blue flags", &Intensity::racecraft},
+    {"Block / let-by distance", &Intensity::steering},
+    {"Stress build-up", &Intensity::stress}, {"Brake mistakes", &Intensity::mistakes},
+    {"Charging", &Intensity::charge},       {"Rubber band", &Intensity::band},
+    {"Rivals", &Intensity::rivals},         {"Pack", &Intensity::pack},
+    {"Corner learning", &Intensity::learning},
+};
 
 struct DriveSettings {
   float pace = 1.0f;                // a factor on braking and cornering skill

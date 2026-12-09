@@ -5,6 +5,7 @@
 #pragma once
 
 #include <cstdint>
+#include <optional>
 #include <random>
 #include <vector>
 
@@ -16,11 +17,13 @@ namespace fm4_static_recomp::aireactions {
 // --- Stress ---------------------------------------------------------------------------------
 
 struct StressOptions {
-  float pressed = 0.035f;       // per second, someone close behind or alongside
-  float by_player = 0.02f;      // per second on top, when it is the player
-  float per_contact = 0.2f;
-  float tired = 0.01f;          // per second at full fatigue
-  float decay = 0.025f;         // per second, free and clear
+  float pressed = 0.06f;        // per second, someone close behind or alongside
+  float by_player = 0.04f;      // per second on top, when it is the player
+  float per_contact = 0.3f;
+  float tired = 0.015f;         // per second at full fatigue
+  float decay = 0.02f;          // per second, free and clear
+  float high = 0.6f;            // stressed out: the driver says so
+  double high_cooldown = 30.0;
   float moderate = 0.4f;        // stressed enough to shake it off
   float calm = 0.2f;            // stress back down to this after moderate: focus
   double focus_seconds = 10.0;
@@ -31,7 +34,7 @@ struct StressOptions {
   double boost_seconds = 8.0;   // the small boost after shaking it off
 };
 
-enum class StressEventKind : uint8_t { kFocus, kShakeItOff };
+enum class StressEventKind : uint8_t { kFocus, kShakeItOff, kHigh };
 
 struct StressEvent {
   double time = 0;
@@ -48,8 +51,9 @@ class Stress {
   explicit Stress(Options options, uint32_t seed = 0);
 
   void Reset(size_t car_count);
+  // `k`: the debug view's intensity, on how fast stress builds.
   std::vector<StressEvent> Update(double time, double dt, const Proximity& proximity,
-                                  const Fatigue& fatigue);
+                                  const Fatigue& fatigue, float k = 1.0f);
   void OnContact(int car);
   float Level(size_t car) const { return car < cars_.size() ? cars_[car].level : 0.0f; }
   void SetLevel(size_t car, float level);
@@ -66,6 +70,8 @@ class Stress {
     double shake_at = 0;
     double boost_until = -1e9;
     double next_focus = 0;
+    double next_high = 0;
+    bool high = false;
   };
   Options options_;
   std::mt19937 random_;
@@ -74,6 +80,120 @@ class Stress {
 
 // The boost after shaking it off.
 DriveSettings ShakeItOffSettings();
+
+// --- Brake-point mistakes -------------------------------------------------------------------
+
+// A stressed driver gets a braking point wrong: too late (it runs wide, steered off its line
+// through the steering hook) or too early (a moment of lower pace). The more stressed, the more
+// often; checked when the car starts braking for a corner.
+struct MistakeOptions {
+  float min_stress = 0.25f;     // calmer than this: no mistakes
+  float chance = 0.45f;         // per braking point at full stress
+  double cooldown = 10.0;       // per car
+  float brake_on = 0.45f;       // brake output: braking for a corner
+  float brake_off = 0.1f;       // and off again (armed for the next one)
+  double wide_delay = 0.3;      // after the braking point, the car starts to run wide
+  double wide_seconds = 1.6;
+  float wide_offset = 3.0f;     // metres to the outside
+  double early_seconds = 1.3;
+  float early_pace = 0.72f;
+};
+
+enum class MistakeKind : uint8_t { kNone, kLate, kEarly };
+
+struct MistakeEvent {
+  double time = 0;
+  int car = -1;
+  MistakeKind kind = MistakeKind::kNone;
+  float stress = 0;
+  float chance = 0;
+};
+
+class Mistakes {
+ public:
+  using Options = MistakeOptions;
+  Mistakes() : Mistakes(Options{}) {}
+  explicit Mistakes(Options options, uint32_t seed = 0);
+
+  void Reset(size_t car_count);
+  // Each frame for an AI car. `brake`: its brake output (0 to 1); `yaw_rate`: radians a second,
+  // positive turning left; `k`: the chance's factor (the debug view's intensity, sloppiness).
+  std::optional<MistakeEvent> Update(double time, size_t car, float brake, float yaw_rate,
+                                     float stress, float k = 1.0f);
+  // Metres left (+) of the line for a car running wide now.
+  float Wide(size_t car, double time) const;
+  bool Early(size_t car, double time) const;
+  static float Chance(float stress, const Options& options);
+  DriveSettings EarlySettings() const;
+
+ private:
+  struct State {
+    bool armed = true;
+    double next = 0;
+    MistakeKind kind = MistakeKind::kNone;
+    double start = -1e9;  // of the mistake
+    float side = 0;       // a late one: +1 runs wide to the left, -1 to the right
+    float yaw = 0;        // the yaw rate seen since the braking point, smoothed
+  };
+  Options options_;
+  std::mt19937 random_;
+  std::vector<State> cars_;
+};
+
+// --- Learning corners from the player -------------------------------------------------------
+
+// The player takes a corner faster than a driver close behind them: the driver learns, its pace
+// rising a little each time (more for quick learners), up to a cap. Corners are stretches of the
+// lap (by lap fraction) where the car turns.
+struct LearningOptions {
+  int stretches = 400;          // the lap split into this many stretches
+  float turning = 0.12f;        // yaw rate (radians a second): in a corner
+  float faster = 1.03f;         // the player this much faster through the stretch
+  double within = 6.0;          // seconds after the player went through
+  float behind = 90.0f;         // metres behind the player at most
+  float step = 0.008f;          // pace gained per lesson, for an average learner
+  float most = 0.05f;           // pace gained at most in a race
+  double lesson_cooldown = 5.0; // per car: one lesson a corner
+};
+
+struct LearnEvent {
+  double time = 0;
+  int car = -1;
+  float player_speed = 0, speed = 0;  // m/s through the stretch
+  float gain = 0;                     // the car's total so far
+};
+
+class CornerLearning {
+ public:
+  using Options = LearningOptions;
+  CornerLearning() : CornerLearning(Options{}) {}
+  explicit CornerLearning(Options options, uint32_t seed = 0);
+
+  // `personalities` give each driver how quickly it learns (and some chance in it).
+  void Reset(const std::vector<Personality>& personalities);
+  void Player(double time, float lap_fraction, float speed, float yaw_rate);
+  // `behind`: metres behind the player (negative: ahead of them); `k`: the debug view's intensity.
+  std::optional<LearnEvent> Car(double time, size_t car, float lap_fraction, float speed,
+                                float yaw_rate, float behind, float k = 1.0f);
+  float Gain(size_t car) const { return car < cars_.size() ? cars_[car].gain : 0.0f; }
+  float Rate(size_t car) const { return car < cars_.size() ? cars_[car].rate : 1.0f; }
+
+ private:
+  struct Stretch {
+    double time = -1e9;
+    float speed = 0;
+  };
+  struct State {
+    float gain = 0;
+    float rate = 1;
+    double next = 0;
+  };
+  int StretchOf(float lap_fraction) const;
+  Options options_;
+  std::mt19937 random_;
+  std::vector<Stretch> player_;
+  std::vector<State> cars_;
+};
 
 // --- How far apart in time ------------------------------------------------------------------
 
@@ -147,20 +267,63 @@ DriveSettings RubberBand(int player_position, double gap, bool rival);
 
 // --- Rivals ---------------------------------------------------------------------------------
 
-// At most two a race.
+// At most two a race. A driver earns the spot with action against the player: passes clean or
+// dirty, contact, and time spent close. Points fade, so a driver with more going on can take
+// the spot from the quieter of the two.
+struct RivalryOptions {
+  float threshold = 4.0f;        // points to become a rival
+  float takeover_margin = 1.5f;  // over the quieter rival's points, to take its place
+  float fade = 0.012f;           // points a second, everyone
+  float clean_pass = 1.0f;       // passing or being passed by the player
+  float dirty_pass = 1.6f;
+  float contact = 0.6f;
+  float close = 0.07f;           // a second within close_metres of the player
+  float close_metres = 15.0f;
+  float remembered = 4.5f;       // a rival from earlier races starts with this
+};
+
+struct RivalChange {
+  int car = -1;
+  int replaced = -1;  // the rival it took over from, or -1
+  float points = 0;
+};
+
 class RaceRivals {
  public:
+  using Options = RivalryOptions;
   static constexpr size_t kMax = 2;
-  void Reset() { cars_.clear(); }
+  RaceRivals() : RaceRivals(Options{}) {}
+  explicit RaceRivals(Options options) : options_(options) {}
+
+  void Reset() {
+    cars_.clear();
+    points_.clear();
+  }
+  // Makes `car` a rival now if there is room; its points rise to the threshold either way.
   bool Add(int car);  // false when full or already one
+  // Points for something that happened. A car over the threshold becomes a rival, or takes the
+  // place of the quieter one; that change is returned.
+  std::optional<RivalChange> Note(int car, float points);
+  // Each frame: points fade.
+  void Fade(double dt);
   bool Is(int car) const;
+  float Points(int car) const;
   const std::vector<int>& Cars() const { return cars_; }
+  const Options& options() const { return options_; }
 
  private:
+  Options options_;
   std::vector<int> cars_;
+  std::vector<float> points_;  // by car
+  float& PointsOf(int car);
 };
 
 // A rival's changes, `k` times as strong: pace and torque away from 1, room for fear.
 DriveSettings Magnify(const DriveSettings& settings, float k);
+
+// A rival of the player's is a threat: well behind them it gets a torque boost by the gap (up to
+// x1.9 at 8 s), and close to the player it races them hard (full aggression, little room).
+// `gap`: seconds behind the player (negative: ahead); `near`: within 30 m of the player.
+DriveSettings RivalSettings(double gap, bool near);
 
 }  // namespace fm4_static_recomp::aireactions

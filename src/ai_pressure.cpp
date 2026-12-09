@@ -256,12 +256,16 @@ std::array<float, 4> Nerves::Weights(const Personality& personality, float fatig
       fear += -reputation / 100.0f * 0.4f;
     }
   }
-  if (confidence < 0.5f) {
-    back_down = (0.5f - confidence) * 2.0f * (by_player ? 0.5f + skill : 0.6f);
+  if (confidence < 0.65f) {
+    back_down = (0.65f - confidence) * 2.5f * (by_player ? 0.6f + skill : 0.7f);
     // A clean driver behind gets let through.
     if (by_player && reputation >= 40.0f) {
       back_down += 0.3f;
     }
+  }
+  // A clearly faster player behind: anyone may wave them by now and then.
+  if (by_player && skill > 0.6f) {
+    back_down += 0.1f;
   }
   return {focus, fear, 0.6f, back_down};
 }
@@ -269,7 +273,7 @@ std::array<float, 4> Nerves::Weights(const Personality& personality, float fatig
 std::vector<NerveEvent> Nerves::Update(double time, const Proximity& proximity,
                                        const Fatigue& fatigue,
                                        const std::vector<Personality>& personalities, float skill,
-                                       float reputation) {
+                                       float reputation, float k) {
   if (cars_.size() != personalities.size()) {
     Reset(personalities.size());
   }
@@ -283,7 +287,10 @@ std::vector<NerveEvent> Nerves::Update(double time, const Proximity& proximity,
     const float tired = fatigue.Level(car);
     const int by = proximity.PressedBy(car);
     if (by >= 0 && proximity.PressedSeconds(car, time) >= options_.pressure_seconds) {
-      const auto weights = Weights(personality, tired, by == 0, skill, reputation);
+      auto weights = Weights(personality, tired, by == 0, skill, reputation);
+      for (const size_t answer : {size_t(0), size_t(1), size_t(3)}) {
+        weights[answer] *= std::max(0.0f, k);
+      }
       std::discrete_distribution<int> pick(weights.begin(), weights.end());
       constexpr Nerve kAnswers[] = {Nerve::kFocus, Nerve::kFear, Nerve::kNone, Nerve::kBackDown};
       const Nerve nerve = kAnswers[pick(random_)];

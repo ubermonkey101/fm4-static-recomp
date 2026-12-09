@@ -927,12 +927,20 @@ TEST_CASE("Blue flags, defending and the pack", "[ai_reactions]") {
   REQUIRE(craft.Current(1, 13.0) == Craft::kNone);
 
   // Defending: more likely when fired up, against a dirty player; less against a clean one.
-  const Personality veteran = PersonalityOf(Temperament::kVeteran);
+  // A middling driver: a veteran is near the top already.
+  Personality veteran = PersonalityOf(Temperament::kVeteran);
+  veteran.confidence = 0.35f;
+  veteran.flares = false;
   const float base = Racecraft::DefendChance(veteran, false, true, 0.0f);
+  REQUIRE(Racecraft::DefendChance(PersonalityOf(Temperament::kVeteran), false, true, 0.0f) > base);
   REQUIRE(Racecraft::DefendChance(veteran, true, true, 0.0f) > base);
   REQUIRE(Racecraft::DefendChance(veteran, false, true, -80.0f) > base);
   REQUIRE(Racecraft::DefendChance(veteran, false, true, 60.0f) < base);
-  REQUIRE(Racecraft::DefendChance(PersonalityOf(Temperament::kRookie), false, true, 0.0f) < base);
+  {
+    Personality timid = veteran;
+    timid.confidence = 0.1f;
+    REQUIRE(Racecraft::DefendChance(timid, false, true, 0.0f) < base);
+  }
   // Chased on the same lap, a driver decides once per cooldown.
   int defended = 0, decided = 0;
   for (int run = 0; run < 40; ++run) {
@@ -945,7 +953,7 @@ TEST_CASE("Blue flags, defending and the pack", "[ai_reactions]") {
            chase.Update(t, near, {1.0, 1.01}, {Personality{}, veteran}, {false, true}, 0.0f)) {
         REQUIRE(event.craft == Craft::kDefend);
         REQUIRE(event.against == 0);
-        REQUIRE(event.time >= 1.5);
+        REQUIRE(event.time >= 1.0);
         ++defended;
       }
     }
@@ -1170,16 +1178,21 @@ TEST_CASE("Stress builds under pressure, settles into focus and can be shaken of
   options.shake_min = options.shake_max = 1000.0;  // no shaking off in this part
   Stress stress(options, 7);
   stress.Reset(2);
-  // Car 1 pressed by the player (8 m behind it) for 20 s.
+  // Car 1 pressed by the player (8 m behind it) for 20 s: once high, it says so, once.
   double t = 0;
+  int high = 0;
   for (; t < 20.0; t += 0.1) {
     proximity.Update(t, {Car(0, 92, 0, 30), Car(0, 100, 0, 30)});
-    REQUIRE(stress.Update(t, 0.1, proximity, fatigue).empty());
+    for (const StressEvent& event : stress.Update(t, 0.1, proximity, fatigue)) {
+      REQUIRE(event.kind == StressEventKind::kHigh);
+      ++high;
+    }
   }
+  REQUIRE(high == 1);
   REQUIRE(stress.Level(1) > 0.8f);
   // Free and clear: it falls, and once calm the driver focuses, once.
   int focus = 0;
-  for (; t < 60.0; t += 0.1) {
+  for (; t < 120.0; t += 0.1) {  // stress now lingers: it falls slowly
     proximity.Update(t, {Car(0, 0, 0, 30), Car(0, 300, 0, 30)});
     for (const StressEvent& event : stress.Update(t, 0.1, proximity, fatigue)) {
       REQUIRE(event.kind == StressEventKind::kFocus);
@@ -1199,7 +1212,9 @@ TEST_CASE("Stress builds under pressure, settles into focus and can be shaken of
   for (double s = 0; s < 70.0; s += 0.5) {
     proximity.Update(100 + s, {Car(0, 92, 0, 30), Car(0, 100, 0, 30)});  // still pressed
     for (const StressEvent& event : shaker.Update(s, 0.5, proximity, fatigue)) {
-      shakes.push_back(event);
+      if (event.kind != StressEventKind::kHigh) {  // "stressed out" comes first; not this part
+        shakes.push_back(event);
+      }
     }
   }
   REQUIRE(!shakes.empty());
@@ -1329,7 +1344,8 @@ TEST_CASE("The lines file reads cleanly and covers every voice", "[ai_reactions]
   }
   for (const char* gesture : {"gesture.blocked", "gesture.fairfight", "gesture.hit", "gesture.pass"}) {
     REQUIRE(book.Find(gesture, Voice::kAny) != nullptr);
-    REQUIRE(book.Find(gesture, Voice::kAny)->front().text.empty());
+    // Never an emoji alone: every gesture has words.
+    REQUIRE(!book.Find(gesture, Voice::kAny)->front().text.empty());
   }
   // Every emoji has its image.
   for (const std::string& emoji : book.Emoji()) {
@@ -1565,4 +1581,91 @@ TEST_CASE("Rivals block further", "[ai_reactions]") {
   input.magnify = 1.5f;
   Run(steering, input, time, 6);
   REQUIRE(std::fabs(steering.Offset(1) - 4.5f) < 1e-3f);
+}
+
+TEST_CASE("Stressed drivers miss braking points, more often the more stressed", "[ai_reactions]") {
+  const MistakeOptions options;
+  REQUIRE(Mistakes::Chance(0.1f, options) == 0.0f);
+  REQUIRE(Mistakes::Chance(0.5f, options) > 0.0f);
+  REQUIRE(Mistakes::Chance(0.9f, options) > Mistakes::Chance(0.5f, options));
+  // Many braking points at high stress: some late (wide), some early, none calm.
+  int late = 0, early = 0, calm = 0;
+  for (int run = 0; run < 200; ++run) {
+    Mistakes mistakes(options, 10 + run);
+    mistakes.Reset(3);
+    Mistakes relaxed(options, 10 + run);
+    relaxed.Reset(3);
+    double t = 0;
+    for (int frame = 0; frame < 60; ++frame, t += 0.05) {
+      const float brake = frame >= 10 && frame < 40 ? 0.8f : 0.0f;
+      if (const auto event = mistakes.Update(t, 1, brake, 0.5f, 0.9f)) {
+        (event->kind == MistakeKind::kLate ? late : early)++;
+      }
+      calm += relaxed.Update(t, 1, brake, 0.5f, 0.05f) ? 1 : 0;
+    }
+  }
+  REQUIRE(late > 0);
+  REQUIRE(early > 0);
+  REQUIRE(calm == 0);
+  REQUIRE(Mistakes(options).EarlySettings().pace < 1.0f);
+}
+
+TEST_CASE("Drivers close behind learn corners the player takes faster", "[ai_reactions]") {
+  std::vector<Personality> people(3, PersonalityOf(Temperament::kVeteran));
+  CornerLearning learning(LearningOptions{}, 5);
+  learning.Reset(people);
+  int lessons = 0;
+  // The player through a corner at 30 m/s; car 1 just behind at 24 m/s, car 2 far behind.
+  for (int lap = 0; lap < 5; ++lap) {
+    for (int i = 0; i < 100; ++i) {
+      const double t = lap * 100.0 + i * 0.1;
+      const float frac = 0.5f + i * 0.0001f;
+      learning.Player(t, frac, 30.0f, 0.5f);
+      if (learning.Car(t + 0.8, 1, frac, 24.0f, 0.5f, 20.0f)) {
+        ++lessons;
+      }
+      learning.Car(t + 0.8, 2, frac, 24.0f, 0.5f, 500.0f);
+    }
+  }
+  REQUIRE(lessons > 0);
+  REQUIRE(learning.Gain(1) > 0.0f);
+  REQUIRE(learning.Gain(1) <= LearningOptions{}.most + 1e-6f);
+  REQUIRE(learning.Gain(2) == 0.0f);
+}
+
+TEST_CASE("Rivalry builds from racing, and a busier driver takes over a spot", "[ai_reactions]") {
+  RaceRivals rivals;
+  const RivalryOptions options;
+  // Clean passes alone make a rival.
+  std::optional<RivalChange> change;
+  for (int i = 0; i < 10 && !change; ++i) {
+    change = rivals.Note(1, options.clean_pass);
+  }
+  REQUIRE(change);
+  REQUIRE(change->car == 1);
+  REQUIRE(change->replaced < 0);
+  // Staying close makes another.
+  change.reset();
+  for (int i = 0; i < 2000 && !change; ++i) {
+    change = rivals.Note(2, options.close * 0.1f);
+  }
+  REQUIRE(change);
+  REQUIRE(rivals.Cars().size() == 2);
+  // A third with much more going on takes the quieter one's spot; never more than two.
+  change.reset();
+  for (int i = 0; i < 20 && !change; ++i) {
+    change = rivals.Note(3, options.dirty_pass);
+  }
+  REQUIRE(change);
+  REQUIRE(change->car == 3);
+  REQUIRE(change->replaced > 0);
+  REQUIRE(rivals.Cars().size() == 2);
+  REQUIRE(rivals.Is(3));
+}
+
+TEST_CASE("Every car has a colour, and its name reads on it", "[ai_reactions]") {
+  REQUIRE(FallbackColor("Ana Silva", 3) == FallbackColor("Ana Silva", 7));
+  REQUIRE(FallbackColor("", 3) != 0u);
+  REQUIRE(DarkTextOn(0xFFFFFF));
+  REQUIRE(!DarkTextOn(0x101010));
 }

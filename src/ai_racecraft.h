@@ -41,9 +41,9 @@ struct RacecraftOptions {
   double lapped_gap = 0.75;     // laps behind the player, close behind: being lapped
   double blue_seconds = 10.0;
   double blue_again = 40.0;     // no second blue flag for the same car before this
-  double defend_after = 1.5;    // chased this long before deciding to defend
+  double defend_after = 1.0;    // chased this long before deciding to defend
   double defend_seconds = 6.0;
-  double defend_cooldown = 12.0;
+  double defend_cooldown = 7.0;
 };
 
 class Racecraft {
@@ -58,7 +58,8 @@ class Racecraft {
   std::vector<CraftEvent> Update(double time, const Proximity& proximity,
                                  const std::vector<double>& progress,
                                  const std::vector<Personality>& personalities,
-                                 const std::vector<bool>& fired_up, float reputation);
+                                 const std::vector<bool>& fired_up, float reputation,
+                                 float k = 1.0f);
   Craft Current(size_t car, double time) const;
 
   // Blue flags: gentlemen, rookies and veterans yield; hotheads and sulkers hold the line.

@@ -81,10 +81,12 @@ std::vector<SteerEvent> Steering::Update(double time, double step_seconds, size_
 
   float target = 0.0f;
   float rate = options_.return_rate;
+  const float sloppy = std::clamp(input.sloppiness, 0.0f, 1.0f);
+  const float scale = std::max(0.0f, input.scale);
   if (want == SteerMove::kBlock) {
     const float limit =
         options_.max_offset * (0.6f + 0.4f * std::clamp(input.confidence, 0.0f, 1.0f)) *
-        std::max(1.0f, input.magnify);
+        std::max(1.0f, input.magnify) * scale * (1.0f + 0.35f * sloppy);
     target = std::clamp(Left(input.car, input.chaser.position), -limit, limit);
     const float speed_ahead = speed;
     const float chaser_ahead =
@@ -103,8 +105,17 @@ std::vector<SteerEvent> Steering::Update(double time, double step_seconds, size_
       const float chaser_left = Left(input.car, input.chaser.position);
       state.side = chaser_left >= 0.0f ? -1.0f : 1.0f;
     }
-    target = state.side * options_.aside_offset;
+    target = state.side * options_.aside_offset * scale * (1.0f + 0.35f * sloppy);
     rate = options_.aside_rate;
+  }
+  if (sloppy > 0.0f && want != SteerMove::kNone) {
+    // A sloppy driver sees the chaser late and steers for where it was, overshooting.
+    if (time >= state.next_aim || state.move != want) {
+      state.aim = target * (1.0f + 0.3f * sloppy);
+      state.next_aim = time + 0.1 + 0.5 * sloppy;
+    }
+    target = state.aim;
+    rate *= 1.0f - 0.3f * sloppy;
   }
 
   const SteerMove next = want != SteerMove::kNone ? want
@@ -121,6 +132,9 @@ std::vector<SteerEvent> Steering::Update(double time, double step_seconds, size_
   }
   state.move = next;
   state.offset = Toward(state.offset, target, rate * dt);
+  // The wobble: half a metre at full sloppiness, while a move is on.
+  state.wobble = Moving(next) ? 0.5f * sloppy * float(std::sin(time * 3.8 + double(car))) : 0.0f;
+  state.extra = Toward(state.extra, input.extra, 4.0f * dt);
   state.peak = std::max(state.peak, std::fabs(state.offset * state.scale));
   if (state.move == SteerMove::kReturn && state.offset == 0.0f) {
     state.move = SteerMove::kNone;
@@ -146,7 +160,12 @@ std::vector<SteerEvent> Steering::Cancel(double time, size_t car, std::string_vi
 }
 
 float Steering::Offset(size_t car) const {
-  return car < cars_.size() ? cars_[car].offset * cars_[car].scale : 0.0f;
+  if (car >= cars_.size()) {
+    return 0.0f;
+  }
+  const State& state = cars_[car];
+  // A mistake running wide is not scaled down in corners: that is where it happens.
+  return (state.offset + state.wobble) * state.scale + state.extra;
 }
 
 SteerMove Steering::Move(size_t car) const {
