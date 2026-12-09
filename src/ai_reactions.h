@@ -67,6 +67,15 @@ struct ReputationShown {
   float alpha = 1;
 };
 std::optional<ReputationShown> VisibleReputation();
+
+// The debug view (the "]" key): every AI driver's state, as a table and a tag over each car.
+void ToggleDebug();
+struct DebugShown {
+  std::string header;
+  std::vector<DebugCar> cars;                     // in race order
+  std::vector<std::optional<Placement>> places;   // by entry in `cars`: over the car, if seen
+};
+std::optional<DebugShown> VisibleDebug();
 // `fonts_zip` is the disc's Media/UI/Fonts.zip: the feed is written in the game's own fonts,
 // or in ImGui's if they cannot be read.
 std::unique_ptr<rex::ui::ImGuiDialog> CreateOverlay(rex::ui::ImGuiDrawer* imgui_drawer,

@@ -13,6 +13,7 @@
 #include <windows.h>
 
 #include <algorithm>
+#include <atomic>
 #include <bit>
 #include <chrono>
 #include <cmath>
@@ -44,10 +45,10 @@ REXCVAR_DEFINE_BOOL(fm4_ai_reactions_field, true, "Forza Motorsport 4",
 REXCVAR_DEFINE_BOOL(fm4_ai_reactions_radio, true, "Forza Motorsport 4",
                     "AI reactions: now and then a driver near you talks on the radio (every "
                     "45-90 s, only when nothing else is showing)");
-REXCVAR_DEFINE_BOOL(fm4_ai_reactions_behaviour, false, "Forza Motorsport 4",
-                    "AI reactions: drivers also drive differently for a while after a reply "
-                    "(drop back after hitting you, let a clean pass stand, the catch-up boost "
-                    "when you wronged them)");
+REXCVAR_DEFINE_BOOL(fm4_ai_reactions_behaviour, true, "Forza Motorsport 4",
+                    "AI reactions: drivers also drive differently (moods after a reply, nerves "
+                    "under pressure, lock-in bursts, defending, blue flags, the pack); on by "
+                    "default with the mod");
 REXCVAR_DEFINE_STRING(fm4_ai_reactions_behaviour_test, "", "Forza Motorsport 4",
                       "AI reactions (testing): 'sorry', 'room' or 'fired' puts every AI driver "
                       "in that mood 5 s after the player sets off");
@@ -387,6 +388,8 @@ std::mutex g_feed_mutex;
 Feed g_feed;
 Bubbles g_bubbles;
 std::vector<FloatingEmote> g_floating;
+std::atomic<bool> g_debug{false};         // the "]" key; set on the UI thread
+std::optional<DebugShown> g_debug_view;   // under g_feed_mutex
 std::function<void(bool)> g_overlay_host;
 bool g_overlay_shown = false;
 
@@ -997,6 +1000,72 @@ void UpdateFloating() {
   g_floating = std::move(floating);
 }
 
+// The debug view's snapshot, while the "]" key has it on.
+void UpdateDebug() {
+  if (!g_debug.load(std::memory_order_relaxed)) {
+    const std::lock_guard lock(g_feed_mutex);
+    g_debug_view.reset();
+    return;
+  }
+  DebugShown view;
+  if (g_race.cars.empty()) {
+    view.header = "AI DEBUG  (]: hide)  waiting for a race";
+  } else {
+    view.header = std::format(
+        "AI DEBUG  (]: hide)  t={:.1f}  {}  player P{}  skill {:.2f}  reputation {:.0f} {}  "
+        "behaviour {}  show chance {:.2f}",
+        g_clock - g_race.started, g_race.racing ? "racing" : "on the grid",
+        g_race.order.Position(0), g_race.skill.Skill(), g_reputation.score(),
+        Reputation::Label(g_reputation.score()),
+        REXCVAR_GET(fm4_ai_reactions_behaviour) ? "on" : "off", g_gate.Chance(g_clock, false));
+    for (size_t car = 1; car < g_race.cars.size(); ++car) {
+      DebugCar row;
+      row.car = int(car);
+      row.position = g_race.order.Position(car);
+      row.name = car < g_race.names.size() ? g_race.names[car] : std::string();
+      const Personality personality =
+          car < g_race.personalities.size() ? g_race.personalities[car] : Personality{};
+      row.temperament =
+          personality.plain ? "plain" : std::string(TemperamentName(personality.temperament));
+      row.confidence = personality.confidence;
+      row.mood = MoodName(g_race.moods.Get(car, g_clock));
+      row.nerve = NerveName(g_race.nerves.Current(car, g_clock));
+      row.craft = CraftName(g_race.craft.Current(car, g_clock));
+      row.fatigue = g_race.fatigue.Level(car);
+      row.sloppy = g_race.fatigue.Sloppy(car, g_clock);
+      row.grudge = g_race.director.GrudgeAt(car, g_clock);
+      row.respect = g_race.director.Respect(car);
+      row.rival = g_race.director.Rival(car);
+      row.improved = car < g_race.improved.size() && g_race.improved[car];
+      row.pack = car < g_race.pack.size() && !(g_race.pack[car] == DriveSettings{});
+      row.pressed_by = g_race.proximity.PressedBy(car);
+      row.alongside = g_race.proximity.Alongside(car);
+      row.pressed_seconds = g_race.proximity.PressedSeconds(car, g_clock);
+      row.chasing = g_race.proximity.Chasing(car);
+      if (car < g_race.drivers.size() && g_race.drivers[car]) {
+        const DriveSettings& applied = g_race.drivers[car]->applied;
+        row.pace = applied.pace;
+        row.aggression = applied.aggression;
+        row.clearance = applied.clearance;
+        row.torque = applied.torque;
+      }
+      const float dx = g_race.cars[car].position.x - g_race.cars[0].position.x;
+      const float dz = g_race.cars[car].position.z - g_race.cars[0].position.z;
+      row.distance = std::sqrt(dx * dx + dz * dz);
+      view.cars.push_back(std::move(row));
+    }
+    std::sort(view.cars.begin(), view.cars.end(),
+              [](const DebugCar& a, const DebugCar& b) { return a.position < b.position; });
+    for (const DebugCar& row : view.cars) {
+      view.places.push_back(g_camera.camera ? PlaceOverCar(*g_camera.camera,
+                                                           g_race.cars[size_t(row.car)].position)
+                                            : std::nullopt);
+    }
+  }
+  const std::lock_guard lock(g_feed_mutex);
+  g_debug_view = std::move(view);
+}
+
 void LogCars() {
   for (size_t i = 0; i < g_race.cars.size(); ++i) {
     const CarState& car = g_race.cars[i];
@@ -1269,11 +1338,13 @@ void Tick(uint8_t* base, double step_seconds, const GuestCall& call) {
       stepped.push_back(dynamics);
     }
   }
+  UpdateDebug();
   bool overlay_needed;
   {
     const std::lock_guard lock(g_feed_mutex);
     overlay_needed = g_feed.Active(WallSeconds()) || g_bubbles.Active(WallSeconds()) ||
-                     !g_floating.empty() || g_meter.Visible(WallSeconds()).has_value();
+                     !g_floating.empty() || g_meter.Visible(WallSeconds()).has_value() ||
+                     g_debug_view.has_value();
   }
   if (overlay_needed) {
     ShowOverlay(true);
@@ -1423,6 +1494,23 @@ void SetOverlayHost(std::function<void(bool show)> host) {
 }
 
 void SetMemoryFile(const std::filesystem::path& path) { g_memory_path = path; }
+
+void ToggleDebug() {
+  if (!Enabled()) {
+    return;
+  }
+  const bool on = !g_debug.load();
+  g_debug.store(on);
+  REXLOG_INFO("AI reactions: debug view {}", on ? "on" : "off");
+  if (on) {
+    ShowOverlay(true);
+  }
+}
+
+std::optional<DebugShown> VisibleDebug() {
+  const std::lock_guard lock(g_feed_mutex);
+  return g_debug_view;
+}
 
 std::optional<ReputationShown> VisibleReputation() {
   const std::lock_guard lock(g_feed_mutex);

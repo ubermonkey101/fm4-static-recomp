@@ -922,6 +922,56 @@ std::string DriverName(std::u16string_view raw) {
   return out;
 }
 
+std::string DebugRow(const DebugCar& car) {
+  std::string row = std::format("P{:<2} #{:<2} {:<14.14} {:<9.9} c{:.2f}", car.position, car.car,
+                                car.name.empty() ? "?" : car.name, car.temperament,
+                                car.confidence);
+  row += std::format(" | {:<9.9} {:<12.12} {:<12.12}", car.mood, car.nerve, car.craft);
+  row += std::format(" | fat {:.2f}{}", car.fatigue, car.sloppy ? "!" : " ");
+  row += std::format(" | grd {} rsp {:.1f}{}{}", car.grudge, car.respect,
+                     car.rival ? " RIVAL" : "", car.improved ? " +imp" : "");
+  row += std::format(" | pace {:.2f} agg {} clr {} trq {:.2f}{}", car.pace,
+                     car.aggression ? std::format("{:.2f}", *car.aggression) : "-",
+                     car.clearance ? std::format("{:.1f}", *car.clearance) : "-", car.torque,
+                     car.pack ? " pack" : "");
+  if (car.pressed_by >= 0) {
+    row += std::format(" | pressed by #{}{} {:.1f}s", car.pressed_by,
+                       car.alongside ? " beside" : "", car.pressed_seconds);
+  }
+  if (car.chasing >= 0) {
+    row += std::format(" | chasing #{}", car.chasing);
+  }
+  row += std::format(" | {:.0f} m", car.distance);
+  return row;
+}
+
+std::string DebugTag(const DebugCar& car) {
+  std::string tag = std::format("P{} {}", car.position, car.temperament);
+  if (car.mood != "normal") {
+    tag += " " + car.mood;
+  }
+  if (car.nerve != "steady") {
+    tag += " " + car.nerve;
+  }
+  if (car.craft != "racing") {
+    tag += " " + car.craft;
+  }
+  tag += std::format(" f{:.1f}", car.fatigue);
+  if (car.sloppy) {
+    tag += " SLOPPY";
+  }
+  if (car.grudge > 0) {
+    tag += std::format(" g{}", car.grudge);
+  }
+  if (car.rival) {
+    tag += " RIVAL";
+  }
+  if (car.torque != 1.0f) {
+    tag += std::format(" t{:.1f}", car.torque);
+  }
+  return tag;
+}
+
 std::string DriverLabel(const std::string& name, int position) {
   return name.empty() ? "P" + std::to_string(position) : name;
 }

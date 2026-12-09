@@ -1102,3 +1102,40 @@ TEST_CASE("Speed comes from torque: lock-in, focus, fired up, improved rivals", 
           0.001f);
   REQUIRE(Combine(DriveSettings{}, DriveSettings{}).torque == 1.0f);
 }
+
+TEST_CASE("The debug view's row and tag show a driver's state", "[ai_reactions]") {
+  DebugCar car;
+  car.car = 3;
+  car.position = 5;
+  car.name = "M. Collins";
+  car.temperament = "hothead";
+  car.confidence = 0.8f;
+  car.mood = "fired up";
+  car.nerve = "locked in";
+  car.craft = "racing";
+  car.fatigue = 0.42f;
+  car.grudge = 2;
+  car.rival = true;
+  car.aggression = 1.0f;
+  car.torque = 2.0f;
+  car.chasing = 0;
+  car.distance = 12.0f;
+  const std::string row = DebugRow(car);
+  REQUIRE(row.find("P5") != std::string::npos);
+  REQUIRE(row.find("M. Collins") != std::string::npos);
+  REQUIRE(row.find("locked in") != std::string::npos);
+  REQUIRE(row.find("RIVAL") != std::string::npos);
+  REQUIRE(row.find("trq 2.00") != std::string::npos);
+  REQUIRE(row.find("chasing #0") != std::string::npos);
+  REQUIRE(row.find("agg 1.00") != std::string::npos);
+  REQUIRE(row.find("clr -") != std::string::npos);
+  const std::string tag = DebugTag(car);
+  REQUIRE(tag == "P5 hothead fired up locked in f0.4 g2 RIVAL t2.0");
+  DebugCar calm;
+  calm.position = 2;
+  calm.temperament = "plain";
+  calm.mood = "normal";
+  calm.nerve = "steady";
+  calm.craft = "racing";
+  REQUIRE(DebugTag(calm) == "P2 plain f0.0");
+}

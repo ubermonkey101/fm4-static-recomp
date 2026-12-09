@@ -328,6 +328,7 @@ class Director {
   // How many times the player drove into this car.
   int Hits(size_t car) const { return car < cars_.size() ? cars_[car].hits : 0; }
   float Respect(size_t car) const { return car < cars_.size() ? cars_[car].respect : 0.0f; }
+  bool Rival(size_t car) const { return car < cars_.size() && cars_[car].rival; }
 
  private:
   struct CarMemory {
@@ -412,6 +413,37 @@ struct FeedLine {
   std::string text;
   float alpha = 1.0f;
 };
+
+// One AI driver's state for the debug view (the "]" key).
+struct DebugCar {
+  int car = 0;
+  int position = 0;
+  std::string name;
+  std::string temperament;  // "plain" until the name is known
+  float confidence = 0.5f;
+  std::string mood;         // MoodName
+  std::string nerve;        // NerveName
+  std::string craft;        // CraftName
+  float fatigue = 0;
+  bool sloppy = false;
+  int grudge = 0;
+  float respect = 0;
+  bool rival = false;
+  bool improved = false;    // a rival the player beat last race
+  bool pack = false;        // near the player, answering their reputation
+  int pressed_by = -1;      // the car close behind or alongside, or -1
+  bool alongside = false;
+  double pressed_seconds = 0;
+  int chasing = -1;         // the car it is close behind, or -1
+  float pace = 1;           // the settings applied now
+  std::optional<float> aggression;
+  std::optional<float> clearance;
+  float torque = 1;
+  float distance = 0;       // metres from the player
+};
+// A line of the debug table, and the short tag over the car.
+std::string DebugRow(const DebugCar& car);
+std::string DebugTag(const DebugCar& car);
 
 // A driver's name as the game stores it (UTF-16, e.g. "(AI) M. Collins") for the screen:
 // UTF-8, without the "(AI) " mark.

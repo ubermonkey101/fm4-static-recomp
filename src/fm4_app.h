@@ -92,6 +92,28 @@ class FullscreenToggle final : public rex::ui::WindowInputListener {
   rex::ui::Window& window_;
 };
 
+// "]": the AI reactions debug view (every AI driver's state), when the mod is on.
+class AiDebugToggle final : public rex::ui::WindowInputListener {
+ public:
+  explicit AiDebugToggle(rex::ui::Window& window) : window_(window) {
+    window_.AddInputListener(this, fm4_static_recomp::hostui::HostUi::kZOrder + 1);
+  }
+  ~AiDebugToggle() override { window_.RemoveInputListener(this); }
+
+  void OnKeyDown(rex::ui::KeyEvent& e) override {
+    if (e.virtual_key() != rex::ui::VirtualKey::kOem6 || !fm4_static_recomp::aireactions::Enabled()) {
+      return;
+    }
+    e.set_handled(true);
+    if (!e.prev_state()) {
+      fm4_static_recomp::aireactions::ToggleDebug();
+    }
+  }
+
+ private:
+  rex::ui::Window& window_;
+};
+
 class Fm4App final : public rex::ReXApp {
  public:
   using rex::ReXApp::ReXApp;
@@ -255,6 +277,7 @@ class Fm4App final : public rex::ReXApp {
     if (rex::ui::Window* const window = this->window()) {
       window->SetCursorVisibility(rex::ui::Window::CursorVisibility::kAutoHidden);
       fullscreen_toggle_ = std::make_unique<FullscreenToggle>(*window);
+      ai_debug_toggle_ = std::make_unique<AiDebugToggle>(*window);
       fm4_static_recomp::ui::LimitFrameRateToDisplay(
           fm4_static_recomp::ui::DisplayRefreshHz(window->GetNativeWindowHandle()));
     }
@@ -339,6 +362,7 @@ class Fm4App final : public rex::ReXApp {
     }
     host_ui_.reset();
     fullscreen_toggle_.reset();
+    ai_debug_toggle_.reset();
   }
 
   // A registered dialog, even one with nothing to draw, moves presentation to
@@ -634,5 +658,6 @@ class Fm4App final : public rex::ReXApp {
   std::atomic<bool> keyboard_prompts_{false};
   std::unique_ptr<fm4_static_recomp::hostui::HostUi> host_ui_;
   std::unique_ptr<FullscreenToggle> fullscreen_toggle_;
+  std::unique_ptr<AiDebugToggle> ai_debug_toggle_;
   std::unique_ptr<rex::ui::ImGuiDialog> reactions_overlay_;
 };

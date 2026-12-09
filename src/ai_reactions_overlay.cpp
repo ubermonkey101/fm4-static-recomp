@@ -119,6 +119,7 @@ class ReactionsOverlay final : public rex::ui::ImGuiDialog {
     DrawFloating(io, font, draw);
     DrawFeed(io, font, draw);
     DrawReputation(io, font, draw);
+    DrawDebug(io, font, draw);
   }
 
  private:
@@ -227,6 +228,77 @@ class ReactionsOverlay final : public rex::ui::ImGuiDialog {
       draw->AddCircleFilled({x, y}, radius, IM_COL32(255, 255, 255, alpha(0.88f)), 40);
       const float icon = radius * 0.78f;
       DrawImage(draw, emote.emoji, {x - icon, y - icon}, {x + icon, y + icon}, alpha(1.0f));
+    }
+  }
+
+  // The debug view: a table of every AI driver at the top left, a tag under each car's bubble.
+  void DrawDebug(ImGuiIO& io, ImFont* font, ImDrawList* draw) {
+    const std::optional<DebugShown> view = VisibleDebug();
+    if (!view) {
+      return;
+    }
+    const float height = io.DisplaySize.y, width = io.DisplaySize.x;
+    const float text = std::clamp(height * 0.016f, 11.0f, 20.0f);
+    const float line = text * 1.2f;
+    std::vector<std::string> rows{view->header};
+    for (const DebugCar& car : view->cars) {
+      rows.push_back(DebugRow(car));
+    }
+    float widest = 0;
+    for (const std::string& row : rows) {
+      widest = std::max(widest, font->CalcTextSizeA(text, 1e9f, 0.0f, row.c_str()).x);
+    }
+    const float pad = text * 0.4f;
+    // At the bottom left, clear of the feed, the place counter and the speedometer.
+    const float left = width * 0.012f;
+    const float top = height * 0.985f - line * float(rows.size()) - pad;
+    draw->AddRectFilled({left - pad, top - pad},
+                        {left + widest + pad, top + line * float(rows.size()) + pad},
+                        IM_COL32(8, 10, 14, 200), pad);
+    for (size_t i = 0; i < rows.size(); ++i) {
+      ImU32 color = IM_COL32(225, 228, 235, 255);
+      if (i == 0) {
+        color = IM_COL32(250, 200, 30, 255);
+      } else {
+        const DebugCar& car = view->cars[i - 1];
+        if (car.sloppy || car.nerve == "rattled") {
+          color = IM_COL32(240, 120, 90, 255);
+        } else if (car.nerve == "locked in" || car.nerve == "focused" || car.torque > 1.0f) {
+          color = IM_COL32(120, 220, 140, 255);
+        } else if (car.craft != "racing" || car.mood != "normal") {
+          color = IM_COL32(130, 190, 250, 255);
+        }
+      }
+      draw->AddText(font, text, {left, top + line * float(i)}, color, rows[i].c_str());
+    }
+    // Tags over the cars, the nearest first; one that would cover another is left out.
+    const float tag_text = text * 0.9f;
+    std::vector<size_t> order;
+    for (size_t i = 0; i < view->cars.size() && i < view->places.size(); ++i) {
+      if (view->places[i]) {
+        order.push_back(i);
+      }
+    }
+    std::sort(order.begin(), order.end(), [&](size_t a, size_t b) {
+      return view->places[a]->depth < view->places[b]->depth;
+    });
+    std::vector<ImVec4> taken;
+    for (const size_t i : order) {
+      const auto& at = view->places[i];
+      const std::string tag = DebugTag(view->cars[i]);
+      const ImVec2 extent = font->CalcTextSizeA(tag_text, 1e9f, 0.0f, tag.c_str());
+      const float x = at->x * width - extent.x * 0.5f;
+      const float y = at->y * height + at->size * height * 0.8f;
+      const ImVec4 box{x - 3, y - 2, x + extent.x + 3, y + extent.y + 2};
+      if (std::any_of(taken.begin(), taken.end(), [&](const ImVec4& other) {
+            return box.x < other.z && other.x < box.z && box.y < other.w && other.y < box.w;
+          })) {
+        continue;
+      }
+      taken.push_back(box);
+      draw->AddRectFilled({x - 3, y - 2}, {x + extent.x + 3, y + extent.y + 2},
+                          IM_COL32(8, 10, 14, 170), 3.0f);
+      draw->AddText(font, tag_text, {x, y}, IM_COL32(240, 240, 240, 255), tag.c_str());
     }
   }
 
