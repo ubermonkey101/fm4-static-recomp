@@ -38,6 +38,13 @@ class StickLook {
   int side_ = 1;
 };
 
+// How far the head leans toward the side it looks over, 0..1: none up to a side look (90
+// degrees), rising evenly to all of it looking straight back (180).
+float LeanAmount(float yaw);
+// The head's sideways shift in metres for a look yaw and the full lean: toward the yaw's side
+// (positive yaw, to the right: positive).
+float LeanOffset(float yaw, float full_lean);
+
 // The game's fixed look directions (0, 45, 90, 135 and 180 degrees each way): the cockpit and
 // bumper cameras move the eye outside the car once their look settles on 90, 135 or 180.
 bool IsFixedLookAngle(float yaw);

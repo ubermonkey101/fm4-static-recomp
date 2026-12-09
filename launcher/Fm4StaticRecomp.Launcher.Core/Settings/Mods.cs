@@ -89,7 +89,13 @@ public static class Mods
         new("look_around", "LOOK AROUND",
             "The right stick turns the camera about its own pivot, as far as you push it, and never jumps to " +
             "another view. In the cockpit the interior stays: stick down looks back through the car.",
-            "fm4_look_around"),
+            "fm4_look_around",
+            [
+                new("lean", "LEAN WHEN LOOKING BACK",
+                    "In the cockpit the head leans toward the side you look over: none looking to the side, " +
+                    "all of this looking straight back, so you see past the seat.",
+                    "fm4_look_around_lean", 0.3, Low: 0, High: 0.6, Step: 0.05, Unit: " m", Format: "0.00"),
+            ]),
         new("hud_toggle", "HUD TOGGLE",
             "Lap time and position starts hidden while driving; the right stick's click (or F8) shows and hides it.",
             "fm4_hud_timers_toggle"),

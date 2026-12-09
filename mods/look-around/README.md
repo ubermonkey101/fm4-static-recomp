@@ -15,8 +15,10 @@ How far you push sets how much of the turn you get: full right looks 90 degrees 
 first). Let go and it turns back ahead. The look-back button (RB on the default layout) still looks
 back, as a turn inside the car.
 
-Known limit: the eye stays at the driver's head, so a full 180 degrees looks into the seatback
-from very close (mostly the dark seat). 135 degrees looks out of the rear side window.
+In the cockpit the head also leans toward the side you push: no lean looking to the side (90
+degrees), rising evenly to the full lean looking straight back (180), so you see past the seat to
+the rear seats and window. Stick down-left leans left, down-right leans right. The full lean is
+**LEAN WHEN LOOKING BACK** on the MODS page (0 to 0.6 m, 0.3 by default; `fm4_look_around_lean`).
 
 Switch it off on the launcher's **MODS** page (**LOOK AROUND**) or with `--fm4_look_around=false`;
 off gives the game's own fixed look directions.
@@ -41,6 +43,7 @@ The mod's hooks (`config/rexglue/analysis/fragments-rev1.toml`, `src/game_hooks.
 | `Fm4CockpitFixedLookView` | `0x8268D010`, the spring settled | skips the move of the eye outside the car |
 | `Fm4CameraLookSpringStep` | the chase cameras' update | the stick's yaw becomes the chase look target (not while the mouse's hold look is in use) |
 | `Fm4AngleSpringCut` | the spring's 60-degree cut | the look springs ease the whole way |
+| `Fm4CockpitEye` | `0x8268D1A4`, the eye in car space at r1 + 80 before it goes to the world | the cockpit's head leans sideways (+x is the car's right) |
 | `Fm4CameraLookingAway` | `0x82691B68`, the cockpit's "looking away" (true past 45 degrees) | answers no for the cockpit camera, so the game keeps drawing the car |
 
 The look spring's byte at +0 also sets the angle straight to any target beyond 45 degrees; the

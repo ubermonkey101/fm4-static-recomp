@@ -1548,6 +1548,14 @@ void Fm4CockpitLookStep(PPCRegister& r30) {
       rex::system::kernel_state()->memory()->virtual_membase(), r30.u32);
 }
 
+// The same update before it turns the eye (r1 + 80, car space) into the world: the cockpit's
+// head leans toward the side it looks over.
+void Fm4CockpitEye(PPCRegister& r1, PPCRegister& r30) {
+  FM4_HOOK_CENSUS();
+  fm4_static_recomp::lookaround::LeanEye(rex::system::kernel_state()->memory()->virtual_membase(),
+                                         r30.u32, r1.u32 + 80);
+}
+
 // The cockpit camera's "looking away" (sub_82691B68, r3 = the camera): true sets r11 = 1, the
 // answer for a look inside 45 degrees, so the game keeps drawing the cockpit.
 bool Fm4CameraLookingAway(PPCRegister& r3, PPCRegister& r11) {

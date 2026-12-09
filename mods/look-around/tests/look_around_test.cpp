@@ -85,3 +85,16 @@ TEST_CASE("XInput sticks map to -1..1", "[look_around]") {
   CHECK(StickFromXInput(32767, -32768).y == Approx(-1));
   CHECK(StickFromXInput(0, 0).x == 0);
 }
+
+TEST_CASE("The head leans from none at a side look to all of it looking back", "[look_around]") {
+  CHECK(LeanAmount(0) == 0);
+  CHECK(LeanAmount(kPi / 4) == 0);
+  CHECK(LeanAmount(kPi / 2) == Approx(0).margin(1e-6));
+  CHECK(LeanAmount(3 * kPi / 4) == Approx(0.5f));
+  CHECK(LeanAmount(kPi) == Approx(1));
+  CHECK(LeanAmount(-3 * kPi / 4) == Approx(0.5f));
+  CHECK(LeanOffset(kPi, 0.3f) == Approx(0.3f));
+  CHECK(LeanOffset(-kPi, 0.3f) == Approx(-0.3f));
+  CHECK(LeanOffset(-3 * kPi / 4, 0.3f) == Approx(-0.15f));
+  CHECK(LeanOffset(kPi / 3, 0.3f) == 0);
+}

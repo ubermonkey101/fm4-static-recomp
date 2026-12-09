@@ -2,6 +2,7 @@
 // BSD 3-Clause License: see LICENSE in the repository root.
 #include "look_around_game.h"
 
+#include <algorithm>
 #include <atomic>
 #include <bit>
 #include <chrono>
@@ -21,6 +22,11 @@ REXCVAR_DEFINE_BOOL(fm4_look_around, true, "Forza Motorsport 4",
                     "Look around mod (Rev 1): the right stick turns the current camera about its "
                     "own pivot, as far as it is pushed, and the cockpit stays drawn when looking "
                     "back; false gives the game's own fixed look directions");
+
+REXCVAR_DEFINE_DOUBLE(fm4_look_around_lean, 0.3, "Forza Motorsport 4",
+                      "Look around mod: how far in metres the head leans toward the side it "
+                      "looks over in the cockpit, none at a side look rising to this looking "
+                      "straight back, 0 to 0.6");
 
 namespace fm4_static_recomp::lookaround {
 namespace {
@@ -117,6 +123,13 @@ thread_local std::unordered_set<uint32_t> t_eased_cameras;
 // The cockpit cameras (CCamDriver and the class that shares its activation).
 constexpr uint32_t kDriverVtables[] = {0x82004D0C, 0x82004F44};
 std::atomic<uint32_t> g_kept_drawn_camera{0};
+thread_local float t_logged_lean = 0;
+thread_local Clock::time_point t_next_lean_log{};
+
+bool IsDriverCamera(const uint8_t* base, uint32_t camera) {
+  const uint32_t vtable = LoadWord(base, camera);
+  return vtable == kDriverVtables[0] || vtable == kDriverVtables[1];
+}
 thread_local uint32_t t_cockpit_spring = 0;
 thread_local uint32_t t_chase_spring = 0;
 thread_local bool t_logged_state = false;
@@ -207,8 +220,7 @@ bool KeepCockpitDrawn(const uint8_t* base, uint32_t camera) {
   if (!Enabled() || !camera) {
     return false;
   }
-  const uint32_t vtable = LoadWord(base, camera);
-  if (vtable != kDriverVtables[0] && vtable != kDriverVtables[1]) {
+  if (!IsDriverCamera(base, camera)) {
     return false;
   }
   const float angle = LoadFloat(base, camera + kCockpitSpring + kSpringAngle);
@@ -219,6 +231,28 @@ bool KeepCockpitDrawn(const uint8_t* base, uint32_t camera) {
                 camera, angle * 180 / kPi);
   }
   return true;
+}
+
+void LeanEye(uint8_t* base, uint32_t camera, uint32_t eye) {
+  if (!Enabled() || !IsDriverCamera(base, camera)) {
+    return;
+  }
+  const float full = float(std::clamp(REXCVAR_GET(fm4_look_around_lean), 0.0, 0.6));
+  const float angle = LoadFloat(base, camera + kCockpitSpring + kSpringAngle);
+  const float lean = LeanOffset(angle, full);
+  if (lean != 0) {
+    StoreFloat(base, eye, LoadFloat(base, eye) + lean);
+  }
+  // The lean as it changes, at most every 0.1 s, and when it returns to none.
+  const auto now = Clock::now();
+  if ((std::abs(lean - t_logged_lean) > 0.005f && now >= t_next_lean_log) ||
+      (lean == 0 && t_logged_lean != 0)) {
+    REXLOG_INFO("Look around: cockpit camera {:08X} at {:+.1f} deg leans {:+.3f} m ({:.0f}% of "
+                "{:.2f} m)",
+                camera, angle * 180 / kPi, lean, LeanAmount(angle) * 100, full);
+    t_logged_lean = lean;
+    t_next_lean_log = now + std::chrono::milliseconds(100);
+  }
 }
 
 bool KeepEasing(uint32_t spring) {

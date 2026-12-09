@@ -22,6 +22,10 @@ bool SkipFixedLookView(uint8_t* base, uint32_t camera);
 // `mouse_look` is the mouse's hold look, which keeps the game's own target.
 void ChaseLookStep(uint8_t* base, uint32_t camera, bool mouse_look);
 
+// The same update, the eye in car space at `eye` (x across, y up, z along), before the game turns
+// it into the world: the cockpit camera's head leans toward the side it looks over.
+void LeanEye(uint8_t* base, uint32_t camera, uint32_t eye);
+
 // The cockpit camera's "looking away" (past 45 degrees the game stops drawing the car): true
 // answers no, so the interior stays drawn whichever way the head turns.
 bool KeepCockpitDrawn(const uint8_t* base, uint32_t camera);

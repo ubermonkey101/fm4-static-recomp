@@ -27,6 +27,14 @@ std::optional<float> StickLook::Yaw(Stick stick) {
   return float(side_) * direction * amount;
 }
 
+float LeanAmount(float yaw) {
+  return std::clamp((std::abs(yaw) - kPi / 2) / (kPi / 2), 0.0f, 1.0f);
+}
+
+float LeanOffset(float yaw, float full_lean) {
+  return (yaw < 0 ? -1.0f : 1.0f) * LeanAmount(yaw) * full_lean;
+}
+
 float WrappedDelta(float from, float to) {
   float delta = std::fmod(to - from, 2.0f * kPi);
   if (delta > kPi) delta -= 2.0f * kPi;

@@ -802,6 +802,13 @@ name = "Fm4CockpitFixedLookView"
 registers = ["r30"]
 jump_address_on_true = 0x8268D198
 
+# After those checks (stb r11,0x101(r30)): the eye in car space at r1 + 80 (x across, y up, z
+# along), just before the update turns it into the world. The cockpit's head leans sideways.
+[[midasm_hook]]
+address = 0x8268D1A4
+name = "Fm4CockpitEye"
+registers = ["r1", "r30"]
+
 # The cockpit, bumper and hood cameras' "looking away" (sub_82691B68, vtable + 0x58, r3 = the
 # camera): true once the look yaw passes 45 degrees, and the game then stops drawing the car.
 # True here gives r11 = 1 (inside 45 degrees) at clrlwi r11,r11,24: the cockpit stays drawn.
