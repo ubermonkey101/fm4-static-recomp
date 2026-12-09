@@ -41,6 +41,9 @@ void NoteCollision(uint32_t a, uint32_t b, float intensity);
 // Calls a guest function with r3 = `argument`, r4 = 0 and f1 = `f1`.
 using GuestCall = std::function<uint32_t(uint32_t address, uint32_t argument, double f1)>;
 void Tick(uint8_t* base, double step_seconds, const GuestCall& call);
+// E6 steering: at 0x822F8660 (the AI follower's steering, its line's target point just copied to
+// the stack at r1 + 144); moves the point for a car that is blocking or moving aside.
+void SteerTarget(uint8_t* base, uint32_t r1, uint32_t point, uint32_t follower);
 
 // Where the drivers' memory between races and the player's reputation are kept
 // (ai-drivers.txt). Set once at start-up; without it nothing is remembered.

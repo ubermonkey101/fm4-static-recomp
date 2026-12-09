@@ -642,6 +642,9 @@ std::optional<Reaction> Director::OnNerve(double time, int car, Cause cause,
     case Cause::kBackDown:
       return Reply(time, car, order, cause, Emoji::kPray, Say(memory, cause, kBackDownLines),
                    "backing down under the player's pressure");
+    case Cause::kLetBy:
+      return Reply(time, car, order, cause, Emoji::kPray, Say(memory, cause, kBackDownLines),
+                   "moving over to let the player by");
     case Cause::kLockIn:
       return Reply(time, car, order, cause, Emoji::kCool, Say(memory, cause, kLockInLines),
                    "locked in, chasing the player");
@@ -1027,6 +1030,9 @@ std::string DebugTag(const DebugCar& car) {
   }
   if (car.torque != 1.0f) {
     tag += std::format(" t{:.1f}", car.torque);
+  }
+  if (std::fabs(car.steer_offset) >= 0.1f) {
+    tag += std::format(" {}{:.1f}m", car.steer_offset > 0 ? "<" : ">", std::fabs(car.steer_offset));
   }
   return tag;
 }

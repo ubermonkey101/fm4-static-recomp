@@ -45,6 +45,7 @@ set(FM4_HOST_SOURCES
     src/ai_paddock.cpp
     src/ai_pressure.cpp
     src/ai_racecraft.cpp
+    src/ai_steering.cpp
     src/ai_field.cpp
     src/ai_drama.cpp
     src/ai_lines.cpp
@@ -190,6 +191,7 @@ if(FM4_BUILD_TESTS)
         src/ai_paddock.cpp
         src/ai_pressure.cpp
         src/ai_racecraft.cpp
+        src/ai_steering.cpp
         src/ai_field.cpp
         src/ai_drama.cpp
         src/ai_lines.cpp

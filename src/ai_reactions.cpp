@@ -8,6 +8,7 @@
 #include "ai_paddock.h"
 #include "ai_pressure.h"
 #include "ai_racecraft.h"
+#include "ai_steering.h"
 
 #ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
@@ -52,6 +53,16 @@ REXCVAR_DEFINE_BOOL(fm4_ai_reactions_behaviour, true, "Forza Motorsport 4",
                     "AI reactions: drivers also drive differently (moods after a reply, nerves "
                     "under pressure, lock-in bursts, defending, blue flags, the pack); on by "
                     "default with the mod");
+REXCVAR_DEFINE_BOOL(fm4_ai_steering, true, "Forza Motorsport 4",
+                    "AI reactions: with the driving changes on, a defending driver moves across "
+                    "to block the car behind, and one backing down or being lapped moves to the "
+                    "other side to let it by (PLAN-ai-drivers.md, E6)");
+REXCVAR_DEFINE_DOUBLE(fm4_ai_steering_max, 3.0, "Forza Motorsport 4",
+                      "AI reactions: how far across a blocking driver moves, in metres (the "
+                      "bravest; rivals of the player half as far again)");
+REXCVAR_DEFINE_STRING(fm4_ai_steering_test, "", "Forza Motorsport 4",
+                      "AI reactions (testing): 'block' or 'aside' makes every AI driver with a car "
+                      "close behind block it or move aside, whatever its mood");
 REXCVAR_DEFINE_STRING(fm4_ai_reactions_behaviour_test, "", "Forza Motorsport 4",
                       "AI reactions (testing): 'sorry', 'room' or 'fired' puts every AI driver "
                       "in that mood 5 s after the player sets off");
@@ -86,6 +97,13 @@ constexpr uint32_t kPassingVtable = 0x8218486C;
 constexpr uint32_t kPassingCar = 0x1C;
 constexpr uint32_t kPassingAggression = 0x2CC;
 constexpr uint32_t kPassingClearance = 0x2D8;
+// The line follower that steers the car (SPIKE-ai-emotes.md, R3 and R3b): CMetaAIDriver+0x3C is
+// the CAIDrivatar, its +68 the follower, whose +788 points back at the CAICar and +288 holds the
+// steering output (-1 to 1).
+constexpr uint32_t kMetaDrivatar = 0x3C;
+constexpr uint32_t kDrivatarFollower = 68;
+constexpr uint32_t kFollowerCar = 788;
+constexpr uint32_t kFollowerSteer = 288;
 constexpr uint32_t kAggressionBlend = 0x82A91C08;  // re-blends the passing values
 constexpr uint32_t kSkill = 280;                   // the AISkills block in the config
 constexpr uint32_t kPaceFields[] = {36, 40, 44, 48};  // braking min/max, cornering min/max
@@ -143,6 +161,7 @@ double g_clock = 0;                         // seconds of main loop steps
 // One AI driver's settings that the behaviour changes, as the game had them.
 struct Driver {
   uint32_t meta = 0, passing = 0, config = 0;
+  uint32_t follower = 0;  // 0: not found, no steering
   float pace[4] = {};
   float torque = 1;  // the car's torque as the game set it (meta+208)
   float aggression = 0, clearance = 0;
@@ -189,6 +208,7 @@ struct Race {
   GapClock gaps;
   Charge charge;
   RaceRivals rivals;
+  Steering steering;
   std::vector<DriveSettings> band;             // by car: the rubber band's
   std::mt19937 field_random{std::random_device{}()};
   uint64_t name_cursor = 0;                    // the name search, 0 once it is done
@@ -541,6 +561,13 @@ void LinkDrivers(const uint8_t* base) {
     driver.torque = Float(base, meta + kMetaTorque);
     driver.aggression = Float(base, driver.passing + kPassingAggression);
     driver.clearance = Float(base, driver.passing + kPassingClearance);
+    const uint32_t drivatar = Word(base, meta + kMetaDrivatar);
+    if (InGuest(drivatar, 0x100)) {
+      const uint32_t follower = Word(base, drivatar + kDrivatarFollower);
+      if (InGuest(follower, 0x400) && Word(base, follower + kFollowerCar) == car) {
+        driver.follower = follower;
+      }
+    }
     const size_t index = size_t(it - g_race.ai_cars.begin());
     if (index < g_race.improved.size() && g_race.improved[index]) {
       driver.base = ImprovedRivalSettings();
@@ -548,8 +575,13 @@ void LinkDrivers(const uint8_t* base) {
     g_race.drivers[index] = driver;
     ++linked;
   }
-  REXLOG_INFO("AI reactions: behaviour: {} of {} AI drivers found ({} configured drivers seen)",
-              linked, g_race.ai_cars.size() - 1, metas.size());
+  size_t steered = 0;
+  for (const auto& driver : g_race.drivers) {
+    steered += driver && driver->follower ? 1 : 0;
+  }
+  REXLOG_INFO("AI reactions: behaviour: {} of {} AI drivers found ({} configured drivers seen), "
+              "{} can steer",
+              linked, g_race.ai_cars.size() - 1, metas.size(), steered);
 }
 
 void ApplySettings(uint8_t* base, const GuestCall& call, size_t car,
@@ -658,7 +690,22 @@ void UpdateMoods(uint8_t* base, const GuestCall& call) {
 }
 
 // Puts every changed driver back as the game had it.
+// E6 steering: what the hook on each follower's steering adds to its target point (SteerTarget),
+// set once a tick. Read on the AI update, which may run on another thread.
+struct TargetShift {
+  float x = 0, z = 0;  // metres to add
+};
+std::mutex g_shift_mutex;
+std::map<uint32_t, TargetShift> g_shifts;  // by follower
+uint64_t g_shifts_applied = 0;
+
+void ClearShifts() {
+  const std::lock_guard lock(g_shift_mutex);
+  g_shifts.clear();
+}
+
 void RestoreDrivers(uint8_t* base, const GuestCall& call) {
+  ClearShifts();
   size_t restored = 0;
   for (size_t car = 1; car < g_race.drivers.size(); ++car) {
     if (g_race.drivers[car] && g_race.drivers[car]->applied != DriveSettings{}) {
@@ -1160,6 +1207,7 @@ void UpdateDebug() {
       row.race_rival = g_race.rivals.Is(int(car));
       row.stress = g_race.stress.Level(car);
       row.charging = g_race.charge.Active(car, g_clock);
+      row.steer_offset = g_race.steering.Offset(car);
       row.boosted = g_race.stress.Boosted(car, g_clock);
       if (car < g_race.band.size()) {
         row.band = g_race.band[car].pace * g_race.band[car].torque;
@@ -1423,6 +1471,8 @@ void UpdateDrama(double step_seconds, const std::vector<double>& progress) {
 }
 
 // Pressure, the player's skill, fatigue and nerves, each frame after the start.
+bool SteeringOn();
+
 void UpdatePressure(double step_seconds) {
   g_race.proximity.Update(g_clock, g_race.cars);
   std::vector<double> progress(g_race.cars.size());
@@ -1461,9 +1511,11 @@ void UpdatePressure(double step_seconds) {
     if (event.by != 0 || !REXCVAR_GET(fm4_ai_reactions_behaviour)) {
       continue;
     }
+    // Backing down with steering on: the driver moves over to let the player by.
     const Cause cause = event.nerve == Nerve::kFocus    ? Cause::kFocus
                         : event.nerve == Nerve::kFear   ? Cause::kFear
                         : event.nerve == Nerve::kLockIn ? Cause::kLockIn
+                        : SteeringOn()                  ? Cause::kLetBy
                                                         : Cause::kBackDown;
     React(g_race.director.OnNerve(g_clock, event.car, cause, g_race.order));
   }
@@ -1509,6 +1561,124 @@ void UpdatePressure(double step_seconds) {
                         : event.craft == Craft::kHoldLine ? Cause::kBlueHold
                                                           : Cause::kDefend;
     React(g_race.director.OnCraft(g_clock, event.car, cause, g_race.order));
+  }
+}
+
+bool SteeringOn() {
+  return REXCVAR_GET(fm4_ai_reactions_behaviour) && REXCVAR_GET(fm4_ai_steering);
+}
+
+std::string CarLabel(size_t car) {
+  return car < g_race.names.size() && !g_race.names[car].empty()
+             ? std::format("#{} {}", car, g_race.names[car])
+             : std::format("#{}", car);
+}
+
+void LogSteer(const SteerEvent& event) {
+  const size_t car = size_t(event.car);
+  switch (event.kind) {
+    case SteerEvent::Kind::kStart:
+      REXLOG_INFO("AI steering: t={:.2f} P{} ({}) starts to {} against #{} (at {:+.1f} m)",
+                  event.time - g_race.started, g_race.order.Position(car), CarLabel(car),
+                  SteerMoveName(event.move), event.against, event.offset);
+      break;
+    case SteerEvent::Kind::kEnd:
+      REXLOG_INFO("AI steering: t={:.2f} P{} ({}) {} against #{} ends: furthest {:.1f} m, now "
+                  "{:+.1f} m, back to the line",
+                  event.time - g_race.started, g_race.order.Position(car), CarLabel(car),
+                  SteerMoveName(event.move), event.against, event.peak, event.offset);
+      break;
+    case SteerEvent::Kind::kCancel:
+      REXLOG_INFO("AI steering: t={:.2f} P{} ({}) {} against #{} cancelled ({}): furthest "
+                  "{:.1f} m, now {:+.1f} m",
+                  event.time - g_race.started, g_race.order.Position(car), CarLabel(car),
+                  SteerMoveName(event.move), event.against, event.why, event.peak, event.offset);
+      break;
+  }
+}
+
+// E6: blocking and moving aside. Decides each car's offset and hands the hook its shift.
+void UpdateSteering(const uint8_t* base, double step_seconds) {
+  std::map<uint32_t, TargetShift> shifts;
+  for (size_t car = 1; car < g_race.cars.size() && car < g_race.drivers.size(); ++car) {
+    const auto& driver = g_race.drivers[car];
+    if (!driver || !driver->follower || !InGuest(driver->follower, 0x400) ||
+        Word(base, driver->follower + kFollowerCar) != g_race.ai_cars[car]) {
+      continue;
+    }
+    SteerInput input;
+    input.car = g_race.cars[car];
+    const int by = g_race.proximity.PressedBy(car);
+    if (by >= 0 && size_t(by) < g_race.cars.size()) {
+      input.has_chaser = true;
+      input.chaser = g_race.cars[size_t(by)];
+      input.chaser_index = by;
+    }
+    // As the driving settings: backing down wins over defending.
+    const Craft craft = g_race.craft.Current(car, g_clock);
+    const Nerve nerve = g_race.nerves.Current(car, g_clock);
+    if (nerve == Nerve::kBackDown || craft == Craft::kYield) {
+      input.want = SteerMove::kAside;
+    } else if (craft == Craft::kDefend) {
+      input.want = SteerMove::kBlock;
+    }
+    if (const std::string test = REXCVAR_GET(fm4_ai_steering_test); !test.empty()) {
+      input.want = test == "block" ? SteerMove::kBlock
+                   : test == "aside" ? SteerMove::kAside
+                                     : SteerMove::kNone;
+    }
+    if (car < g_race.personalities.size()) {
+      input.confidence = g_race.personalities[car].confidence;
+    }
+    input.magnify = g_race.rivals.Is(int(car)) ? 1.5f : 1.0f;
+    const float steer = Float(base, driver->follower + kFollowerSteer);
+    input.steer = std::isfinite(steer) ? std::clamp(steer, -1.0f, 1.0f) : 0.0f;
+    for (const SteerEvent& event : g_race.steering.Update(g_clock, step_seconds, car, input)) {
+      LogSteer(event);
+    }
+    const float offset = g_race.steering.Offset(car);
+    const float speed = Speed(input.car);
+    if (offset != 0.0f && speed >= 1.0f) {
+      // Left of the direction of travel: (-vz, vx).
+      shifts[driver->follower] = {-input.car.velocity.z / speed * offset,
+                                  input.car.velocity.x / speed * offset};
+    }
+  }
+  static double next_log = 0;
+  if (!shifts.empty() && g_clock >= next_log) {
+    next_log = g_clock + 1.0;
+    std::string list;
+    for (size_t car = 1; car < g_race.cars.size(); ++car) {
+      if (const float offset = g_race.steering.Offset(car); offset != 0.0f) {
+        list += std::format(" #{}:{:+.2f}/{:.0f}", car, offset, Speed(g_race.cars[car]) * 3.6f);
+      }
+    }
+    uint64_t applied;
+    {
+      const std::lock_guard lock(g_shift_mutex);
+      applied = g_shifts_applied;
+    }
+    REXLOG_INFO("AI steering: t={:.1f} offsets (m/km/h):{}; targets moved {}",
+                g_clock - g_race.started, list, applied);
+  }
+  const std::lock_guard lock(g_shift_mutex);
+  g_shifts = std::move(shifts);
+}
+
+void CancelSteering(const Contact& contact) {
+  const bool wall = contact.b < 0;
+  for (const int car : {contact.a, contact.b}) {
+    if (car <= 0) {
+      continue;
+    }
+    for (const SteerEvent& event : g_race.steering.Cancel(
+             g_clock, size_t(car), wall ? "hit the wall" : std::format("contact with #{}",
+                                                                       car == contact.a
+                                                                           ? contact.b
+                                                                           : contact.a),
+             wall)) {
+      LogSteer(event);
+    }
   }
 }
 
@@ -1574,6 +1744,26 @@ void NoteCollision(uint32_t a, uint32_t b, float intensity) {
   sample.b = index_b;
   sample.intensity = intensity;
   g_collisions.push_back(sample);
+}
+
+void SteerTarget(uint8_t* base, uint32_t r1, uint32_t point, uint32_t follower) {
+  if (point != r1 + 144) {
+    return;  // not the stack copy: the line's own data, never written
+  }
+  const std::lock_guard lock(g_shift_mutex);
+  const auto it = g_shifts.find(follower);
+  if (it == g_shifts.end()) {
+    return;
+  }
+  const auto add = [&](uint32_t address, float by) {
+    uint32_t word;
+    std::memcpy(&word, base + address, 4);
+    word = std::byteswap(std::bit_cast<uint32_t>(std::bit_cast<float>(std::byteswap(word)) + by));
+    std::memcpy(base + address, &word, 4);
+  };
+  add(point, it->second.x);
+  add(point + 8, it->second.z);
+  ++g_shifts_applied;
 }
 
 void Tick(uint8_t* base, double step_seconds, const GuestCall& call) {
@@ -1660,6 +1850,13 @@ void Tick(uint8_t* base, double step_seconds, const GuestCall& call) {
     g_race.fatigue.Reset(g_race.cars.size());
     g_race.nerves.Reset(g_race.cars.size());
     g_race.craft.Reset(g_race.cars.size());
+    {
+      SteeringOptions steering;
+      steering.max_offset = float(std::clamp(REXCVAR_GET(fm4_ai_steering_max), 0.0, 6.0));
+      g_race.steering = Steering(steering);
+      g_race.steering.Reset(g_race.cars.size());
+    }
+    ClearShifts();
     g_race.field.Reset(g_race.cars.size());
     g_race.radio.Reset(g_clock);
     if (REXCVAR_GET(fm4_ai_reactions_behaviour)) {
@@ -1708,6 +1905,7 @@ void Tick(uint8_t* base, double step_seconds, const GuestCall& call) {
     for (const FieldEvent& event : g_race.field.OnContact(contact)) {
       HandleField(event);
     }
+    CancelSteering(contact);
     React(g_race.director.OnContact(contact, g_race.order, g_race.cars));
   }
   for (const Overtake& overtake : g_race.order.Update(g_clock, g_race.cars)) {
@@ -1723,6 +1921,9 @@ void Tick(uint8_t* base, double step_seconds, const GuestCall& call) {
   }
   React(g_race.director.OnNear(g_clock, g_race.order, g_race.cars));
   UpdatePressure(step_seconds);
+  if (SteeringOn()) {
+    UpdateSteering(base, step_seconds);
+  }
   UpdateReputation();
   if (REXCVAR_GET(fm4_ai_reactions_behaviour)) {
     const std::string test = REXCVAR_GET(fm4_ai_reactions_behaviour_test);

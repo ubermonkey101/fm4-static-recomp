@@ -16,6 +16,7 @@
 #include "ai_field.h"
 #include "ai_racecraft.h"
 #include "ai_reactions_logic.h"
+#include "ai_steering.h"
 
 using namespace fm4_static_recomp::aireactions;
 
@@ -1422,4 +1423,146 @@ TEST_CASE("The Director speaks the lines file's words, harder for rivals", "[ai_
   REQUIRE(own->text == "fallback");
   REQUIRE(own->EmojiCode() == EmojiCodePoint(Emoji::kCool));
   REQUIRE(SituationFor(Cause::kShakeItOff) == "shake");
+}
+
+// E6 steering. The cars drive along +z at 30 m/s, so their left is -x.
+namespace {
+SteerInput Chased(float chaser_x, float chaser_z, SteerMove want, float chaser_speed = 30.0f) {
+  SteerInput input;
+  input.car = Car(0, 0, 0, 30);
+  input.has_chaser = true;
+  input.chaser = Car(chaser_x, chaser_z, 0, chaser_speed);
+  input.chaser_index = 0;
+  input.want = want;
+  input.confidence = 1.0f;
+  return input;
+}
+std::vector<SteerEvent> Run(Steering& steering, const SteerInput& input, double& time,
+                            double seconds) {
+  std::vector<SteerEvent> all;
+  for (int i = 0; i < int(seconds * 60); ++i) {
+    time += 1.0 / 60;
+    for (SteerEvent& event : steering.Update(time, 1.0 / 60, 1, input)) {
+      all.push_back(event);
+    }
+  }
+  return all;
+}
+}  // namespace
+
+TEST_CASE("Steering measures left and ahead in the car's frame", "[ai_reactions]") {
+  const CarState car = Car(0, 0, 0, 30);
+  REQUIRE(Steering::Left(car, {-2, 0, 0}) == 2.0f);
+  REQUIRE(Steering::Left(car, {2, 0, 0}) == -2.0f);
+  REQUIRE(Steering::Ahead(car, {0, 0, -10}) == -10.0f);
+}
+
+TEST_CASE("A defender moves across to the chaser's side, at most its limit", "[ai_reactions]") {
+  Steering steering;
+  steering.Reset(2);
+  double time = 0;
+  // Chaser 15 m behind, 5 m to the left.
+  const auto events = Run(steering, Chased(-5, -15, SteerMove::kBlock), time, 0.5);
+  REQUIRE(events.size() == 1);
+  REQUIRE(events[0].kind == SteerEvent::Kind::kStart);
+  REQUIRE(events[0].move == SteerMove::kBlock);
+  REQUIRE(steering.Offset(1) > 0.5f);
+  REQUIRE(steering.Offset(1) < 1.0f);  // 1.5 m/s for half a second
+  Run(steering, Chased(-5, -15, SteerMove::kBlock), time, 5);
+  REQUIRE(std::fabs(steering.Offset(1) - 3.0f) < 1e-3f);  // the limit for a brave driver
+}
+
+TEST_CASE("A defender moves faster when the chaser is close, and holds when it is alongside",
+          "[ai_reactions]") {
+  Steering steering;
+  steering.Reset(2);
+  double time = 0;
+  Run(steering, Chased(2, -6, SteerMove::kBlock), time, 0.5);  // 6 m behind: urgent
+  const float urgent = steering.Offset(1);
+  REQUIRE(urgent < -1.4f);
+  Run(steering, Chased(2, -2, SteerMove::kBlock), time, 1.0);  // a nose alongside
+  REQUIRE(steering.Offset(1) == urgent);
+}
+
+TEST_CASE("Letting by moves away from the chaser and keeps to that side", "[ai_reactions]") {
+  Steering steering;
+  steering.Reset(2);
+  double time = 0;
+  Run(steering, Chased(-1, -10, SteerMove::kAside), time, 3);  // chaser a little left
+  REQUIRE(std::fabs(steering.Offset(1) + 2.5f) < 1e-3f);       // to the right
+  // The chaser moves to the right as it passes: the car stays right.
+  Run(steering, Chased(3, -5, SteerMove::kAside), time, 1);
+  REQUIRE(std::fabs(steering.Offset(1) + 2.5f) < 1e-3f);
+}
+
+TEST_CASE("A move ends back on the line", "[ai_reactions]") {
+  Steering steering;
+  steering.Reset(2);
+  double time = 0;
+  Run(steering, Chased(-5, -15, SteerMove::kBlock), time, 3);
+  const auto events = Run(steering, Chased(-5, -15, SteerMove::kNone), time, 3);
+  REQUIRE(events.size() == 1);
+  REQUIRE(events[0].kind == SteerEvent::Kind::kEnd);
+  REQUIRE(events[0].peak > 2.9f);
+  REQUIRE(steering.Offset(1) == 0.0f);
+  REQUIRE(steering.Move(1) == SteerMove::kNone);
+}
+
+TEST_CASE("A chaser far behind is not blocked", "[ai_reactions]") {
+  Steering steering;
+  steering.Reset(2);
+  double time = 0;
+  REQUIRE(Run(steering, Chased(-5, -40, SteerMove::kBlock), time, 2).empty());
+  REQUIRE(steering.Offset(1) == 0.0f);
+}
+
+TEST_CASE("Hard steering shrinks the offset", "[ai_reactions]") {
+  Steering steering;
+  steering.Reset(2);
+  double time = 0;
+  SteerInput input = Chased(-5, -15, SteerMove::kBlock);
+  Run(steering, input, time, 3);
+  input.steer = 0.7f;
+  Run(steering, input, time, 1);
+  REQUIRE(steering.Offset(1) == 0.0f);
+  input.steer = 0.4f;
+  Run(steering, input, time, 1);
+  REQUIRE(std::fabs(steering.Offset(1) - 1.5f) < 1e-3f);  // half way between 0.2 and 0.6
+}
+
+TEST_CASE("A wall hit cancels the move and stops moves for a while", "[ai_reactions]") {
+  Steering steering;
+  steering.Reset(2);
+  double time = 0;
+  Run(steering, Chased(-5, -15, SteerMove::kBlock), time, 3);
+  const auto cancel = steering.Cancel(time, 1, "wall", true);
+  REQUIRE(cancel.size() == 1);
+  REQUIRE(cancel[0].kind == SteerEvent::Kind::kCancel);
+  REQUIRE(Run(steering, Chased(-5, -15, SteerMove::kBlock), time, 10).empty());
+  REQUIRE(steering.Offset(1) == 0.0f);
+  const auto again = Run(steering, Chased(-5, -15, SteerMove::kBlock), time, 11);
+  REQUIRE(again.size() == 1);
+  REQUIRE(again[0].kind == SteerEvent::Kind::kStart);
+}
+
+TEST_CASE("Nearly stopped off the line cancels the move", "[ai_reactions]") {
+  Steering steering;
+  steering.Reset(2);
+  double time = 0;
+  Run(steering, Chased(-5, -15, SteerMove::kBlock), time, 3);
+  SteerInput slow = Chased(-5, -15, SteerMove::kBlock);
+  slow.car = Car(0, 0, 0, 8);
+  const auto events = Run(steering, slow, time, 0.1);
+  REQUIRE(!events.empty());
+  REQUIRE(events[0].kind == SteerEvent::Kind::kCancel);
+}
+
+TEST_CASE("Rivals block further", "[ai_reactions]") {
+  Steering steering;
+  steering.Reset(2);
+  double time = 0;
+  SteerInput input = Chased(-8, -15, SteerMove::kBlock);
+  input.magnify = 1.5f;
+  Run(steering, input, time, 6);
+  REQUIRE(std::fabs(steering.Offset(1) - 4.5f) < 1e-3f);
 }

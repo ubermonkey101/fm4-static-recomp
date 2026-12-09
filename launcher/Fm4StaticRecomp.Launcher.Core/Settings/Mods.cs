@@ -18,6 +18,10 @@ public static class Mods
             "With AI reactions on: moods, nerves, fatigue, defending, giving places back, blue flags and the " +
             "pack change how the AI drives (pace, aggression, room and torque). Off: reactions only.",
             "fm4_ai_reactions_behaviour"),
+        new("ai_steering", "AI BLOCKING AND LETTING BY",
+            "With AI driving changes on: a defending driver moves across to block the car behind, and one " +
+            "backing down or being lapped moves to the other side to let it by.",
+            "fm4_ai_steering"),
         new("head_motion", "HEAD MOTION",
             "The cockpit camera's motion as tuned in the head motion window (backslash, a tab per view, saved).",
             "fm4_head_motion"),

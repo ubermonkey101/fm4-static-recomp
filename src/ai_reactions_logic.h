@@ -471,6 +471,7 @@ struct DebugCar {
   bool race_rival = false;  // one of this race's (at most two) rivals
   float stress = 0;
   bool charging = false;
+  float steer_offset = 0;  // E6: metres left (+) or right (-) of the line
   bool boosted = false;     // just shook it off
   float band = 1;           // the rubber band's pace x torque
   bool improved = false;    // a rival the player beat last race
