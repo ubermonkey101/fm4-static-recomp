@@ -41,7 +41,7 @@ constexpr std::array<const char*, kNoiseCount> kNoiseNames{"None", "Perlin", "Si
 constexpr std::array<const char*, kSourceCount> kSourceNames{
     "acceleration", "braking", "cornering", "body", "surface_bumps",
     "road_bumpiness", "speed_shake", "slip", "collisions"};
-constexpr std::array<const char*, 3> kTranslationKeys{"side", "up", "fore_aft"};
+constexpr std::array<const char*, 4> kTranslationKeys{"side", "up", "fore", "aft"};
 constexpr std::array<const char*, 3> kRotationKeys{"yaw", "pitch", "roll"};
 
 // Speed-driven noise whose curve starts at this speed or above is the high-speed shake.
@@ -103,6 +103,50 @@ Attitude HorizonCorrection(const Attitude& car, const Attitude& head, float amou
 
 int CurvePoints(const Layer& layer) {
   return layer.mapping == kThreePoint ? 3 : layer.mapping == kFivePoint ? 5 : 0;
+}
+
+namespace {
+// The input mapping's output at `x`: the curve between its points, held at its ends.
+float CurveAt(const Layer& layer, float x) {
+  const int n = CurvePoints(layer);
+  if (n == 0) {
+    return x;
+  }
+  if (x <= layer.curve_in[0]) {
+    return layer.curve_out[0];
+  }
+  for (int i = 1; i < n; ++i) {
+    if (x <= layer.curve_in[i]) {
+      const float span = layer.curve_in[i] - layer.curve_in[i - 1];
+      const float t = span > 0 ? (x - layer.curve_in[i - 1]) / span : 1.0f;
+      return layer.curve_out[i - 1] + (layer.curve_out[i] - layer.curve_out[i - 1]) * t;
+    }
+  }
+  return layer.curve_out[n - 1];
+}
+}  // namespace
+
+int ForeAftDirection(const Layer& layer) {
+  constexpr float kTiny = 1e-4f;
+  if (layer.noise != kNoiseNone || std::abs(layer.param[2]) < 1e-7f) {
+    return 0;
+  }
+  float low = std::min(CurveAt(layer, layer.clamp_min), CurveAt(layer, layer.clamp_max));
+  float high = std::max(CurveAt(layer, layer.clamp_min), CurveAt(layer, layer.clamp_max));
+  for (int i = 0; i < CurvePoints(layer); ++i) {
+    if (layer.curve_in[i] > layer.clamp_min && layer.curve_in[i] < layer.clamp_max) {
+      low = std::min(low, layer.curve_out[i]);
+      high = std::max(high, layer.curve_out[i]);
+    }
+  }
+  const int sign = layer.param[2] > 0 ? 1 : -1;
+  if (low >= -kTiny && high > kTiny) {
+    return sign;
+  }
+  if (high <= kTiny && low < -kTiny) {
+    return -sign;
+  }
+  return 0;
 }
 
 Source Classify(const Layer& layer) {
@@ -203,8 +247,12 @@ Layer Apply(const Layer& file, const Settings& settings, float filter_factor) {
   Layer layer = file;
   const GroupSettings& group = settings.group[size_t(settings.source_group[size_t(source)])];
   const float scale = settings.master * settings.source[size_t(source)] * group.strength;
-  const std::array<float, 3>& axes =
-      IsRotationOutput(file.output) ? group.rotation : group.translation;
+  std::array<float, 3> axes = group.rotation;
+  if (!IsRotationOutput(file.output)) {
+    const auto& t = group.translation;
+    const int direction = ForeAftDirection(file);
+    axes = {t[0], t[1], direction > 0 ? t[2] : direction < 0 ? t[3] : (t[2] + t[3]) / 2};
+  }
   for (size_t i = 0; i < 3; ++i) {
     layer.param[i] = file.param[i] * scale * axes[i];
   }
@@ -249,7 +297,7 @@ std::string Serialize(const Settings& s) {
     const GroupSettings& group = s.group[g];
     text += fmt::format("{}_strength = {:.3f}\n{}_sluggishness = {:.3f}\n", name, group.strength,
                         name, group.sluggishness);
-    for (int i = 0; i < 3; ++i) {
+    for (int i = 0; i < 4; ++i) {
       text += fmt::format("{}_{} = {:.3f}\n", name, kTranslationKeys[i], group.translation[i]);
     }
     for (int i = 0; i < 3; ++i) {
@@ -320,17 +368,26 @@ std::optional<Settings> Parse(std::string_view text, const Settings& base) {
         GroupSettings& group = s.group[g];
         if (field == "strength") set(group.strength, 0, kMultiplierMax);
         if (field == "sluggishness") set(group.sluggishness, kSluggishnessMin, kSluggishnessMax);
-        for (int i = 0; i < 3; ++i) {
-          // Axes may be negative, to turn a direction around.
+        // Axes may be negative, to turn a direction around.
+        for (int i = 0; i < 4; ++i) {
           if (field == kTranslationKeys[i]) set(group.translation[i], -kMultiplierMax, kMultiplierMax);
+        }
+        for (int i = 0; i < 3; ++i) {
           if (field == kRotationKeys[i]) set(group.rotation[i], -kMultiplierMax, kMultiplierMax);
+        }
+        // Before fore and aft were apart, one setting did both.
+        if (field == "fore_aft") {
+          set(group.translation[2], -kMultiplierMax, kMultiplierMax);
+          set(group.translation[3], -kMultiplierMax, kMultiplierMax);
         }
       }
       // Before the groups had their own axes, one set applied to all: keep it for both.
-      for (int i = 0; i < 3; ++i) {
-        if (key == kTranslationKeys[i]) {
+      for (int i = 0; i < 4; ++i) {
+        if (key == kTranslationKeys[i] || (key == "fore_aft" && i >= 2)) {
           for (GroupSettings& group : s.group) set(group.translation[i], -kMultiplierMax, kMultiplierMax);
         }
+      }
+      for (int i = 0; i < 3; ++i) {
         if (key == kRotationKeys[i]) {
           for (GroupSettings& group : s.group) set(group.rotation[i], -kMultiplierMax, kMultiplierMax);
         }
@@ -362,9 +419,9 @@ Settings CockpitDefaults() {
   s.source[size_t(Source::kSlip)] = 2.56f;
   s.source[size_t(Source::kCollisions)] = 3.01f;
   GroupSettings& muscle = s.group[size_t(Group::kMuscle)];
-  muscle = {1.04f, 1.48f, {-1.75f, 1.65f, 5.0f}, {3.0f, 2.01f, 1.04f}};
+  muscle = {1.04f, 1.48f, {-1.75f, 1.65f, 5.0f, 5.0f}, {3.0f, 2.01f, 1.04f}};
   GroupSettings& brain = s.group[size_t(Group::kBrain)];
-  brain = {1.82f, 0.51f, {3.0f, 0.58f, 1.99f}, {0.13f, 0.24f, 0.57f}};
+  brain = {1.82f, 0.51f, {3.0f, 0.58f, 1.99f, 1.99f}, {0.13f, 0.24f, 0.57f}};
   s.horizon = 0.65f;
   s.suspension = 2.0f;  // the brain smoothed at twice the car's softness
   s.bump_low_speed = 0.65f;

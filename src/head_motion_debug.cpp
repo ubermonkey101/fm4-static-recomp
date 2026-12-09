@@ -153,10 +153,11 @@ std::string Describe(const Settings& s) {
   }
   for (int g = 0; g < kGroupCount; ++g) {
     const GroupSettings& group = s.group[g];
-    text += fmt::format(" {} {:.2f}x slug {:.2f} side/up/fore={:.2f}/{:.2f}/{:.2f}"
+    text += fmt::format(" {} {:.2f}x slug {:.2f} side/up/fore/aft={:.2f}/{:.2f}/{:.2f}/{:.2f}"
                         " yaw/pitch/roll={:.2f}/{:.2f}/{:.2f}",
                         GroupName(Group(g)), group.strength, group.sluggishness,
                         group.translation[0], group.translation[1], group.translation[2],
+                        group.translation[3],
                         group.rotation[0], group.rotation[1], group.rotation[2]);
   }
   return text + fmt::format(" horizon={:.2f} suspension={:.2f} bumps low/high={:.2f}/{:.2f}",
@@ -734,7 +735,12 @@ class HeadMotionDialog final : public rex::ui::ImGuiDialog {
     ImGui::TextDisabled("Movement");
     Slider("Side", &g.translation[0], -3, 3, "Sideways head movement (negative turns it round)");
     Slider("Up / down", &g.translation[1], -3, 3, "Vertical head movement");
-    Slider("Fore / aft", &g.translation[2], -3, 3, "Forward and back head movement");
+    Slider("Fore", &g.translation[2], -3, 3,
+           "The head moving forward (braking)\n"
+           "Collisions and noise, which move it both ways, take the mean of fore and aft");
+    Slider("Aft", &g.translation[3], -3, 3,
+           "The head moving back (accelerating)\n"
+           "Collisions and noise, which move it both ways, take the mean of fore and aft");
     ImGui::TextDisabled("Rotation");
     Slider("Yaw", &g.rotation[0], -3, 3, "Head turning left and right (negative turns it round)");
     Slider("Pitch", &g.rotation[1], -3, 3, "Head nodding");

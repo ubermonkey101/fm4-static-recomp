@@ -109,9 +109,9 @@ TEST_CASE("Param scales by master, source and its group's strength and axes", "[
   GroupSettings& muscle = s.group[size_t(Group::kMuscle)];
   muscle.strength = 0.5f;
   muscle.rotation = {1, 0, -0.5f};  // yaw kept, pitch off, roll halved and turned round
-  muscle.translation = {2, 1, 1};
+  muscle.translation = {2, 1, 1, 1};
   GroupSettings& brain = s.group[size_t(Group::kBrain)];
-  brain.translation = {3, 1, 1};
+  brain.translation = {3, 1, 1, 1};
 
   const Layer r = Apply(roll, s);  // 2 x 1.5 x 0.5
   CHECK(r.param[0] == Approx(0.8f * 1.5f));
@@ -505,4 +505,55 @@ TEST_CASE("The old fixed suspension setting is not read as the new smoothing", "
   const auto saved = ParseViews("cockpit.suspension_smoothing = 0.4\n");
   REQUIRE(saved);
   CHECK((*saved)[size_t(View::kCockpit)].suspension == Approx(0.4f));
+}
+
+TEST_CASE("Fore and aft scale the head moving forward and back apart", "[head_motion]") {
+  // The game's cockpit layers 0 (accelerating: head back) and 2 (braking: head forward).
+  Layer accel = MakeLayer(kGsLongitudinal, kCarXyzOffset, 0, 1);
+  accel.curve_in = {0, 0.25f, 1, 0, 0};
+  accel.curve_out = {0, 0.55f, 1, 0, 0};
+  accel.param = {0, 0, -0.03f, 0};
+  Layer brake = MakeLayer(kGsLongitudinal, kCarXyzOffset, -1.5f, 0);
+  brake.curve_in = {-1.5f, -1, 0, 0, 0};
+  brake.curve_out = {-1.1f, -1, 0, 0, 0};
+  brake.param = {0, 0.005f, -0.03f, 0};
+  // Layer 14: a linear mapping of a collision both ways.
+  Layer hit = MakeLayer(kWorldCollision, kCarXyzOffset, -11.5f, 11);
+  hit.mapping = 0;
+  hit.param = {0, 0, 0.016f, 0};
+  Layer noise = RoadTexture();
+  noise.param = {0, 0, 0.01f, 0};
+  CHECK(ForeAftDirection(accel) == -1);
+  CHECK(ForeAftDirection(brake) == 1);
+  CHECK(ForeAftDirection(hit) == 0);
+  CHECK(ForeAftDirection(noise) == 0);
+  // A one-way curve whose clamp reaches past its first point is still one way.
+  Layer push = MakeLayer(kSpeedMph, kCarXyzOffset, -1, 240);
+  push.curve_in = {145, 190, 240, 0, 0};
+  push.curve_out = {0, 1, 3, 0, 0};
+  push.param = {0, 0, -0.4f, 0};
+  CHECK(ForeAftDirection(push) == -1);
+
+  Settings s;
+  s.group[size_t(Group::kMuscle)].translation = {1, 2, 3, 0.5f};
+  s.group[size_t(Group::kBrain)].translation = {1, 1, 3, 1};
+  CHECK(Apply(accel, s).param[2] == Approx(-0.03f * 0.5f));  // aft
+  CHECK(Apply(brake, s).param[2] == Approx(-0.03f * 3));     // fore
+  CHECK(Apply(brake, s).param[1] == Approx(0.005f * 2));     // up is not fore-aft
+  CHECK(Apply(hit, s).param[2] == Approx(0.016f * 2));       // both ways: the mean
+}
+
+TEST_CASE("A saved fore_aft sets both fore and aft", "[head_motion]") {
+  const auto views = ParseViews("hood.muscle_fore_aft = 2.5\ncockpit.brain_aft = 0.5\n");
+  REQUIRE(views);
+  const GroupSettings& hood = (*views)[size_t(View::kHood)].group[size_t(Group::kMuscle)];
+  CHECK(hood.translation[2] == Approx(2.5f));
+  CHECK(hood.translation[3] == Approx(2.5f));
+  const GroupSettings& brain = (*views)[size_t(View::kCockpit)].group[size_t(Group::kBrain)];
+  CHECK(brain.translation[2] == Approx(1.99f));
+  CHECK(brain.translation[3] == Approx(0.5f));
+  const std::string text = SerializeViews(*views);
+  CHECK(text.find("hood.muscle_fore = 2.500") != std::string::npos);
+  CHECK(text.find("hood.muscle_aft = 2.500") != std::string::npos);
+  CHECK(text.find("fore_aft") == std::string::npos);
 }

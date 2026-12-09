@@ -92,9 +92,13 @@ cockpit's settings" copies the cockpit's current settings into another view.
   cornering, body lean) and **Brain** (processed corrections to quick disturbances: surface bumps,
   road bumpiness, high-speed shake, slip, collisions) each have a strength, a sluggishness (the
   springs' response time: stiffness / sluggishness squared), their own movement axes (side, up,
-  fore-aft) and rotation axes (yaw, pitch, roll), and their sources, each of which can move to
+  fore: the head moving forward, aft: moving back) and rotation axes (yaw, pitch, roll), and their sources, each of which can move to
   the other group. By default the brain is quicker (0.75) and the muscles slower (1.4) than the
   camera file.
+- **Fore and aft** are split by which way each layer moves the head: param z (+ is forward) times
+  what its input mapping can give over its clamp range. Braking moves it forward, accelerating
+  back; layers that move it both ways (collisions, speed noise) take the mean of fore and aft. A
+  settings file's old `fore_aft` sets both.
 - **Horizon correction** (muscle): how much the view levels its pitch and roll to the world;
   100 % locks it to the horizon. It follows with the muscles' sluggishness. Every frame it reads
   the car body's attitude (above) and cancels that share of the car's pitch and roll plus the

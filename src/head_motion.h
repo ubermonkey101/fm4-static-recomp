@@ -90,6 +90,12 @@ bool IsImpulseOutput(uint32_t output);
 Source Classify(const Layer& layer);
 int CurvePoints(const Layer& layer);  // 3, 5, or 0 for a mapping without points
 
+// Which way a movement layer moves the head along fore-aft (+z is forward): +1 only forward, -1
+// only back, 0 both ways or not at all. From the sign of param z times what the layer's input
+// mapping can give over its clamp range (the curve held at its end points; a mapping without
+// points is the input itself). Noise layers move both ways.
+int ForeAftDirection(const Layer& layer);
+
 // The two ways a head reacts, each with its own movement and rotation. Muscle: large-scale
 // corrections, the head's mass shoved by sustained loads and held by the neck (acceleration,
 // braking, cornering, the body's lean): slow. Brain: processed corrections to quick disturbances
@@ -105,7 +111,10 @@ struct GroupSettings {
   // How slowly the group's springs follow: 1 = the camera file's, 2 = twice as slow (spring
   // stiffness / 4), 0.5 = twice as quick. Layers without a spring (noise) are not affected.
   float sluggishness = 1.0f;
-  std::array<float, 3> translation{1, 1, 1};  // side, up, fore-aft (negative turns it round)
+  // Side, up, fore (the head moving forward) and aft (moving back); negative turns it round.
+  // A layer that moves the head both ways along fore-aft (collisions, noise) takes the mean of
+  // fore and aft (ForeAftDirection).
+  std::array<float, 4> translation{1, 1, 1, 1};
   std::array<float, 3> rotation{1, 1, 1};     // yaw, pitch, roll
   bool operator==(const GroupSettings&) const = default;
 };
