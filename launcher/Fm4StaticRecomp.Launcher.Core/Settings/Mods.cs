@@ -86,6 +86,10 @@ public static class Mods
         new("head_motion", "HEAD MOTION",
             "The cockpit camera's motion as tuned in its section of the debug overlay (F3, a tab per view, saved).",
             "fm4_head_motion"),
+        new("look_around", "LOOK AROUND",
+            "The right stick turns the camera about its own pivot, as far as you push it, and never jumps to " +
+            "another view. In the cockpit the interior stays: stick down looks back through the car.",
+            "fm4_look_around"),
         new("hud_toggle", "HUD TOGGLE",
             "Lap time and position starts hidden while driving; the right stick's click (or F8) shows and hides it.",
             "fm4_hud_timers_toggle"),
