@@ -1,0 +1,142 @@
+# AI drivers as people: plan (2026-12-08)
+
+Builds on the AI reactions mod (`SPIKE-ai-emotes.md`). The goal is drivers with personalities
+and memories that race like people: nerves, racecraft, rivalries that last between races, and a
+reputation for the player.
+
+## What the game lets us change (measured, see SPIKE-ai-emotes.md)
+
+| Lever | Works? |
+|-------|--------|
+| Pace down (braking and cornering skill x0.7 to x0.85) | Yes: about -5%; past that it looks broken |
+| Pace up (skill above 1) | No effect |
+| Aggression 0 to 1 (re-blended through `sub_82A91C08`) | Yes |
+| Room to other cars (clearance, metres) | Yes, subtle |
+| The game's catch-up boost | No effect with the AI ahead of the player; untested behind |
+| Steering, racing line, running wide | Not found |
+
+So a few features need a research spike first (R1 to R3 below). Until a spike passes, its
+feature ships in the form the working levers allow, and this plan says so.
+
+## Phase A: drivers as people
+
+- **A1 Personalities.** Each driver gets a fixed temperament from a hash of their name, so the
+  same driver is the same person in every race:
+  - hothead
+  - gentleman
+  - rookie
+  - veteran
+  - sulker
+
+  The temperament sets:
+  - how fast a grudge builds and fades
+  - respect
+  - confidence (nerve)
+  - how long moods last
+  - when they get fired up
+  - their own phrase lists
+- **A2 Racing incidents.** A contact where no one is to blame gets "Racing incident" and builds
+  no grudge.
+- **A3 Grudges fade and flare.** A grudge fades with time. When that driver is near the player
+  again, it can flare back into a mood.
+- **A4 Rivalries that last.** Each driver's grudge and respect are saved by name, along with
+  wins and losses against the player. The file is `ai-drivers.txt` in `fm4_config_root`, or the
+  log folder. It is plain text, so no new library is needed.
+  - At the start, a rival says "You again."
+  - A rival the player beat comes back better next race. That needs a speed lever (R1); until
+    then they come back with aggression 1 and less room.
+- **A5 Reputation and its UI.** One score from -100 (dirty) to +100 (clean), saved between races.
+  - It goes up for clean passes, give-backs and fair fights.
+  - It goes down for rams and dirty passes.
+  - Racing incidents do not change it.
+  - The UI is a small meter with a CLEAN / FAIR / ROUGH / DIRTY label. It shows at the start and
+    whenever the score changes.
+
+## Phase B: pressure, nerves, fatigue
+
+- **B1 Proximity.** For the player and every AI pair, track who is close behind or alongside and
+  for how long.
+- **B2 Player skill.** Estimate how strong the player is from their pace against the field.
+- **B3 Nerves.** Pressure makes each driver roll a reaction. The roll is weighted by temperament
+  and confidence, the player's skill, and the pursuer's reputation:
+  - **Focus:** a short speed burst. Needs R1; until then aggression 1.
+  - **Fear:** prone to mistakes. Pace dips work now; running wide needs R2.
+  - **Nothing.**
+  - **Back down:** pace down, more room, lets the player through. Works now.
+
+  Each reaction shows a bubble over the car.
+- **B4 Lock in when behind.** A driver chasing a car ahead may lock in for a burst (R1).
+- **B5 Fatigue.** It builds with race time, pressure and incidents, and it lowers nerve. A very
+  tired driver makes mistakes: running off the road needs R2, and hitting others uses
+  aggression 1 with no room, which works now.
+
+## Phase C: racecraft
+
+- **C1 Give-back rule.** If the player gains a place by contact and lets that car back by within
+  10 s, the grudge clears ("Thanks, respect."). Otherwise it escalates.
+- **C2 Blue flags.** When the player laps a car, a polite driver backs down ("Go ahead"). A
+  grumpy one holds the line with aggression 1 and no room ("Make me.").
+- **C3 Pack mentality.** A low reputation makes drivers near the player race harder; a high one
+  gives room.
+- **C4 Defending.** A driver being chased hard defends. It is weighted by personality, mood and
+  the pursuer's reputation.
+  - Before R3: aggression 1 and less room.
+  - After R3: moves across to block.
+  - The player is told when they are the one being defended against.
+
+## Phase D: a living field
+
+- **D1 AI vs AI rivalries.** Contacts and passes between AI cars build grudges between them.
+  Only big moments reach the screen (a hard hit, a payback pass), through a stricter gate.
+- **D2 Radio chatter.** Now and then a driver says something in character: tyres, fuel, the gap.
+  It has the lowest priority, at most one line every 45 s.
+- **D3 Body language.** Gestures over the cars: a thumbs up after a long fair fight, a glare
+  after a block.
+
+## Research spikes
+
+Run with scripted races. Each passes or fails on a measured number.
+
+- **R1 Speed up a car that is behind.** Try:
+  - the catch-up boost with the AI behind the player
+  - skill minimums raised to the maximums
+  - torque scale with a re-blend
+  - CPassingDriver fields
+
+  Pass: +3% pace or better.
+- **R2 Make a driver run wide.** Try a short, extreme drop in cornering and braking skill. Pass:
+  the car leaves the track and comes back without looking broken.
+- **R3 Steer the line.** Find the AI's lateral target or line offset, starting near the passing
+  values at CPassingDriver +0x2CC. Pass: a car moves across to cover a side on command.
+
+## Order
+
+1. A1, A2, A3
+2. A4, A5
+3. B1, B2, B3 (back down and pace dips)
+4. C1, C2, C3
+5. D1, D2, D3
+6. R1, then lock in, focus, rival improvements and fired up
+7. R2, then fear and fatigue mistakes
+8. R3, then blocking
+
+Each step:
+- Logic goes in plain classes with unit tests, and the glue stays thin.
+- Full build, then a scripted race, then a commit.
+- Hardware checkpoints come after A, after B, after C and D, and after each spike.
+
+Driving changes stay behind `fm4_ai_reactions_behaviour`. Personalities, words and reputation
+come with `fm4_ai_reactions`.
+
+## Decisions needed
+
+- **New emoji** mean downloading more Twemoji PNGs (CC-BY 4.0, like the current 13). Candidates:
+  - 🤷 racing incident
+  - 😰 fear
+  - 🙏 thanks / give-back
+  - 🛡️ defending
+  - 📻 radio
+  - 😎 focus
+  - 🤝 fair fight
+
+  Until then, existing emoji stand in.
