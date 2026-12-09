@@ -142,6 +142,63 @@ source and licence as the first 13:
 - 😎 focus
 - 🤝 fair fight
 
+## Phase E: the second wish list (2026-12-08, waiting for approval)
+
+From the first play on the launcher build. Steps in order; each ends built, tested and installed.
+
+**E0 Frame rate.** Install 63c5fe8 (the searches now cost about 0.4 ms a frame, not 3-8 ms) and
+check that fps holds the GRAPHICS page's rate (75, fifo). The cap code and the SDK runtime are
+the same as the launcher's own build, so the searches are the likely cause, not the cap. If it
+still misses, measure the AI tick's time per frame and log it.
+
+**E1 End at the finish.** Reactions, bubbles, radio and the debug view stop the moment the race
+ends, not when the cars stop. Finish signal: the results screen's creation, through the HUD mod's
+screen hook (Fm4UiCreateScreen); fall back to the player's speed dropping after the last lap.
+The feed is cleared and nothing new is queued until the next race starts.
+
+**E2 Where reactions show.**
+- Aimed at the player: in colour, above the driver who sends it whenever that car is on screen,
+  in the feed when it is not. Every in-world bubble carries the driver's name.
+- Between AI drivers: greyscale and about two thirds of the size, never in colour.
+- Rivals: at most 2 a race, marked above their car the whole race (a small 3D tag that scales with
+  distance).
+
+**E3 Words.** A variety pass over every category, for each temperament, so no line repeats within
+a race where the pool allows:
+- Extra-professional drivers (veterans, gentlemen at high confidence): dry, over-formal, funny.
+- Extra-amateur drivers (rookies at low confidence): flustered, over-excited, funny.
+- Rivals: stronger words than anyone else.
+- Radio: more topics (weather, the car, the team, the fans, the gap, strategy, banter) and more
+  lines per topic.
+- New categories below (shake it off, coming for you, letting you by) each get their own pool.
+
+**E4 Behaviour (no steering needed).**
+- *Stress*: one 0-1 level per driver from being pressed, contact, near misses and fatigue, fading
+  over time. Nerves then follow it: **focus** when stress falls from moderate or high to low (the
+  bug: nothing makes calm drivers focus now).
+- *Shake it off*: at moderate stress or higher, after a random 20-60 s, a driver shakes it off:
+  stress drops by about two thirds and a small boost follows (torque x1.15 for 8 s). Its own lines.
+- *Coming for you*: a driver behind the player with clear road between them (no car in the gap,
+  gap of 1.5 s or more) pushes: torque boost (x1.3 for 10 s, rivals x1.6). Its own lines.
+- *Rubber band, stronger*: with the player in the top 3, the cars behind get a torque boost that
+  grows with their gap to the player (up to x1.8). With the player outside the top 3, the cars
+  ahead of the player ease off by gap (pace down to x0.90). Off for rivals' slowing.
+- *Rivals magnified*: their nerve, mood and racecraft changes are 1.5 times as strong.
+- *Braver blocking (without steering)*: defend chance up for confident drivers (+0.2 at confidence
+  0.8 and up), lasting longer.
+
+**E5 Emoji.** Download the whole Twemoji set (jdecked/twemoji v17.0.3, CC-BY 4.0, already credited
+in THIRD_PARTY_NOTICES.md), keep its 72x72 PNGs in assets/twemoji-all (outside the build), and
+build in a larger chosen set (about 150) used across every category and temperament.
+
+**R3 then E6 Steering.** A research spike first (R3: find the AI's lateral target or line offset,
+starting near the CPassingDriver at +0x48). If it passes:
+- Blocking: a brave driver moves off the racing line, more sharply when the car behind can get
+  through; the chance rises with confidence.
+- Letting the player by: a very scared driver with the player close behind may move to the
+  outside and lift to let them through.
+If R3 fails, stop and report: blocking stays aggression-only, and letting by stays a slow-down.
+
 ## Progress
 
 - **A1 to A3 done (2026-12-08).**
