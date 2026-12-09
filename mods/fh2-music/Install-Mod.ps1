@@ -1,14 +1,13 @@
 # Copyright (c) 2026, i2kiselev
 # BSD 3-Clause License: see LICENSE in the repository root.
 # Copies the radio music of your own Forza Horizon 2 disc into an FM4 Static Recomp launcher install
-# and sets the launcher's CUSTOM SOUNDTRACK folders to it.
+# and sets the launcher's RACE MUSIC FOLDER to it. The menus keep FM4's own music.
 #   powershell -NoProfile -ExecutionPolicy Bypass -File Install-Mod.ps1 -Source "<FH2 disc folder or image>" -LauncherFolder "D:\FM4"
 [CmdletBinding()]
 param(
     [Parameter(Mandatory)] [string]$Source,
     [string]$LauncherFolder,
     [string]$Destination,
-    [switch]$RaceOnly,
     [switch]$NoLauncherSettings
 )
 
@@ -52,9 +51,9 @@ if (Test-Path -LiteralPath $state) {
 [void](New-Item -ItemType Directory -Force -Path $Destination)
 
 $files = Open-Fh2Disc $Source
-Write-ModLog "Copying $($Manifest.songs.Count) songs (about 410 MB) ..."
+Write-ModLog 'Copying the 64 radio songs (about 300 MB) ...'
 try {
-    $records = Export-Fh2Music $files $Destination -Check
+    $records = Export-Fh2Music $files $Destination -Check -Only race
 } catch {
     Write-ModLog "Failed: $($_.Exception.Message)"
     foreach ($folder in 'menu', 'race') {
@@ -66,7 +65,6 @@ try {
 Write-ModLog "All $($records.Count) songs match the manifest."
 
 # The settings from before the first install are what an uninstall puts back.
-$menuFolder = Join-Path $Destination 'menu'
 $raceFolder = Join-Path $Destination 'race'
 $record = [ordered]@{
     mod_version = $Manifest.mod_version
@@ -74,13 +72,12 @@ $record = [ordered]@{
     launcher = $launcher
     destination = $Destination
     settings_changed = (-not $NoLauncherSettings)
-    menu_changed = (-not $NoLauncherSettings -and -not $RaceOnly)
-    previous_menu_line = if ($previous) { $previous.previous_menu_line } else { Get-TomlLine $settings 'menu_music_folder' }
+    menu_changed = $false
+    previous_menu_line = $null
     previous_race_line = if ($previous) { $previous.previous_race_line } else { Get-TomlLine $settings 'race_music_folder' }
     files = @($records | ForEach-Object { $_.file })
 }
 if ($previous -and -not $previous.settings_changed) {
-    $record.previous_menu_line = Get-TomlLine $settings 'menu_music_folder'
     $record.previous_race_line = Get-TomlLine $settings 'race_music_folder'
 }
 $utf8 = New-Object Text.UTF8Encoding $false
@@ -91,17 +88,18 @@ if ($NoLauncherSettings) {
 } else {
     Set-TomlString $settings 'race_music_folder' $raceFolder
     Write-ModLog "RACE MUSIC FOLDER: $raceFolder"
-    if ($RaceOnly) {
-        if ($previous -and $previous.menu_changed) { Set-TomlLine $settings 'menu_music_folder' $previous.previous_menu_line }
-        Write-ModLog 'MENU MUSIC FOLDER left as it was (-RaceOnly).'
-    } else {
-        Set-TomlString $settings 'menu_music_folder' $menuFolder
-        Write-ModLog "MENU MUSIC FOLDER: $menuFolder"
+    # Version 1.0.0 also set the menu folder; it goes back to what it was before that install.
+    $menuLine = Get-TomlLine $settings 'menu_music_folder'
+    $ourMenu = (Join-Path $Destination 'menu') -replace '\\', '\\'
+    if ($previous -and $previous.menu_changed -and $menuLine -and $menuLine.Contains($ourMenu)) {
+        Set-TomlLine $settings 'menu_music_folder' $previous.previous_menu_line
+        Write-ModLog 'Menu music folder put back to what it was before the first install.'
     }
 }
 
 Write-ModLog ''
 Write-ModLog 'Installed. Start the launcher and press PLAY.'
 Write-ModLog '  Racing: the three FH2 radio stations (Horizon Pulse, Horizon Bass Arena, Horizon XS), 64 songs, shuffled.'
-if (-not $RaceOnly) { Write-ModLog '  Menus: the 19 mixes FH2 plays at the festival (pre-race, Autoshow, workshop), shuffled.' }
+Write-ModLog '  Menus: FM4''s own music, as before.'
+Write-ModLog '  SETTINGS -> CUSTOM SOUNDTRACK -> RACE MUSIC: REPLACE ORIGINAL (default) or ADD TO ORIGINAL mixes FH2 with FM4''s songs.'
 Write-ModLog "  The game's log (data\logs\runtime.log) names each song it picks: 'Custom race music selected'."

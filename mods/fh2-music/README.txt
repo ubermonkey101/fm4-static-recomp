@@ -13,15 +13,18 @@ RadioSystem.xml gives. Your disc is only read. It is never changed.
 What you get
 - RACE MUSIC: the three FH2 radio stations, 64 songs, one folder per station:
     Horizon Pulse (22), Horizon Bass Arena (22), Horizon XS (20).
-- MENU MUSIC: the 19 mixes FH2 plays around the festival (pre-race, Autoshow, workshop).
-  These are FH2's own edits of radio songs, and they differ from the radio versions.
+- The menus keep FM4's own music.
+- In the launcher, SETTINGS -> CUSTOM SOUNDTRACK -> RACE MUSIC chooses how the songs play:
+    REPLACE ORIGINAL (the default): races play only the FH2 radio.
+    ADD TO ORIGINAL: each new race song comes from FH2 or from FM4's own soundtrack, half and half.
 - FM4 shuffles each set and controls the fades and volume as it does for its own soundtrack.
   The MUSIC ON CRASH option applies to these songs too.
   MUSIC FILTER does not apply, because FM4 never filters custom music.
 - Not included: the DJs and station jingles, because FM4 cannot place them between songs.
 
-The songs go to <launcher folder>\data\music\fh2 (about 410 MB). The installer also sets
-SETTINGS -> CUSTOM SOUNDTRACK -> MENU MUSIC FOLDER and RACE MUSIC FOLDER to point there.
+The songs go to <launcher folder>\data\music\fh2 (about 300 MB). The installer also sets
+SETTINGS -> CUSTOM SOUNDTRACK -> RACE MUSIC FOLDER to point there. Reinstalling over version
+1.0.0 deletes its menu songs and puts your menu music setting back as it was.
 
 Your FH2 disc
 Give one of the following with -Source:
@@ -37,7 +40,6 @@ Install
    powershell -NoProfile -ExecutionPolicy Bypass -File "<this folder>\Install-Mod.ps1" -Source "<your FH2 disc folder or image>" -LauncherFolder "D:\FM4"
 
    Options:
-     -RaceOnly            Change the race music only, and keep your menu music setting.
      -NoLauncherSettings  Only copy the songs, then choose the folders yourself in the launcher.
      -Destination "<folder>"  Put the songs in another empty folder.
 3. Start the launcher and press PLAY.
@@ -46,13 +48,13 @@ Uninstall
 
    powershell -NoProfile -ExecutionPolicy Bypass -File "<this folder>\Uninstall-Mod.ps1" -LauncherFolder "D:\FM4"
 
-This deletes the copied songs and puts both music folder settings back as they were before the
+This deletes the copied songs and puts the race music folder setting back as it was before the
 install. If you changed a folder setting yourself since the install, it is left alone. Choosing
 ORIGINAL MUSIC in the launcher also turns the mod off without deleting anything.
 
 Logs
 - data\logs\fh2-music.log: what the installer did.
-- data\logs\runtime.log: the game's log. Lines starting "Custom race music" or "Custom menu music"
-  name each song as it is chosen.
+- data\logs\runtime.log: the game's log. Lines starting "Custom race music" name each song as it
+  is chosen. With ADD TO ORIGINAL, "next song from" says whether FH2 or FM4 plays next.
 
 maintainer\Update-Manifest.ps1 regenerates manifest.json from a disc. Players never need it.

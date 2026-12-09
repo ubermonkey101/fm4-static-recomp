@@ -20,6 +20,9 @@ REXCVAR_DEFINE_STRING(fm4_menu_music_folder, "", "Forza Motorsport 4",
                       "Shuffled menu MP3/WAV folder; empty uses the original soundtrack (restart required)");
 REXCVAR_DEFINE_STRING(fm4_race_music_folder, "", "Forza Motorsport 4",
                       "Shuffled race MP3/WAV folder; empty uses the original soundtrack (restart required)");
+REXCVAR_DEFINE_STRING(fm4_custom_music_mode, "replace", "Forza Motorsport 4",
+                      "replace: only the custom folders play; add: each song is picked from the custom folder "
+                      "or the original soundtrack, half and half (restart required)");
 
 namespace fm4_static_recomp {
 namespace {
@@ -49,8 +52,36 @@ MusicState g_state;
 std::array<Playlist, 2> g_playlists;
 std::array<Voice, 4> g_voices;
 std::mt19937 g_random;
+bool g_add_mode = false;
+
+// In add mode each song (a stream generation) is the custom folder's or the game's own.
+struct SongChoice {
+  bool made = false;
+  bool custom = false;
+  uint32_t stream = 0;
+  uint64_t generation = 0;
+};
+std::array<SongChoice, 4> g_choices;
 
 size_t PlaylistForSlot(size_t slot) { return slot == 0 || slot == 3 ? 0 : 1; }
+
+bool SlotUsesCustomLocked(size_t slot) {
+  const size_t domain = PlaylistForSlot(slot);
+  if (!g_replacing[domain].load(std::memory_order_acquire)) return false;
+  if (!g_add_mode) return true;
+  const auto& stream = g_state.Stream(slot);
+  auto& choice = g_choices[slot];
+  if (!stream.object) return choice.made && choice.custom;
+  if (!choice.made || choice.stream != stream.object || choice.generation != g_state.Generation(slot)) {
+    choice.made = true;
+    choice.stream = stream.object;
+    choice.generation = g_state.Generation(slot);
+    choice.custom = std::bernoulli_distribution(0.5)(g_random);
+    REXLOG_INFO("Custom {} music (add mode): next song from {}", domain == 0 ? "menu" : "race",
+                choice.custom ? "the custom folder" : "the original soundtrack");
+  }
+  return choice.custom;
+}
 
 // Keeps the player: destroying one joins its decoding thread and closes its audio stream on
 // the game thread that reports the change.
@@ -88,6 +119,11 @@ void StartVoice(Voice& voice, size_t domain) {
 void InitializeCustomMusic() {
   const std::lock_guard lock(g_music_mutex);
   g_random.seed(std::random_device{}());
+  const std::string mode = REXCVAR_GET(fm4_custom_music_mode);
+  g_add_mode = mode == "add";
+  if (!g_add_mode && mode != "replace") {
+    REXLOG_WARN("Custom music: unknown mode '{}'; replacing the original soundtrack", mode);
+  }
   const std::array<std::string, 2> folders{REXCVAR_GET(fm4_menu_music_folder),
                                           REXCVAR_GET(fm4_race_music_folder)};
   for (size_t i = 0; i < folders.size(); ++i) {
@@ -100,8 +136,9 @@ void InitializeCustomMusic() {
       continue;
     }
     playlist.next = playlist.tracks.size();
-    REXLOG_INFO("Custom {} music: {} tracks from {}", i == 0 ? "menu" : "race",
-                playlist.tracks.size(), folders[i]);
+    REXLOG_INFO("Custom {} music: {} tracks from {}, {}", i == 0 ? "menu" : "race",
+                playlist.tracks.size(), folders[i],
+                g_add_mode ? "added to the original soundtrack" : "replacing the original soundtrack");
     g_replacing[i].store(true, std::memory_order_release);
     g_music_enabled.store(true, std::memory_order_release);
   }
@@ -109,7 +146,10 @@ void InitializeCustomMusic() {
 
 bool CustomMusicEnabled() { return g_music_enabled.load(std::memory_order_acquire); }
 bool ReplacesMusicSlot(size_t slot) {
-  return g_replacing[PlaylistForSlot(slot)].load(std::memory_order_acquire);
+  if (!g_replacing[PlaylistForSlot(slot)].load(std::memory_order_acquire)) return false;
+  if (!g_add_mode) return true;
+  const std::lock_guard lock(g_music_mutex);
+  return SlotUsesCustomLocked(slot);
 }
 
 void ObserveMusicStreams(uint32_t manager, const std::array<MusicStream, 4>& streams) {
@@ -118,13 +158,15 @@ void ObserveMusicStreams(uint32_t manager, const std::array<MusicStream, 4>& str
     g_manager = manager;
     g_state.SetStreams({});
     for (auto& voice : g_voices) ResetVoice(voice);
+    g_choices = {};
   }
   g_state.SetStreams(streams);
 }
 
 bool CustomMusicPlaying(size_t slot, uint32_t stream, bool& playing) {
-  if (!ReplacesMusicSlot(slot)) return false;
+  if (!g_replacing[PlaylistForSlot(slot)].load(std::memory_order_acquire)) return false;
   const std::lock_guard lock(g_music_mutex);
+  if (!SlotUsesCustomLocked(slot)) return false;
   const auto& voice = g_voices[slot];
   if (!voice.active || voice.stream != stream) return false;
   if (!voice.started) {
@@ -158,7 +200,7 @@ void UpdateCustomMusic() {
     auto& voice = g_voices[slot];
     const auto& stream = g_state.Stream(slot);
     const size_t domain = PlaylistForSlot(slot);
-    if (!ReplacesMusicSlot(slot) || !stream.object) {
+    if (!stream.object || !SlotUsesCustomLocked(slot)) {
       ResetVoice(voice);
       continue;
     }
@@ -205,6 +247,7 @@ void ShutdownCustomMusic() {
   for (auto& replacing : g_replacing) replacing.store(false, std::memory_order_release);
   const std::lock_guard lock(g_music_mutex);
   for (auto& voice : g_voices) voice = {};
+  g_choices = {};
 }
 
 }

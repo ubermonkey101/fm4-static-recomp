@@ -350,9 +350,10 @@ function Get-SafeFileName([string]$Name) {
     $clean.Trim().TrimEnd('.')
 }
 
-# Writes every song the manifest lists under $Destination (race\<station>, menu\<area>) and
-# returns one record per file. With -Check, each file's SHA-256 must match the manifest.
-function Export-Fh2Music($Files, [string]$Destination, [switch]$Check) {
+# Writes the songs the manifest lists under $Destination (race\<station>, menu\<area>) and
+# returns one record per file. -Only keeps the songs of one top folder (race or menu).
+# With -Check, each file's SHA-256 must match the manifest.
+function Export-Fh2Music($Files, [string]$Destination, [switch]$Check, [string]$Only) {
     $bank = $Files['media/audio/radio/Radio_Music.fsb']
     $sounds = [Fh2Music.Fsb4]::Read($bank)
     $names = @([Text.Encoding]::ASCII.GetString([Fh2Music.Disc]::ReadAll($Files['media/audio/radio/Radio_Music.lst'])) -split "`r?`n" |
@@ -360,9 +361,10 @@ function Export-Fh2Music($Files, [string]$Destination, [switch]$Check) {
     if ($names.Count -ne $sounds.Count) { throw "Radio_Music.lst names $($names.Count) sounds; the bank holds $($sounds.Count)." }
     $playlist = Read-Fh2Playlist ([Fh2Music.Disc]::ReadAll($Files['media/audio/radio/RadioSystem.xml']))
 
+    $songs = @($Manifest.songs | Where-Object { -not $Only -or $_.folder.StartsWith("$Only\") })
     $records = New-Object Collections.Generic.List[object]
     $written = 0
-    foreach ($song in $Manifest.songs) {
+    foreach ($song in $songs) {
         $sound = $sounds[$song.index]
         $fmodName = $names[$song.index]
         if (-not $fmodName.StartsWith($sound.Name)) { throw "Sound $($song.index) is $($sound.Name), not $fmodName." }
@@ -387,7 +389,7 @@ function Export-Fh2Music($Files, [string]$Destination, [switch]$Check) {
             throw "$path came out different from the manifest (SHA-256 $sha). Send the log."
         }
         $written++
-        Write-ModLog ("  {0,2}/{1}  {2}\{3}.mp3" -f $written, $Manifest.songs.Count, $song.folder, $fileName)
+        Write-ModLog ("  {0,2}/{1}  {2}\{3}.mp3" -f $written, $songs.Count, $song.folder, $fileName)
         $records.Add([pscustomobject]@{
             index = $song.index; fmod_name = $fmodName; folder = $song.folder; album = $song.album
             track = $song.track; suffix = $song.suffix; file = "$($song.folder)\$fileName.mp3"
