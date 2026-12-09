@@ -252,8 +252,10 @@ font. Grid contacts before the start no longer count.
 
 Known gaps and follow-ups:
 - ~~Drivers are labelled by race position, not name~~: done 2026-12-08, see "Driver names".
-- ImGui's built-in font is small and pixelated at 720p; the game's own fonts (as the host UI
-  draws them) would look better.
+- ~~ImGui's built-in font is small and pixelated at 720p~~: done 2026-12-08. The feed now uses
+  the game's own fonts from the disc's `Media/UI/Fonts.zip`, the way the host UI does: the
+  name in Swiss 721 Bold Condensed, the words in Swiss 721 Medium. If they cannot be read it
+  falls back to ImGui's font and logs why. The testing markers still use ImGui's font.
 - No off-track (grass/gravel) reactions; the off-track field is still not found.
 - Rewinds and post-race laps are not special-cased.
 

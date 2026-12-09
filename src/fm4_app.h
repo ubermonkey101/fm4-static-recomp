@@ -268,7 +268,9 @@ class Fm4App final : public rex::ReXApp {
             reactions_overlay_.reset();
           } else if (!reactions_overlay_ && imgui_drawer()) {
             reactions_overlay_ =
-                fm4_static_recomp::aireactions::CreateOverlay(imgui_drawer(), immediate_drawer());
+                fm4_static_recomp::aireactions::CreateOverlay(
+                imgui_drawer(), immediate_drawer(),
+                game_data_root() / "Media" / "UI" / "Fonts.zip");
           }
         });
       }

@@ -3,6 +3,7 @@
 #pragma once
 
 #include <cstdint>
+#include <filesystem>
 #include <functional>
 #include <memory>
 #include <vector>
@@ -53,7 +54,10 @@ struct FloatingEmote {
   float scale = 1.0f;
 };
 std::vector<FloatingEmote> FloatingEmotes();
+// `fonts_zip` is the disc's Media/UI/Fonts.zip: the feed is written in the game's own fonts,
+// or in ImGui's if they cannot be read.
 std::unique_ptr<rex::ui::ImGuiDialog> CreateOverlay(rex::ui::ImGuiDrawer* imgui_drawer,
-                                                    rex::ui::ImmediateDrawer* immediate_drawer);
+                                                    rex::ui::ImmediateDrawer* immediate_drawer,
+                                                    const std::filesystem::path& fonts_zip);
 
 }  // namespace fm4_static_recomp::aireactions
