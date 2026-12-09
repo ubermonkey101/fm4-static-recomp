@@ -454,6 +454,20 @@ a second on the grid. In a test race all 11 AI cars were named before the start
 The spike's `LogDriverNames` and `LogCarNames` (run with `fm4_ai_spike_log`) log what this was
 found from.
 
+## Varied words and fewer lines on screen (2026-12-08)
+
+Each kind of reply has 4 to 6 ways of saying it (`kSorry`, `kSeeYa`, ... in
+`src/ai_reactions_logic.cpp`). One is picked at random, never the same one twice in a row. The
+emoji and the meaning stay the same.
+
+Not every reply is shown now (`ShowGate`). Every reply still counts: it is logged and still
+sets moods. For 8 s after a reply is shown (`fm4_ai_reactions_quiet_seconds`), the next one is
+shown with a 35% chance (`fm4_ai_reactions_repeat_chance`). With two shown in that time the
+chance is 35% squared (about 12%), and so on. The replies that matter most are always shown:
+the AI hitting you hard, a hard ram, a third strike and a dirty pass. A hidden reply's log line
+ends `(not shown, chance 0.35)`. A test race showed "Later!", then hid "Coming through!" 0.8 s
+later. 24 unit tests pass.
+
 ## Spike cvars (diagnostics only)
 
 | Cvar | Default | Use |

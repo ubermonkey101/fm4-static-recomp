@@ -38,11 +38,45 @@ float Length(const Vec3& a) { return std::sqrt(Dot(a, a)); }
 
 float Distance(const CarState& a, const CarState& b) { return Length(Sub(a.position, b.position)); }
 
-// One of `texts`, a different one each time a car replies.
-template <size_t N>
-std::string Pick(const std::array<std::string_view, N>& texts, uint32_t turn) {
-  return std::string(texts[turn % N]);
-}
+uint32_t Seed(uint32_t seed) { return seed ? seed : std::random_device{}(); }
+
+// What the drivers say: several ways of saying each thing, one picked at random.
+constexpr std::string_view kSorry[] = {
+    "Sorry, my bad!", "My fault, sorry!", "Whoops, that was me.", "Sorry! Misjudged that.",
+    "Apologies!", "Ugh, sorry about that."};
+constexpr std::string_view kOops[] = {
+    "Oops!", "Didn't see you there.", "Sorry, tight squeeze.", "My bad.", "Whoops, close one.",
+    "Just a tap, sorry!"};
+constexpr std::string_view kEasy[] = {
+    "Easy there...", "Hey!", "Careful!", "Bit close...", "Give me some room.", "Eyes up!"};
+constexpr std::string_view kHard[] = {
+    "Seriously?!", "What was that?!", "Are you kidding me?!", "You call that racing?!",
+    "Unbelievable!", "That was on purpose!"};
+constexpr std::string_view kCounted[] = {  // {} is how many times
+    "That's {} times now!", "{} times?! Really?!", "Hit number {}. I'm counting.",
+    "That's {} now. Enough!"};
+constexpr std::string_view kAgain[] = {
+    "Again?!", "Not again!", "You again?!", "Seriously, again?", "Stop doing that!"};
+constexpr std::string_view kWatch[] = {
+    "Watch it!", "Mind the paint!", "Watch the mirrors!", "Do you mind?", "Back off!",
+    "Easy on the bumper!"};
+constexpr std::string_view kDirty[] = {
+    "Dirty pass!", "That's not racing!", "Cheap move!", "You punted me!", "Bump and run, huh?",
+    "Stewards?!"};
+constexpr std::string_view kGrudgePass[] = {
+    "I'll get you back.", "This isn't over.", "I'll remember that.", "See you next corner...",
+    "Enjoy it while it lasts."};
+constexpr std::string_view kClean[] = {
+    "Nice move.", "Well driven.", "Clean pass, respect.", "Good one!", "Fair play.",
+    "Didn't see that coming!"};
+constexpr std::string_view kPayback[] = {
+    "Payback!", "How'd you like that?", "Told you I'd be back!", "Now we're even.",
+    "Remember me?"};
+constexpr std::string_view kSeeYa[] = {
+    "See ya!", "Coming through!", "Bye bye!", "Later!", "Catch me if you can!"};
+constexpr std::string_view kLaugh[] = {
+    "Ouch!", "Nice wall.", "That'll buff out.", "Walls aren't brakes!", "Hope that's a rental.",
+    "Need a map?"};
 
 }  // namespace
 
@@ -208,6 +242,22 @@ int Director::Severity(const Contact& contact) const {
   return std::max(by_speed, by_impact);
 }
 
+Director::Director(Options options) : options_(options), random_(Seed(options.seed)) {}
+
+std::string Director::Pick(std::span<const std::string_view> texts) {
+  if (texts.empty()) {
+    return {};
+  }
+  const auto last = last_pick_.find(texts.data());
+  size_t pick = std::uniform_int_distribution<size_t>(0, texts.size() - 1)(random_);
+  if (last != last_pick_.end() && texts.size() > 1 && pick == last->second) {
+    pick = (pick + 1 + std::uniform_int_distribution<size_t>(0, texts.size() - 2)(random_)) %
+           texts.size();
+  }
+  last_pick_[texts.data()] = pick;
+  return std::string(texts[pick]);
+}
+
 std::optional<Reaction> Director::Reply(double time, int car, const RaceOrder& order, Cause cause,
                                         Emoji emoji, std::string text, std::string why,
                                         bool priority) {
@@ -225,6 +275,7 @@ std::optional<Reaction> Director::Reply(double time, int car, const RaceOrder& o
   reaction.car = car;
   reaction.position = order.Position(size_t(car));
   reaction.cause = cause;
+  reaction.priority = priority;
   reaction.grudge = memory.grudge;
   reaction.emoji = emoji;
   reaction.text = std::move(text);
@@ -256,10 +307,7 @@ std::optional<Reaction> Director::OnContact(const Contact& contact, const RaceOr
     if (nearest < 0) {
       return std::nullopt;
     }
-    static constexpr std::array<std::string_view, 3> kLaugh = {"Ouch!", "Nice wall.",
-                                                               "That'll buff out."};
-    auto reply = Reply(time, nearest, order, Cause::kWallLaugh, Emoji::kJoy,
-                       Pick(kLaugh, cars_[nearest].replies),
+    auto reply = Reply(time, nearest, order, Cause::kWallLaugh, Emoji::kJoy, Pick(kLaugh),
                        std::format("player hit a wall, peak {:.1f}, {:.0f} m away",
                                    contact.peak_intensity, nearest_distance));
     if (reply) {
@@ -279,21 +327,19 @@ std::optional<Reaction> Director::OnContact(const Contact& contact, const RaceOr
                   contact.peak_intensity, contact.end - contact.start);
   if (contact.aggressor == ai) {
     if (severity == 2) {
-      return Reply(time, ai, order, Cause::kAiHitPlayer, Emoji::kCollision, "Sorry, my bad!",
+      return Reply(time, ai, order, Cause::kAiHitPlayer, Emoji::kCollision, Pick(kSorry),
                    "AI hit the player, " + detail, true);
     }
-    static constexpr std::array<std::string_view, 2> kOops = {"Oops!", "Didn't see you there."};
     return Reply(time, ai, order, Cause::kAiTouchedPlayer,
                  memory.replies % 2 ? Emoji::kSweatSmile : Emoji::kGrimacing,
-                 Pick(kOops, memory.replies), "AI touched the player, " + detail);
+                 Pick(kOops), "AI touched the player, " + detail);
   }
   if (contact.aggressor != 0 || severity == 0) {
     // A brush, or no one to blame.
     if (severity == 0 && contact.closing_speed < 0.5f && contact.aggressor != 0) {
       return std::nullopt;
     }
-    static constexpr std::array<std::string_view, 2> kEasy = {"Easy there...", "Hey!"};
-    return Reply(time, ai, order, Cause::kContact, Emoji::kUnamused, Pick(kEasy, memory.replies),
+    return Reply(time, ai, order, Cause::kContact, Emoji::kUnamused, Pick(kEasy),
                  "contact, " + detail);
   }
   ++memory.grudge;
@@ -301,20 +347,18 @@ std::optional<Reaction> Director::OnContact(const Contact& contact, const RaceOr
   if (severity == 2) {
     if (memory.grudge >= 3) {
       return Reply(time, ai, order, Cause::kPlayerRammed, Emoji::kRage,
-                   std::format("That's {} times now!", memory.grudge),
+                   std::vformat(Pick(kCounted), std::make_format_args(memory.grudge)),
                    std::format("player rammed it again (grudge {}), {}", memory.grudge, detail),
                    true);
     }
-    static constexpr std::array<std::string_view, 2> kHard = {"Seriously?!", "What was that?!"};
-    return Reply(time, ai, order, Cause::kPlayerRammed, Emoji::kCursing, Pick(kHard, memory.replies),
+    return Reply(time, ai, order, Cause::kPlayerRammed, Emoji::kCursing, Pick(kHard),
                  std::format("player rammed it (grudge {}), {}", memory.grudge, detail), true);
   }
   if (memory.grudge >= 2) {
-    return Reply(time, ai, order, Cause::kPlayerRammed, Emoji::kTriumph, "Again?!",
+    return Reply(time, ai, order, Cause::kPlayerRammed, Emoji::kTriumph, Pick(kAgain),
                  std::format("player hit it again (grudge {}), {}", memory.grudge, detail), true);
   }
-  static constexpr std::array<std::string_view, 2> kWatch = {"Watch it!", "Mind the paint!"};
-  return Reply(time, ai, order, Cause::kPlayerRammed, Emoji::kAngry, Pick(kWatch, memory.replies),
+  return Reply(time, ai, order, Cause::kPlayerRammed, Emoji::kAngry, Pick(kWatch),
                std::format("player hit it (grudge {}), {}", memory.grudge, detail));
 }
 
@@ -327,29 +371,49 @@ std::optional<Reaction> Director::OnOvertake(const Overtake& overtake, const Rac
     CarMemory& memory = cars_[ai];
     if (overtake.time - memory.last_player_hit <= options_.dirty_pass_window) {
       ++memory.grudge;
-      return Reply(overtake.time, ai, order, Cause::kDirtyPass, Emoji::kRage, "Dirty pass!",
+      return Reply(overtake.time, ai, order, Cause::kDirtyPass, Emoji::kRage, Pick(kDirty),
                    std::format("player passed it right after hitting it (grudge {})",
                                memory.grudge),
                    true);
     }
     if (memory.grudge > 0) {
-      return Reply(overtake.time, ai, order, Cause::kGrudgePass, Emoji::kTriumph, "I'll get you back.",
+      return Reply(overtake.time, ai, order, Cause::kGrudgePass, Emoji::kTriumph, Pick(kGrudgePass),
                    std::format("player passed it (grudge {})", memory.grudge));
     }
-    static constexpr std::array<std::string_view, 2> kClean = {"Nice move.", "Well driven."};
     return Reply(overtake.time, ai, order, Cause::kCleanPass,
                  memory.replies % 2 ? Emoji::kClap : Emoji::kThumbsUp,
-                 Pick(kClean, memory.replies), "player passed it cleanly");
+                 Pick(kClean), "player passed it cleanly");
   }
   if (overtake.passed == 0 && overtake.passer > 0 && size_t(overtake.passer) < cars_.size()) {
     const int ai = overtake.passer;
     if (cars_[ai].grudge > 0) {
-      return Reply(overtake.time, ai, order, Cause::kPayback, Emoji::kSmirk, "Payback!",
+      return Reply(overtake.time, ai, order, Cause::kPayback, Emoji::kSmirk, Pick(kPayback),
                    std::format("it passed the player (grudge {})", cars_[ai].grudge));
     }
-    return Reply(overtake.time, ai, order, Cause::kAiPassed, Emoji::kWave, "See ya!", "it passed the player");
+    return Reply(overtake.time, ai, order, Cause::kAiPassed, Emoji::kWave, Pick(kSeeYa),
+                 "it passed the player");
   }
   return std::nullopt;
+}
+
+ShowGate::ShowGate(Options options) : options_(options), random_(Seed(options.seed)) {}
+
+float ShowGate::Chance(double time, bool priority) {
+  std::erase_if(shown_, [&](double shown) { return time - shown >= options_.window; });
+  if (priority) {
+    return options_.priority_chance;
+  }
+  return std::pow(options_.chance_after, float(shown_.size()));
+}
+
+bool ShowGate::Admit(double time, bool priority) {
+  const float chance = Chance(time, priority);
+  const bool shown =
+      chance >= 1.0f || std::uniform_real_distribution<float>(0.0f, 1.0f)(random_) < chance;
+  if (shown) {
+    shown_.push_back(time);
+  }
+  return shown;
 }
 
 std::string DriverName(std::u16string_view raw) {

@@ -38,6 +38,14 @@ REXCVAR_DEFINE_BOOL(fm4_ai_reactions_behaviour, false, "Forza Motorsport 4",
 REXCVAR_DEFINE_STRING(fm4_ai_reactions_behaviour_test, "", "Forza Motorsport 4",
                       "AI reactions (testing): 'sorry', 'room' or 'fired' puts every AI driver "
                       "in that mood 5 s after the player sets off");
+REXCVAR_DEFINE_DOUBLE(fm4_ai_reactions_quiet_seconds, 8.0, "Forza Motorsport 4",
+                      "AI reactions: for this long after a reply is shown, the next is less "
+                      "likely to be (see fm4_ai_reactions_repeat_chance)");
+REXCVAR_DEFINE_DOUBLE(fm4_ai_reactions_repeat_chance, 0.35, "Forza Motorsport 4",
+                      "AI reactions: the chance a reply is shown with one shown in the last "
+                      "fm4_ai_reactions_quiet_seconds; with two, this squared, and so on. The "
+                      "replies that matter most (hard hits, dirty passes, a third strike) are "
+                      "always shown. 1 shows every reply");
 REXCVAR_DEFINE_BOOL(fm4_ai_reactions_markers, false, "Forza Motorsport 4",
                     "AI reactions (testing): mark every AI car on screen with its race position");
 
@@ -348,6 +356,7 @@ void ResetCamera() {
   g_camera.wide = false;
 }
 
+ShowGate g_gate;  // the game thread's
 std::mutex g_feed_mutex;
 Feed g_feed;
 Bubbles g_bubbles;
@@ -613,6 +622,7 @@ void StartRace(std::vector<uint32_t> ai_cars, std::vector<uint32_t> dynamics) {
   g_race.moods.Reset(g_race.ai_cars.size());
   g_race.drivers.clear();
   g_race.names.assign(g_race.ai_cars.size(), std::string());
+  g_gate.Reset();
   g_race.name_cursor = 0x10000;
   ResetCamera();
   std::map<uint32_t, int> index;
@@ -681,17 +691,29 @@ void React(std::optional<Reaction> reaction) {
   if (reaction->car >= 0 && size_t(reaction->car) < g_race.names.size()) {
     reaction->name = g_race.names[size_t(reaction->car)];
   }
-  REXLOG_INFO("AI reactions: t={:.2f} P{} (#{}{}) {} \"{}\": {}", g_clock - g_race.started,
+  // Every reply counts; fewer are shown while others are still fresh.
+  ShowGate::Options gate;
+  gate.window = std::max(0.0, double(REXCVAR_GET(fm4_ai_reactions_quiet_seconds)));
+  gate.chance_after = float(std::clamp(double(REXCVAR_GET(fm4_ai_reactions_repeat_chance)), 0.0, 1.0));
+  g_gate.set_options(gate);
+  const float chance = g_gate.Chance(g_clock, reaction->priority);
+  const bool shown = g_gate.Admit(g_clock, reaction->priority);
+  REXLOG_INFO("AI reactions: t={:.2f} P{} (#{}{}) {} \"{}\": {}{}", g_clock - g_race.started,
               reaction->position, reaction->car,
               reaction->name.empty() ? "" : " " + reaction->name, EmojiName(reaction->emoji),
-              reaction->text, reaction->why);
+              reaction->text, reaction->why,
+              shown ? (chance < 1.0f ? std::format(" (shown, chance {:.2f})", chance) : "")
+                    : std::format(" (not shown, chance {:.2f})", chance));
+  if (REXCVAR_GET(fm4_ai_reactions_behaviour)) {
+    g_race.moods.OnReaction(*reaction);
+  }
+  if (!shown) {
+    return;
+  }
   {
     const std::lock_guard lock(g_feed_mutex);
     g_feed.Add(WallSeconds(), *reaction);
     g_bubbles.Add(WallSeconds(), *reaction);
-  }
-  if (REXCVAR_GET(fm4_ai_reactions_behaviour)) {
-    g_race.moods.OnReaction(*reaction);
   }
   ShowOverlay(true);
 }

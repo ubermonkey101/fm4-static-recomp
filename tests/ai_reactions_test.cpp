@@ -2,6 +2,8 @@
 
 #include <array>
 #include <cmath>
+#include <set>
+#include <string>
 #include <vector>
 
 #include "ai_reactions_logic.h"
@@ -142,7 +144,8 @@ TEST_CASE("Rams make a grudge and the reply gets angrier", "[ai_reactions]") {
   reply = director.OnContact(hard, order, cars);
   REQUIRE(reply);
   REQUIRE(reply->emoji == Emoji::kRage);
-  REQUIRE(reply->text == "That's 3 times now!");
+  REQUIRE(reply->text.find('3') != std::string::npos);  // it counts
+  REQUIRE(reply->priority);
 }
 
 TEST_CASE("The AI says sorry when it hits the player", "[ai_reactions]") {
@@ -437,4 +440,52 @@ TEST_CASE("Driver names lose the AI mark and the feed carries them", "[ai_reacti
   REQUIRE(lines.size() == 1);
   REQUIRE(lines[0].name == "R. Reich");
   REQUIRE(lines[0].position == 3);
+}
+
+TEST_CASE("Replies vary their words but keep the meaning", "[ai_reactions]") {
+  RaceOrder order;
+  const auto cars = TwoCars(0.0f, 5.0f);
+  order.Update(0.0, cars);
+  Director::Options options;
+  options.seed = 7;
+  Director director(options);
+  director.Reset(2);
+  std::set<std::string> said;
+  std::string last;
+  for (int i = 0; i < 40; ++i) {
+    // The AI passes the player again and again: always a wave, never the same words twice.
+    const auto reply = director.OnOvertake(Overtake{i * 10.0, 1, 0}, order);
+    REQUIRE(reply);
+    REQUIRE(reply->emoji == Emoji::kWave);
+    REQUIRE(reply->cause == Cause::kAiPassed);
+    REQUIRE(reply->text != last);
+    last = reply->text;
+    said.insert(reply->text);
+  }
+  REQUIRE(said.size() >= 4);
+  REQUIRE(said.contains("See ya!"));
+}
+
+TEST_CASE("A reply soon after another is less likely to be shown", "[ai_reactions]") {
+  ShowGate::Options options;
+  options.seed = 3;
+  ShowGate gate(options);
+  REQUIRE(gate.Chance(0.0, false) == 1.0f);
+  REQUIRE(gate.Admit(0.0, false));
+  REQUIRE(std::abs(gate.Chance(1.0, false) - (0.35f)) < 1e-5f);
+  REQUIRE(gate.Chance(1.0, true) == 1.0f);  // what matters most is always shown
+  REQUIRE(gate.Admit(1.0, true));
+  REQUIRE(std::abs(gate.Chance(2.0, false) - (0.35f * 0.35f)) < 1e-5f);
+  REQUIRE(std::abs(gate.Chance(8.5, false) - (0.35f)) < 1e-5f);  // the first one has gone
+  REQUIRE(gate.Chance(9.5, false) == 1.0f);
+
+  // Over many tries, about the chance.
+  int shown = 0;
+  for (int i = 0; i < 2000; ++i) {
+    gate.Reset();
+    gate.Admit(0.0, false);
+    shown += gate.Admit(1.0, false) ? 1 : 0;
+  }
+  REQUIRE(shown > 600);
+  REQUIRE(shown < 800);
 }

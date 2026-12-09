@@ -7,6 +7,8 @@
 #include <cstdint>
 #include <map>
 #include <optional>
+#include <random>
+#include <span>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -174,6 +176,7 @@ struct Reaction {
   int position = 0;  // its race position then
   std::string name;  // its driver's name, when known
   Cause cause = Cause::kContact;
+  bool priority = false;  // one that matters most (a hard hit, a dirty pass, a third strike)
   int grudge = 0;  // the car's grudge after this
   Emoji emoji = Emoji::kAngry;
   std::string text;
@@ -200,10 +203,12 @@ class Director {
     float wall_laugh_intensity = 30.0f;  // scraping along a wall is about 16
     float wall_laugh_distance = 60.0f;
     double wall_laugh_cooldown = 20.0;
+    // Picks the words among each reply's variations; 0 seeds from the system.
+    uint32_t seed = 0;
   };
 
   Director() : Director(Options{}) {}
-  explicit Director(Options options) : options_(options) {}
+  explicit Director(Options options);
 
   void Reset(size_t car_count);
 
@@ -229,9 +234,44 @@ class Director {
                                 Emoji emoji, std::string text, std::string why,
                                 bool priority = false);
 
+  // One of `texts` at random, never the one this list gave last time.
+  std::string Pick(std::span<const std::string_view> texts);
+
   Options options_;
   std::vector<CarMemory> cars_;
   double last_wall_laugh_ = -1e9;
+  std::mt19937 random_;
+  std::map<const std::string_view*, size_t> last_pick_;
+};
+
+// --- How many replies are shown -------------------------------------------------------------
+
+// Every reply still counts (log, moods); this decides which are shown. Each reply shown in the
+// last `window` seconds makes the next one less likely to be: `chance_after` to the power of how
+// many there were. Replies that matter most are shown with `priority_chance`.
+class ShowGate {
+ public:
+  struct Options {
+    double window = 8.0;
+    float chance_after = 0.35f;
+    float priority_chance = 1.0f;
+    uint32_t seed = 0;  // 0 seeds from the system
+  };
+
+  ShowGate() : ShowGate(Options{}) {}
+  explicit ShowGate(Options options);
+
+  void set_options(const Options& options) { options_ = options; }
+  void Reset() { shown_.clear(); }
+  // The chance a reply at `time` would be shown.
+  float Chance(double time, bool priority);
+  // Rolls for a reply at `time`; remembers it if shown.
+  bool Admit(double time, bool priority);
+
+ private:
+  Options options_;
+  std::mt19937 random_;
+  std::vector<double> shown_;
 };
 
 // --- The feed -------------------------------------------------------------------------------
