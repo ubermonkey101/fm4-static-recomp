@@ -4,7 +4,44 @@ namespace Fm4StaticRecomp.Launcher.Core.Settings;
 // A mod built into this game: its launcher.toml key (mod_<Key>), its page text and the game
 // option that turns it off. Every mod is on unless the player switches it off; the launcher
 // passes --<Option>=false only then, so a game built without the mod never sees the option.
-public sealed record ModInfo(string Key, string Title, string Summary, string Option);
+// Settings: what the mod lets the player change from the launcher; none for most. The MODS
+// page shows a mod with settings as one that opens.
+public sealed record ModInfo(string Key, string Title, string Summary, string Option,
+                             IReadOnlyList<ModSetting>? Settings = null)
+{
+    public IReadOnlyList<ModSetting> Options => Settings ?? [];
+}
+
+// One of a mod's settings: a game option, saved in launcher.toml as mod_<mod>_<Key>. A toggle
+// is on (1) or off (0); a number runs from Low to High in Steps and shows as Format and Unit.
+// The launcher passes --<Option>=<value> only when the player's value is not Default and the
+// mod is on, so a game built without the mod, or one left at the defaults, starts as before.
+public sealed record ModSetting(string Key, string Title, string Summary, string Option, double Default,
+                                double Low = 0, double High = 1, double Step = 1, string Unit = "",
+                                string Format = "0.##", bool IsToggle = false)
+{
+    public static ModSetting Toggle(string key, string title, string summary, string option, bool on = true) =>
+        new(key, title, summary, option, on ? 1 : 0, IsToggle: true);
+
+    // A value from the file or a slider, snapped to a Step and kept within Low..High.
+    public double Snap(double value)
+    {
+        if (double.IsNaN(value)) return Default;
+        var snapped = Low + Math.Round((value - Low) / Step) * Step;
+        return Math.Round(Math.Clamp(snapped, Low, High), 6);
+    }
+
+    public bool IsDefault(double value) => Math.Abs(value - Default) < Step / 1000;
+
+    // As the game reads it: true/false, or the number with a dot.
+    public string GameValue(double value) =>
+        IsToggle ? (value >= 0.5 ? "true" : "false")
+                 : value.ToString("0.######", System.Globalization.CultureInfo.InvariantCulture);
+
+    // As the page shows it.
+    public string Label(double value) =>
+        value.ToString(Format, System.Globalization.CultureInfo.InvariantCulture) + Unit;
+}
 
 public static class Mods
 {
@@ -13,7 +50,24 @@ public static class Mods
         new("ai_reactions", "AI REACTIONS",
             "AI drivers answer your rams and passes with an emoji line, remember you between races and " +
             "hold grudges, rivalries and a reputation. ] in a race shows every driver's state.",
-            "fm4_ai_reactions"),
+            "fm4_ai_reactions",
+            [
+                ModSetting.Toggle("overhead", "EMOJI OVER THE CAR",
+                    "Each reply's emoji also shows over the car that said it.", "fm4_ai_reactions_overhead"),
+                ModSetting.Toggle("field", "MOMENTS BETWEEN AI DRIVERS",
+                    "Big moments between AI drivers near you (a hard hit, a payback pass), at most one every 30 s.",
+                    "fm4_ai_reactions_field"),
+                ModSetting.Toggle("radio", "RADIO CHATTER",
+                    "Now and then a driver near you talks on the radio, every 45 to 90 s and only when nothing else is showing.",
+                    "fm4_ai_reactions_radio"),
+                new("quiet_seconds", "QUIET TIME AFTER A REPLY",
+                    "For this long after a reply is shown, the next one is less likely to be.",
+                    "fm4_ai_reactions_quiet_seconds", 8, Low: 0, High: 30, Step: 1, Unit: " s", Format: "0"),
+                new("repeat_chance", "CHANCE OF A REPLY IN THE QUIET TIME",
+                    "The chance a reply still shows in the quiet time; with two shown, this squared, and so on. " +
+                    "Hard hits, dirty passes and a third strike always show.",
+                    "fm4_ai_reactions_repeat_chance", 0.35, Low: 0, High: 1, Step: 0.05, Format: "0.00"),
+            ]),
         new("ai_behaviour", "AI DRIVING CHANGES",
             "With AI reactions on: moods, nerves, fatigue, defending, giving places back, blue flags and the " +
             "pack change how the AI drives (pace, aggression, room and torque). Off: reactions only.",
@@ -21,7 +75,12 @@ public static class Mods
         new("ai_steering", "AI BLOCKING AND LETTING BY",
             "With AI driving changes on: a defending driver moves across to block the car behind, and one " +
             "backing down or being lapped moves to the other side to let it by.",
-            "fm4_ai_steering"),
+            "fm4_ai_steering",
+            [
+                new("max", "HOW FAR A BLOCKER MOVES",
+                    "How far across the bravest blocking driver moves; rivals of the player move half as far again.",
+                    "fm4_ai_steering_max", 3, Low: 0, High: 6, Step: 0.5, Unit: " m", Format: "0.0"),
+            ]),
         new("head_motion", "HEAD MOTION",
             "The cockpit camera's motion as tuned in the head motion window (backslash, a tab per view, saved).",
             "fm4_head_motion"),
@@ -35,4 +94,6 @@ public static class Mods
     ];
 
     public static string SettingKey(ModInfo mod) => "mod_" + mod.Key;
+
+    public static string SettingKey(ModInfo mod, ModSetting setting) => $"mod_{mod.Key}_{setting.Key}";
 }

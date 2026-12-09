@@ -73,8 +73,8 @@ public partial class MainWindow
 
     /// <summary>--snapshot FILE [STATE] [WIDTHxHEIGHT]: render the window to a PNG and exit, to
     /// check a layout without clicking. STATE is setup, building, ready, content, graphics, settings, controls,
-    /// crash, failure or playing; each fills its panel with sample data where the backend has
-    /// none.</summary>
+    /// mods, mods-open (every mod's settings open), crash, failure or playing; each fills its panel with sample
+    /// data where the backend has none.</summary>
     public void Snapshot(string path, string? state, string? size)
     {
         if (size?.Split('x') is [var width, var height] && int.TryParse(width, out var w) && int.TryParse(height, out var h))
@@ -112,6 +112,10 @@ public partial class MainWindow
                 break;
             case "playing":
                 ShowMode(Mode.Playing);
+                break;
+            case "mods-open":
+                foreach (var mod in Core.Settings.Mods.All.Where(m => m.Options.Count > 0)) _openMods.Add(mod.Key);
+                await ShowSnapshotStateAsync("mods");
                 break;
             case "content" or "graphics" or "settings" or "controls" or "mods":
                 ShowMode(Mode.Ready);

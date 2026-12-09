@@ -73,9 +73,21 @@ public static class LaunchArguments
             options["window_width"] = LogicalSize(settings.WindowSize.Width, displayDpi).ToString(CultureInfo.InvariantCulture);
             options["window_height"] = LogicalSize(settings.WindowSize.Height, displayDpi).ToString(CultureInfo.InvariantCulture);
         }
-        // MODS: a mod switched off. Nothing for one that is on, the game's default.
+        // MODS: a mod switched off. Nothing for one that is on, the game's default, except the
+        // settings the player changed from theirs.
         foreach (var mod in Mods.All)
-            if (!settings.ModOn(mod)) options[mod.Option] = "false";
+        {
+            if (!settings.ModOn(mod))
+            {
+                options[mod.Option] = "false";
+                continue;
+            }
+            foreach (var setting in mod.Options)
+            {
+                var value = settings.ModValue(mod, setting);
+                if (!setting.IsDefault(value)) options[setting.Option] = setting.GameValue(value);
+            }
+        }
         var args = options.Select(o => $"--{o.Key}={o.Value}").ToList();
         // A COMMAND-LINE OPTIONS entry replaces the launcher's value, never repeats it: the SDK drops every
         // argument when one is given twice.

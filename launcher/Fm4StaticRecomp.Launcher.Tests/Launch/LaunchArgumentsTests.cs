@@ -174,6 +174,74 @@ public class LaunchArgumentsTests
     }
 
     [Fact]
+    public void Mod_settings_at_their_defaults_are_not_saved_or_passed()
+    {
+        var (layout, profile, settings, temp) = Setup();
+        using var _ = temp;
+        Directory.CreateDirectory(Path.GetDirectoryName(layout.LauncherToml)!);
+        settings.Save();
+        Assert.DoesNotContain("mod_ai_reactions_", File.ReadAllText(layout.LauncherToml));
+        var args = LaunchArguments.ForPlay(layout, "0.3.3", profile, settings, new WindowsPlatform());
+        Assert.All(Mods.All.SelectMany(m => m.Options),
+                   s => Assert.DoesNotContain(args, a => a.StartsWith($"--{s.Option}=")));
+    }
+
+    [Fact]
+    public void A_changed_mod_setting_is_saved_snapped_and_passed()
+    {
+        var (layout, profile, settings, temp) = Setup();
+        using var _ = temp;
+        Directory.CreateDirectory(Path.GetDirectoryName(layout.LauncherToml)!);
+        var reactions = Mods.All.Single(m => m.Key == "ai_reactions");
+        var radio = reactions.Options.Single(s => s.Key == "radio");
+        var chance = reactions.Options.Single(s => s.Key == "repeat_chance");
+        settings.SetModValue(reactions, radio, 0);
+        settings.SetModValue(reactions, chance, 0.62); // snaps to 0.6
+        settings.Save();
+        var text = File.ReadAllText(layout.LauncherToml);
+        Assert.Contains("mod_ai_reactions_radio = false", text);
+        Assert.Contains("mod_ai_reactions_repeat_chance = 0.6", text);
+        settings = LauncherSettings.Load(layout.LauncherToml);
+        var args = LaunchArguments.ForPlay(layout, "0.3.3", profile, settings, new WindowsPlatform());
+        Assert.Contains("--fm4_ai_reactions_radio=false", args);
+        Assert.Contains("--fm4_ai_reactions_repeat_chance=0.6", args);
+
+        // Back to the default: out of the file and the arguments.
+        settings.SetModValue(reactions, chance, chance.Default);
+        settings.Save();
+        Assert.DoesNotContain("repeat_chance", File.ReadAllText(layout.LauncherToml));
+    }
+
+    [Fact]
+    public void A_mod_switched_off_passes_none_of_its_settings()
+    {
+        var (layout, profile, settings, temp) = Setup();
+        using var _ = temp;
+        var steering = Mods.All.Single(m => m.Key == "ai_steering");
+        settings.SetModValue(steering, steering.Options[0], 5);
+        settings.ModsOn["ai_steering"] = false;
+        var args = LaunchArguments.ForPlay(layout, "0.3.3", profile, settings, new WindowsPlatform());
+        Assert.Contains("--fm4_ai_steering=false", args);
+        Assert.DoesNotContain(args, a => a.StartsWith("--fm4_ai_steering_max="));
+    }
+
+    [Fact]
+    public void A_bad_mod_setting_in_the_file_is_the_default()
+    {
+        var (layout, profile, settings, temp) = Setup();
+        using var _ = temp;
+        Directory.CreateDirectory(Path.GetDirectoryName(layout.LauncherToml)!);
+        File.WriteAllText(layout.LauncherToml,
+            "mod_ai_steering_max = lots\nmod_ai_reactions_quiet_seconds = 99\nmod_ai_reactions_radio = maybe\n");
+        settings = LauncherSettings.Load(layout.LauncherToml);
+        var reactions = Mods.All.Single(m => m.Key == "ai_reactions");
+        var steering = Mods.All.Single(m => m.Key == "ai_steering");
+        Assert.Equal(3, settings.ModValue(steering, steering.Options[0]));
+        Assert.Equal(30, settings.ModValue(reactions, reactions.Options.Single(s => s.Key == "quiet_seconds")));
+        Assert.Equal(1, settings.ModValue(reactions, reactions.Options.Single(s => s.Key == "radio")));
+    }
+
+    [Fact]
     public void Command_line_options_replace_the_window_settings()
     {
         var (layout, profile, settings, temp) = Setup();

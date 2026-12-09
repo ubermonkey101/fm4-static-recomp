@@ -40,13 +40,44 @@ public sealed class LauncherSettings
         Language = (GameLanguages.Find(_file.Get("language")) ?? GameLanguages.Default).Code;
         CommandLineOptions = _file.Get("command_line_options")?.Trim() ?? "";
         SavesFolder = _file.Get("saves_folder");
-        foreach (var mod in Mods.All) ModsOn[mod.Key] = _file.Get(Mods.SettingKey(mod)) != "false";
+        foreach (var mod in Mods.All)
+        {
+            ModsOn[mod.Key] = _file.Get(Mods.SettingKey(mod)) != "false";
+            foreach (var setting in mod.Options)
+                if (ReadModSetting(setting, _file.Get(Mods.SettingKey(mod, setting))) is { } value)
+                    ModValues[Mods.SettingKey(mod, setting)] = value;
+        }
+    }
+
+    // A mod setting as saved: true/false for a toggle, a number for the rest. Anything else is
+    // the default (null).
+    private static double? ReadModSetting(ModSetting setting, string? text)
+    {
+        if (text is null) return null;
+        if (setting.IsToggle) return text switch { "true" => 1, "false" => 0, _ => null };
+        return double.TryParse(text, System.Globalization.NumberStyles.Float,
+                                System.Globalization.CultureInfo.InvariantCulture, out var n)
+            ? setting.Snap(n) : null;
     }
 
     // Every mod in Mods.All, by key: on unless switched off.
     public Dictionary<string, bool> ModsOn { get; } = new();
 
     public bool ModOn(ModInfo mod) => !ModsOn.TryGetValue(mod.Key, out var on) || on;
+
+    // The mod settings the player has changed, by launcher.toml key (Mods.SettingKey); one not
+    // here is at its default.
+    public Dictionary<string, double> ModValues { get; } = new();
+
+    public double ModValue(ModInfo mod, ModSetting setting) =>
+        ModValues.TryGetValue(Mods.SettingKey(mod, setting), out var value) ? value : setting.Default;
+
+    public void SetModValue(ModInfo mod, ModSetting setting, double value)
+    {
+        value = setting.Snap(value);
+        if (setting.IsDefault(value)) ModValues.Remove(Mods.SettingKey(mod, setting));
+        else ModValues[Mods.SettingKey(mod, setting)] = value;
+    }
 
     public string? ActiveProfile { get; set; }
     public string? ActiveVersion { get; set; }
@@ -110,7 +141,17 @@ public sealed class LauncherSettings
         Text("language", Language);
         Text("command_line_options", CommandLineOptions.Length > 0 ? CommandLineOptions : null);
         Text("saves_folder", SavesFolder);
-        foreach (var mod in Mods.All) Flag(Mods.SettingKey(mod), ModOn(mod));
+        foreach (var mod in Mods.All)
+        {
+            Flag(Mods.SettingKey(mod), ModOn(mod));
+            // A setting at its default is left out of the file, so a new default reaches it.
+            foreach (var setting in mod.Options)
+            {
+                var value = ModValue(mod, setting);
+                if (setting.IsDefault(value)) _file.Remove(Mods.SettingKey(mod, setting));
+                else _file.Set(Mods.SettingKey(mod, setting), setting.GameValue(value), quoted: false);
+            }
+        }
         _file.Save(_path);
     }
 }
