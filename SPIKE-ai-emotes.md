@@ -538,3 +538,48 @@ grid order, which is why each change was run on both halves.
 track, a power-limited gain (corners stay at the grip limit), so it shows most on straights and
 out of slow corners. To speed a driver up for a while, call it with the factor and later call it
 again with the factor it had (meta+208 / NominalTorqueScale).
+
+## R3: steering the line (2026-12-08): FAIL for this lever
+
+**The line follower.**
+- `CMetaAIDriver+0x3C` is the car's `CAIDrivatar`. Its `+68` is the line follower, the same
+  object as `meta+0x50`. Its `+788` points back at its `CAICar`.
+- `sub_82AA1350` updates it every frame, steering along line `+760` while the byte `+756` is
+  set, and along the racing line otherwise.
+- `sub_82AA06D0(meta, on, force)` sets those two fields. On sets the line to the car's index
+  mod 8.
+- The passing states (`sub_82A95F10`, `sub_82A96188`, `sub_82A963F0`, `sub_82A969C0`) call it
+  with on = 0 or 1. Nothing else chooses a line.
+- The follower's `+132`/`+140` are the cornering and braking skill from R1.
+
+**The line table.** It is a fixed object at `0x82E11670`; `sub_82AA66E8` maps a point index to
+a record.
+- Every line shares the racing line's first 162 points (record 8).
+- Each line 0–7 then has its own run (records 11–18: 95, 89, 83, 77, 71, 64, 58, 52 points).
+- A second run follows (records 19–26: 30, 36, 47, 48, 54, 61, 67, 30 points).
+- The racing line continues in records 9–10.
+- These runs are staggered merges: the **start-grid lines**, one per grid column, that join the
+  racing line. They are not lanes across the track.
+
+**Measured.** Probe `--fm4_ai_spike_lane=<n>` forced odd cars onto line n from 35 s to 45 s,
+writing the follower every frame. Even cars were the control. Scripted Quick Race, Bernese Alps.
+
+| Line | Odd cars' mean move across | Even cars' | Odd cars' speed while forced / after |
+|---|---:|---:|---|
+| 0 | 13.8 m (8–18 m right) | 2.1 m | 27–81 / 8–42 km/h (controls 126–166) |
+| 3 | 7.9 m | 5.7 m | 56–93 / 15–62 km/h |
+| 7 | 8.2 m | 4.6 m | 18–73 / 2–29 km/h |
+
+The write steers the car at once, toward its grid line, which is off the road mid-lap. The cars
+left the road and nearly stopped.
+
+**Result.**
+- A per-car line index exists and acts at once, but the only other lines are the grid lines.
+  There is no left or right lane to put a car on, so blocking and letting by cannot use it.
+- How the AI moves across to pass or avoid is still unknown. It must offset its target around
+  the racing line: the car clearance and track edge clearance at `CPassingDriver+0x2D8`/`+0x2DC`
+  are the lead.
+- The probe stays in `src/ai_spike.cpp`, off by default: `fm4_ai_spike_lane`, `_lane_at`,
+  `_lane_seconds`.
+- Per-period dumps of each car's dynamics (kind 3), passing driver (4), meta driver (5) and
+  follower (6) go to `--fm4_ai_spike_dump`.

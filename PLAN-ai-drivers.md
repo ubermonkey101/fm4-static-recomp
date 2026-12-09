@@ -395,5 +395,11 @@ If R3 fails, stop and report: blocking stays aggression-only, and letting by sta
   - **E5:** 143 Twemoji v17.0.3 images are built in. Grey copies are made when they are drawn.
   - 53 unit tests pass. Not yet checked in a race.
   - **Still to do:**
-    - R3, then E6 (steering).
+    - E6 (steering): R3 failed for the line index (see below).
     - The wish list's separate head-motion sliders for forward and back movement.
+- **R3 (2026-12-08): FAIL for the line index.**
+  - The AI's per-car line (follower `+760`) steers at once.
+  - But its only other lines are the start-grid merge lines, so forcing one mid-race drives the
+    car off the road.
+  - Blocking stays aggression-only and letting by stays a slow-down.
+  - Next lead: the clearance-driven offset around the racing line (SPIKE-ai-emotes.md, R3).

@@ -64,6 +64,14 @@ REXCVAR_DEFINE_DOUBLE(fm4_ai_spike_torque_call, 0.0, "Forza Motorsport 4",
                       "AI spike: if > 0, after fm4_ai_spike_poke_after s (with fm4_ai_spike_skill) "
                       "call the meta driver's torque setter sub_82A91A70 on every AI with this "
                       "factor (torque = NominalTorqueScale x factor)");
+REXCVAR_DEFINE_INT32(fm4_ai_spike_lane, -1, "Forza Motorsport 4",
+                     "AI spike (R3): force the chosen AI cars (fm4_ai_spike_only) onto this AI "
+                     "line (0-7 the alternates, 8 the racing line) for fm4_ai_spike_lane_seconds "
+                     "from fm4_ai_spike_lane_at; -1 off");
+REXCVAR_DEFINE_DOUBLE(fm4_ai_spike_lane_at, 35.0, "Forza Motorsport 4",
+                      "AI spike (R3): seconds after the cars start stepping to force the line");
+REXCVAR_DEFINE_DOUBLE(fm4_ai_spike_lane_seconds, 10.0, "Forza Motorsport 4",
+                      "AI spike (R3): how long the line is forced");
 REXCVAR_DEFINE_STRING(fm4_ai_spike_only, "", "Forza Motorsport 4",
                       "AI spike: 'odd' or 'even' applies fm4_ai_spike_skill, the re-apply and the "
                       "torque call only to AI cars with that roster index (the rest are the "
@@ -1296,6 +1304,93 @@ bool Chosen(const Entry& entry) {
   return only.empty() || (only == "odd") == (entry.index % 2 == 1);
 }
 
+// R3: the line follower of an AI car: CMetaAIDriver+60 is the CAIDrivatar, its +68 the follower
+// (sub_82AA1350 each frame). Follower +756: off the racing line (byte), +760: the line it follows
+// (0-7 alternates, 8 the racing line; sub_82AA06D0 sets them), +32: the car's position.
+constexpr uint32_t kFollowerUseLane = 756;
+constexpr uint32_t kFollowerLane = 760;
+uint32_t Follower(const uint8_t* base, const Entry& entry) {
+  if (entry.meta < 0x10000 || !Readable(base, entry.meta + 60, 4)) {
+    return 0;
+  }
+  const uint32_t drivatar = Word(base, entry.meta + 60);
+  if (drivatar < 0x10000 || !Readable(base, drivatar + 68, 4)) {
+    return 0;
+  }
+  const uint32_t follower = Word(base, drivatar + 68);
+  return follower >= 0x10000 && Readable(base, follower, 0x400) == 0x400 ? follower : 0;
+}
+
+void StoreWord(uint8_t* base, uint32_t address, uint32_t value) {
+  value = __builtin_bswap32(value);
+  std::memcpy(base + address, &value, 4);
+}
+
+struct LaneTest {
+  bool started = false, ended = false;
+  double next_log = 0;
+};
+LaneTest g_lane;
+
+void ForceLane(uint8_t* base) {
+  const int lane = REXCVAR_GET(fm4_ai_spike_lane);
+  if (lane < 0 || g_lane.ended) {
+    return;
+  }
+  const double t = g_clock - g_race.started;
+  const double from = REXCVAR_GET(fm4_ai_spike_lane_at);
+  const double until = from + REXCVAR_GET(fm4_ai_spike_lane_seconds);
+  if (t < from) {
+    return;
+  }
+  const bool ending = t >= until;
+  const bool log = !g_lane.started || ending || g_clock >= g_lane.next_log;
+  if (!g_lane.started) {
+    // The AI line table (sub_82AA66E8): shared points first (+936), then per line two runs of
+    // points (+1272 + 112 * line, +2168 + 112 * line); the racing line's second run at +1160.
+    constexpr uint32_t kLines = 0x82E11670;
+    std::string counts = fmt::format("shared {} racing {}", int32_t(Word(base, kLines + 936)),
+                                     int32_t(Word(base, kLines + 1160)));
+    for (uint32_t line = 0; line < 8; ++line) {
+      counts += fmt::format(" | {}: {}+{}", line, int32_t(Word(base, kLines + 1272 + 112 * line)),
+                            int32_t(Word(base, kLines + 2168 + 112 * line)));
+    }
+    REXLOG_INFO("AI spike: LANE table {:08X}: {}", kLines, counts);
+    std::string records;
+    for (uint32_t record = 0; record < 27; ++record) {
+      records += fmt::format(" {}:{:08X}", record, Word(base, kLines + 112 * record + 36));
+    }
+    REXLOG_INFO("AI spike: LANE point arrays (+36 of each 112-byte record):{}", records);
+  }
+  std::string list;
+  const std::lock_guard lock(g_roster_mutex);
+  for (const Entry& entry : g_roster) {
+    if (entry.human || !Chosen(entry)) {
+      continue;
+    }
+    const uint32_t follower = Follower(base, entry);
+    if (!follower) {
+      continue;
+    }
+    if (log) {
+      list += fmt::format(" #{}:{}{}", entry.index, int32_t(Word(base, follower + kFollowerLane)),
+                          base[follower + kFollowerUseLane] ? "*" : "");
+    }
+    if (!ending) {
+      base[follower + kFollowerUseLane] = lane == 8 ? 0 : 1;
+      StoreWord(base, follower + kFollowerLane, uint32_t(lane));
+    }
+  }
+  if (log) {
+    REXLOG_INFO("AI spike: LANE {} t={:.1f} line before this frame's write (* off the racing "
+                "line):{}",
+                !g_lane.started ? "start" : ending ? "end (released)" : "hold", t, list);
+    g_lane.next_log = g_clock + 1.0;
+  }
+  g_lane.started = true;
+  g_lane.ended = ending;
+}
+
 void CallTorque(uint8_t* base, const GuestCall& call) {
   if (REXCVAR_GET(fm4_ai_spike_reapply)) {
     const std::lock_guard lock(g_roster_mutex);
@@ -1740,6 +1835,7 @@ void Tick(uint8_t* base, double step_seconds, const GuestCall& call) {
       g_measure = Measure{};
     }
     g_skill_done = false;
+    g_lane = LaneTest{};
     g_camera_stage = 0;
     g_camera_next = 0;
     g_race.active = true;
@@ -1771,6 +1867,7 @@ void Tick(uint8_t* base, double step_seconds, const GuestCall& call) {
       }
     }
     MeasureDriving(base);
+    ForceLane(base);
     FindCamera(base);
   }
   if (g_clock < g_race.next_log) {
@@ -1794,6 +1891,23 @@ void Tick(uint8_t* base, double step_seconds, const GuestCall& call) {
   }
   for (uint32_t car : cars) {
     DumpObject(base, 1, Word(base, car), car, 0x4000);
+  }
+  {
+    // R3 (steering): each car's dynamics (world position), passing driver and meta driver; the
+    // vtable field holds the roster index.
+    const std::lock_guard lock(g_roster_mutex);
+    for (const Entry& entry : g_roster) {
+      DumpObject(base, 3, uint32_t(entry.index), entry.dyn, 0x100);
+      if (const uint32_t follower = Follower(base, entry)) {
+        DumpObject(base, 6, uint32_t(entry.index), follower, 0x400);
+      }
+      if (entry.passing) {
+        DumpObject(base, 4, uint32_t(entry.index), entry.passing, 0x330);
+      }
+      if (entry.meta) {
+        DumpObject(base, 5, uint32_t(entry.index), entry.meta, 0x1A0);
+      }
+    }
   }
   for (const auto& [vtable, objects] : g_race.instances) {
     if (DumpedEveryPeriod(vtable)) {
