@@ -57,6 +57,7 @@ public partial class MainWindow : Window
         VersionText.Text = $"{Branding.ProductName} {Version} · {Branding.Disclaimer}";
         FitToScreen();
         WatchSettingsEdits();
+        StartGamepad();
         AddHandler(DragDrop.DropEvent, OnDrop);
         AddHandler(DragDrop.DragOverEvent, OnDragOver);
         AddHandler(DragDrop.DragLeaveEvent, (_, _) => DropOverlay.IsVisible = false);
