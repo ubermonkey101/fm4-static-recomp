@@ -1084,6 +1084,7 @@ DriveSettings ImprovedRivalSettings() {
   DriveSettings settings;
   settings.aggression = 1.0f;
   settings.clearance = 0.05f;
+  settings.torque = 1.3f;
   return settings;
 }
 
@@ -1096,7 +1097,7 @@ DriveSettings Combine(const DriveSettings& base, const DriveSettings& mood) {
   if (mood.clearance) {
     out.clearance = mood.clearance;
   }
-  out.boost = base.boost || mood.boost;
+  out.torque = std::min(2.0f, base.torque * mood.torque);
   return out;
 }
 
@@ -1116,7 +1117,7 @@ DriveSettings SettingsFor(Mood mood) {
       break;
     case Mood::kFiredUp:
       settings.aggression = 1.0f;
-      settings.boost = true;
+      settings.torque = 1.6f;
       break;
   }
   return settings;

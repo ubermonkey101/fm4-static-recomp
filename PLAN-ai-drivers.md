@@ -9,10 +9,11 @@ reputation for the player.
 | Lever | Works? |
 |-------|--------|
 | Pace down (braking and cornering skill x0.7 to x0.85) | Yes: about -5%; past that it looks broken |
-| Pace up (skill above 1) | No effect |
+| Pace up (skill above 1, or the cheat levels, which only raise it) | No effect |
 | Aggression 0 to 1 (re-blended through `sub_82A91C08`) | Yes |
 | Room to other cars (clearance, metres) | Yes, subtle |
-| The game's catch-up boost | No effect with the AI ahead of the player; untested behind |
+| The game's catch-up boost | Only behind the player, and only applied at set-up (R1) |
+| Torque, through the meta driver's setter `sub_82A91A70` | Yes: x2 about +4% pace, x1.3 about +2% (R1) |
 | Steering, racing line, running wide | Not found |
 
 So a few features need a research spike first (R1 to R3 below). Until a spike passes, its
@@ -290,3 +291,18 @@ source and licence as the first 13:
     - Fair fights between AI drivers were found.
     - No hard hit between AI cars happened in these races; unit tests cover it.
     - 41 unit tests pass.
+- **R1 passed (2026-12-08):** torque through `sub_82A91A70` adds about 4% pace at x2. Details
+  are in SPIKE-ai-emotes.md, R1. The torque factor now drives speed:
+
+  | Who | Torque | Pace (measured at x2 and x1.3) |
+  |---|---|---|
+  | Locked in | x2 for 8 s | about +4% |
+  | Focused | x1.5 | |
+  | Fired up | x1.6 | |
+  | An improved rival | x1.3 all race | about +2% |
+
+  - Factors multiply, capped at x2.
+  - The old boost settings are gone: setting DistBehindForTorqueBoost to 0 had switched the
+    game's catch-up boost off.
+  - Checked in a race: a locked-in driver went to torque 2.000 and back to 1.000 after 8 s.
+  - 42 unit tests pass.

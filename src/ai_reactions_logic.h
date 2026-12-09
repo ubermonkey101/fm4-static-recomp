@@ -532,13 +532,13 @@ enum class Mood : uint8_t {
   kNormal,
   kSorry,       // it hit the player: drops back and gives room
   kGivingRoom,  // the player passed it cleanly: lets the pass stand
-  kFiredUp,     // the player wronged it: the game's catch-up boost on (untested on hardware)
+  kFiredUp,     // the player wronged it: more torque and aggression
 };
 std::string_view MoodName(Mood mood);
 
-// What to change in the driver (SPIKE-ai-emotes.md, phase 3: braking and cornering are read
-// live and can only slow a car; aggression and car clearance shape passing; the boost fields
-// are the game's own catch-up for cars behind).
+// What to change in the driver (SPIKE-ai-emotes.md, phase 3 and R1: braking and cornering are
+// read live and can only slow a car; aggression and car clearance shape passing; torque,
+// set through the meta driver's setter, speeds it up: x2 is about +4% pace, x1.3 about +2%).
 struct DriveSettings;
 // A rival the player beat last race comes back sharper.
 DriveSettings ImprovedRivalSettings();
@@ -549,7 +549,7 @@ struct DriveSettings {
   float pace = 1.0f;                // a factor on braking and cornering skill
   std::optional<float> aggression;  // 0 to 1; nothing keeps the game's
   std::optional<float> clearance;   // metres to other cars; nothing keeps the game's
-  bool boost = false;
+  float torque = 1.0f;              // a factor on the car's torque (capped at 2)
   bool operator==(const DriveSettings&) const = default;
 };
 DriveSettings SettingsFor(Mood mood);

@@ -410,7 +410,7 @@ TEST_CASE("Each mood changes the driver as tested", "[ai_reactions]") {
   REQUIRE(*SettingsFor(Mood::kSorry).aggression == 0.0f);
   REQUIRE(*SettingsFor(Mood::kGivingRoom).clearance > 1.0f);
   REQUIRE(SettingsFor(Mood::kGivingRoom).pace == 1.0f);
-  REQUIRE(SettingsFor(Mood::kFiredUp).boost);
+  REQUIRE(SettingsFor(Mood::kFiredUp).torque > 1.0f);
 }
 
 TEST_CASE("Replies carry their cause and the grudge", "[ai_reactions]") {
@@ -1087,4 +1087,18 @@ TEST_CASE("Radio chatter: now and then, near the player, on topic", "[ai_reactio
   Radio alone(RadioOptions{}, 7);
   alone.Reset(0.0);
   REQUIRE_FALSE(alone.Update(30.0, std::vector<RadioContext>(1)));
+}
+
+TEST_CASE("Speed comes from torque: lock-in, focus, fired up, improved rivals", "[ai_reactions]") {
+  REQUIRE(SettingsFor(Nerve::kLockIn).torque == 2.0f);
+  REQUIRE(SettingsFor(Nerve::kFocus).torque == 1.5f);
+  REQUIRE(SettingsFor(Nerve::kFear).torque == 1.0f);
+  REQUIRE(SettingsFor(Mood::kFiredUp).torque == 1.6f);
+  REQUIRE(ImprovedRivalSettings().torque == 1.3f);
+  // Combined they multiply, never past x2.
+  const DriveSettings both = Combine(ImprovedRivalSettings(), SettingsFor(Nerve::kLockIn));
+  REQUIRE(both.torque == 2.0f);
+  REQUIRE(std::abs(Combine(ImprovedRivalSettings(), SettingsFor(Nerve::kFocus)).torque - 1.95f) <
+          0.001f);
+  REQUIRE(Combine(DriveSettings{}, DriveSettings{}).torque == 1.0f);
 }

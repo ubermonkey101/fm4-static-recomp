@@ -85,10 +85,11 @@ constexpr uint32_t kPassingClearance = 0x2D8;
 constexpr uint32_t kAggressionBlend = 0x82A91C08;  // re-blends the passing values
 constexpr uint32_t kSkill = 280;                   // the AISkills block in the config
 constexpr uint32_t kPaceFields[] = {36, 40, 44, 48};  // braking min/max, cornering min/max
-// DistBehindForMaxPerf, DistBehindForTorqueBoost, FarBehindTorqueBoost, TorqueBoostCheatLevel,
-// and their values with the boost on.
-constexpr uint32_t kBoostFields[] = {52, 60, 64, 76};
-constexpr float kBoostValues[] = {0.0f, 0.0f, 2.0f, 1.0f};
+// The meta driver's torque setter (SPIKE-ai-emotes.md, R1): sub_82A91A70(meta, f1 = factor)
+// sets the car's torque to NominalTorqueScale x factor; meta+208 keeps the torque set last.
+constexpr uint32_t kSetTorque = 0x82A91A70;
+constexpr uint32_t kMetaTorque = 208;
+constexpr uint32_t kNominalTorque = 68;  // NominalTorqueScale in the AISkills block
 
 // The player has started driving above this speed (m/s): the order counts from then.
 constexpr float kRaceStartSpeed = 3.0f;
@@ -139,7 +140,7 @@ double g_clock = 0;                         // seconds of main loop steps
 struct Driver {
   uint32_t meta = 0, passing = 0, config = 0;
   float pace[4] = {};
-  float boost[4] = {};
+  float torque = 1;  // the car's torque as the game set it (meta+208)
   float aggression = 0, clearance = 0;
   DriveSettings base;     // the driver's own: an improved rival's
   DriveSettings applied;  // what is in the game now, over the game's values
@@ -483,8 +484,8 @@ void LinkDrivers(const uint8_t* base) {
     }
     for (size_t i = 0; i < 4; ++i) {
       driver.pace[i] = Float(base, driver.config + kSkill + kPaceFields[i]);
-      driver.boost[i] = Float(base, driver.config + kSkill + kBoostFields[i]);
     }
+    driver.torque = Float(base, meta + kMetaTorque);
     driver.aggression = Float(base, driver.passing + kPassingAggression);
     driver.clearance = Float(base, driver.passing + kPassingClearance);
     const size_t index = size_t(it - g_race.ai_cars.begin());
@@ -507,8 +508,12 @@ void ApplySettings(uint8_t* base, const GuestCall& call, size_t car,
   Driver& driver = *slot;
   for (size_t i = 0; i < 4; ++i) {
     StoreFloat(base, driver.config + kSkill + kPaceFields[i], driver.pace[i] * settings.pace);
-    StoreFloat(base, driver.config + kSkill + kBoostFields[i],
-               settings.boost ? kBoostValues[i] : driver.boost[i]);
+  }
+  // Torque goes through the game's setter, which writes it into the car.
+  const float nominal = Float(base, driver.config + kSkill + kNominalTorque);
+  const float torque = driver.torque * std::min(2.0f, settings.torque);
+  if (call && nominal > 0.01f && std::fabs(torque - Float(base, driver.meta + kMetaTorque)) > 1e-4f) {
+    call(kSetTorque, driver.meta, double(torque / nominal));
   }
   const float aggression = settings.aggression.value_or(driver.aggression);
   const bool reblend = aggression != Float(base, driver.passing + kPassingAggression);
@@ -556,7 +561,7 @@ void UpdateMoods(uint8_t* base, const GuestCall& call) {
       continue;
     }
     REXLOG_INFO("AI reactions: t={:.2f} P{} (#{}) {}, {}{}{}{}{}{}: pace x{:.2f}, aggression {}, "
-                "clearance {}, boost {}",
+                "clearance {}, torque x{:.2f}",
                 g_clock - g_race.started, g_race.order.Position(car), car, MoodName(mood),
                 NerveName(nerve), sloppy ? ", sloppy" : "",
                 craft != Craft::kNone ? std::format(", {}", CraftName(craft)) : std::string(),
@@ -566,15 +571,15 @@ void UpdateMoods(uint8_t* base, const GuestCall& call) {
                 settings.pace,
                 settings.aggression ? std::format("{:.2f}", *settings.aggression) : "game's",
                 settings.clearance ? std::format("{:.1f} m", *settings.clearance) : "game's",
-                settings.boost ? "on" : "off");
+                settings.torque);
     ApplySettings(base, call, car, settings);
     const Driver& driver = *g_race.drivers[car];
     REXLOG_INFO("AI reactions:   #{} now: braking max {:.3f} (was {:.3f}), aggression {:.2f}, "
-                "clearance {:.2f}, boost level {:.0f}{}",
+                "clearance {:.2f}, torque {:.3f} (was {:.3f}){}",
                 car, Float(base, driver.config + kSkill + kPaceFields[1]), driver.pace[1],
                 Float(base, driver.passing + kPassingAggression),
                 Float(base, driver.passing + kPassingClearance),
-                Float(base, driver.config + kSkill + kBoostFields[3]),
+                Float(base, driver.meta + kMetaTorque), driver.torque,
                 driver.applied == settings ? "" : " (not applied: the driver went away)");
   }
 }

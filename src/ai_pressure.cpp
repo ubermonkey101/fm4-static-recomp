@@ -208,9 +208,13 @@ DriveSettings SettingsFor(Nerve nerve) {
   DriveSettings settings;
   switch (nerve) {
     case Nerve::kFocus:
-    case Nerve::kLockIn:
-      // Until a lever for speed is found (PLAN-ai-drivers.md, R1): racing harder.
       settings.aggression = 1.0f;
+      settings.torque = 1.5f;
+      break;
+    case Nerve::kLockIn:
+      // A short burst of speed (SPIKE-ai-emotes.md, R1: torque x2 is about +4% pace).
+      settings.aggression = 1.0f;
+      settings.torque = 2.0f;
       break;
     case Nerve::kFear:
       settings.pace = 0.92f;
