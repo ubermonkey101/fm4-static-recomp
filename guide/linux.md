@@ -143,7 +143,7 @@ python3 linux/package-launcher-linux.py
 
 It writes `out/launcher-linux/FM4StaticRecomp-Launcher-linux-x64.tar.gz`.
 
-The ShiftGlue SDK gets one Linux patch (`linux/patches/`): a fix for a crash when loading races (a thread's fiber state was cleared from another thread). `setup-linux.py` applies it automatically.
+The ShiftGlue SDK needs no Linux patch since `e9dcdc1b`: the fix for a crash when loading races (a thread's fiber state was cleared from another thread) is in the SDK. `setup-linux.py` still applies any `linux/patches/sdk-*.patch`.
 
 ## Testing status
 
