@@ -99,6 +99,12 @@ public static class Mods
                     "Off: races play only FH2 songs. On: each new race song comes from FH2 or from FM4's own " +
                     "soundtrack, half and half.", "fm4_custom_music_add", on: false),
             ]),
+        new("aspect_ratio", "ASPECT RATIO",
+            "The game fills a screen or window of another shape, from 16:10 (Steam Deck) to 32:9, " +
+            "instead of a 16:9 picture with bars. Races see more to the sides on wider screens and more " +
+            "above and below on taller ones; the HUD and menus keep their proportions at the new edges. " +
+            "Off: 16:9 with bars.",
+            "fm4_ultrawide"),
         new("tonemap_controls", "TONEMAP CONTROLS",
             "EXPOSURE and CONTRAST at the end of the game's GRAPHICS page (F6).",
             "fm4_tonemap_controls"),

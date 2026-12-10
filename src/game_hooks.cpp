@@ -15,11 +15,13 @@
 #include <functional>
 #include <initializer_list>
 #include <mutex>
+#include <numbers>
 #include <optional>
 #include <span>
 #include <string>
 #include <string_view>
 #include <unordered_map>
+#include <unordered_set>
 #include <utility>
 #include <vector>
 
@@ -27,6 +29,7 @@
 #include <rex/cvar.h>
 #include <rex/input/input.h>
 #include <rex/input/input_system.h>
+#include <rex/graphics/xenos.h>
 #include <rex/input/mnk/mnk_input_driver.h>
 #include <rex/logging.h>
 #include <rex/memory.h>
@@ -59,6 +62,9 @@
 #include "scripted_input.h"
 #include "shadow_map.h"
 #include "string_log.h"
+#include "ultrawide.h"
+#include "ui/brand_assets.h"
+#include "ui/saved_item_mask.h"
 
 REXCVAR_DEFINE_BOOL(fm4_road_detail_blur, true, "Forza Motorsport 4",
                     "Blur the road detail texture with camera motion, as the game does; off "
@@ -86,6 +92,13 @@ REXCVAR_DEFINE_INT32(fm4_debug_vblank_hz, 0, "Forza Motorsport 4",
                      "480 Hz, to measure throughput above the player frame-rate range; 0 is off. "
                      "Fast loading and fm4_console_rate take precedence")
     .range(0, 2000)
+    .lifecycle(rex::cvar::Lifecycle::kHotReload);
+REXCVAR_DEFINE_BOOL(fm4_ultrawide, true, "Forza Motorsport 4",
+                    "Aspect ratio mod: the game fills windows and screens from 16:10 (Steam Deck) "
+                    "to 32:9 instead of a 16:9 picture with bars. Cameras see more to the sides on "
+                    "wider screens and more above and below on taller ones; the HUD and menus keep "
+                    "their proportions and move to the new edges. While on, the window's shape is "
+                    "free unless --window_aspect_ratio is given. false: 16:9 with bars")
     .lifecycle(rex::cvar::Lifecycle::kHotReload);
 REXCVAR_DEFINE_INT32(fm4_menu_vblank_hz, 0, "Forza Motorsport 4",
                      "Diagnostics: vblanks per second the game's main loop sees outside races, "
@@ -216,6 +229,30 @@ void NoteHookHit(const char* hook) {
 }
 
 std::atomic<bool> g_race_session{false};
+std::atomic<float> g_window_aspect_scale{1.0f};
+std::atomic<float> g_view_aspect_scale{1.0f};
+std::atomic<float> g_race_aspect_scale{1.0f};
+std::atomic<bool> g_race_view_seen{false};
+std::atomic<uint32_t> g_showroom_control{0};
+std::atomic<uint32_t> g_showroom_background{0};
+fm4_static_recomp::PaintExitView g_paint_exit_view;
+std::atomic<bool> g_autovista_picker{false};
+std::atomic<bool> g_autovista_walkaround{false};
+std::atomic<uint32_t> g_showroom_view_seen{0};
+using fm4_static_recomp::FreePlayPicker;
+std::atomic<bool> g_splash_seen{false};
+std::atomic<bool> g_replay_theater{false};
+enum class CareerPage { kNone, kCareerMenu, kEventList, kWorldTour, kRaceInfo, kRaceLoading, kProfile, kProfileChild, kWorkshop, kWorkshopPicker, kUpgradeShop, kTuneSetup };
+std::atomic<CareerPage> g_career_navigation{CareerPage::kNone};
+std::atomic<CareerPage> g_career_event_seen{CareerPage::kNone};
+std::atomic<CareerPage> g_career_event_layout{CareerPage::kNone};
+std::atomic<bool> g_splash_layout{false};
+std::atomic<FreePlayPicker> g_picker_seen{FreePlayPicker::kNone};
+std::atomic<FreePlayPicker> g_picker_layout{FreePlayPicker::kNone};
+std::atomic<bool> g_picker_carousel_wide{false};
+void PublishPickerRows(const uint8_t* base, uint32_t scene, FreePlayPicker picker);
+// Main loop ticks, for the UI placement's per-tick content extents.
+std::atomic<uint64_t> g_ui_tick{0};
 // Set when the switches below own gpu_pixel_shader_constant_override (none was given at launch).
 std::atomic<bool> g_switches_own_override{false};
 std::atomic<bool> g_applied_replay_blur{true};
@@ -282,6 +319,8 @@ fm4_static_recomp::StringShownLog g_string_log;
 
 using fm4_guest::kStringLookup;
 using fm4_guest::kTextAssign;
+using fm4_guest::kRaceCameraAspectReturn;
+using fm4_guest::kRaceVisibilityAspectReturn;
 using fm4_guest::kTextSetupGetTextReturn;
 
 // Scene text elements built from a prompt string (element data -> its key, the table's text,
@@ -783,6 +822,75 @@ void ApplyPixelShaderConstantOverride() {
                                REXCVAR_GET(fm4_road_detail_blur), REXCVAR_GET(fm4_car_dirt),
                                replay_blur));
 }
+
+void UpdateUltrawide() {
+  static fm4_static_recomp::WideViewSwitch race_view, showroom_view;
+  static float applied = 1.0f;
+  static std::string letterbox;
+  const bool on = REXCVAR_GET(fm4_ultrawide) && !fm4_static_recomp::NativeMoviePlaying();
+  g_ui_tick.fetch_add(1, std::memory_order_relaxed);
+  race_view.Tick(g_race_view_seen.exchange(false, std::memory_order_relaxed) && on);
+  const uint32_t seen = g_showroom_view_seen.exchange(0, std::memory_order_relaxed);
+  const uint32_t control = g_showroom_control.load(std::memory_order_relaxed);
+  showroom_view.Tick(seen == control, on && control != 0);
+  const bool showroom = showroom_view.wide();
+  static fm4_static_recomp::ShowroomOpening showroom_opening;
+  const bool loading_showroom = showroom_opening.Tick(on ? control : 0, seen);
+  const auto picker_seen = g_picker_seen.exchange(FreePlayPicker::kNone, std::memory_order_relaxed);
+  static constexpr const char* kCarouselWide = "fm4_manufacturer_carousel_wide";
+  static const bool has_carousel_clip = !rex::cvar::GetFlagByName(kCarouselWide).empty();
+  const bool unsupported = (picker_seen == FreePlayPicker::kManufacturer || picker_seen == FreePlayPicker::kTrack) && !has_carousel_clip;
+  const auto picker = showroom || race_view.wide() || unsupported ? FreePlayPicker::kNone
+                      : g_autovista_picker.load(std::memory_order_relaxed) ? FreePlayPicker::kAutovista : picker_seen;
+  const float window_scale = g_window_aspect_scale.load(std::memory_order_relaxed);
+  const bool splash = g_splash_seen.exchange(false, std::memory_order_relaxed) && window_scale > 1.0f;
+  auto career_page = g_career_event_seen.exchange(CareerPage::kNone, std::memory_order_relaxed);
+  if (career_page == CareerPage::kNone) career_page = g_career_navigation.load(std::memory_order_relaxed);
+  const bool career_event = career_page != CareerPage::kNone && window_scale > 1.0f;
+  // Replay Theater drops the Profile scene before the first replay camera submits a view.
+  const bool replay_theater = window_scale > 1.0f && g_replay_theater.load(std::memory_order_relaxed);
+  const float requested = on && (replay_theater || career_event || splash || loading_showroom || showroom || picker != FreePlayPicker::kNone || race_view.wide())
+                              ? window_scale : 1.0f;
+  g_career_event_layout.store(on && career_event ? career_page : CareerPage::kNone, std::memory_order_relaxed);
+  g_splash_layout.store(on && splash, std::memory_order_relaxed);
+  if (requested == 1.0f && applied == 1.0f) return;
+  static const bool has_source_aspect = !rex::cvar::GetFlagByName("present_source_aspect").empty();
+  static const bool has_hud_squeeze_y = !rex::cvar::GetFlagByName("fh1_hud_squeeze_y").empty();
+  const auto outputs = fm4_static_recomp::UltrawideOutputsFor(requested, has_source_aspect, has_hud_squeeze_y);
+  const float scale = outputs.scale;
+  g_race_aspect_scale.store(race_view.wide() && !showroom ? scale : 1.0f, std::memory_order_relaxed);
+  g_picker_layout.store(scale != 1.0f ? picker : FreePlayPicker::kNone, std::memory_order_relaxed);
+  const bool workshop_picker = career_page == CareerPage::kWorkshopPicker || career_page == CareerPage::kUpgradeShop;
+  const bool wide_carousel = fm4_static_recomp::PickerCarouselWide(picker, scale, has_carousel_clip) ||
+                             (has_carousel_clip && workshop_picker && scale > 1.0f);
+  if (wide_carousel != g_picker_carousel_wide.exchange(wide_carousel, std::memory_order_relaxed)) {
+    rex::cvar::SetFlagByName(kCarouselWide, wide_carousel ? "true" : "false");
+  }
+  if (scale == applied) return;
+  g_view_aspect_scale.store(scale, std::memory_order_relaxed);
+  if (has_source_aspect) {
+    rex::cvar::SetFlagByName("present_source_aspect", std::to_string(outputs.source_aspect));
+  } else {
+    if (applied == 1.0f) letterbox = rex::cvar::GetFlagByName("present_letterbox");
+    rex::cvar::SetFlagByName("present_letterbox", outputs.legacy_stretch ? "false" : letterbox);
+  }
+  rex::cvar::SetFlagByName("fh1_hud_squeeze", std::to_string(outputs.squeeze_x));
+  if (has_hud_squeeze_y) {
+    rex::cvar::SetFlagByName("fh1_hud_squeeze_y", std::to_string(outputs.squeeze_y));
+  }
+  if ((applied == 1.0f) != (scale == 1.0f)) {
+    REXLOG_INFO("Ultrawide: {} (x{:.3f})",
+                scale == 1.0f ? "16:9 screens" : splash ? "start screen / main menu"
+                : career_page == CareerPage::kProfile || career_page == CareerPage::kProfileChild ? "My Profile"
+                : career_event ? "Career events" : showroom || loading_showroom ? "frontend showroom"
+                : picker == FreePlayPicker::kAutovista ? "Autovista car picker"
+                : picker == FreePlayPicker::kCar ? "Free Play car picker"
+                : picker == FreePlayPicker::kManufacturer ? "Free Play manufacturer picker"
+                : picker == FreePlayPicker::kTrack ? "track picker" : "race view",
+                scale);
+  }
+  applied = scale;
+}
 }  // namespace
 
 // The HUD mod (Rev 1): Lap time and position starts hidden while driving, and the right
@@ -1021,6 +1129,272 @@ void Fm4DepthOfFieldOption(PPCRegister& r4) {
   FM4_HOOK_CENSUS();
   if (!REXCVAR_GET(fm4_depth_of_field)) {
     r4.u64 = 0;
+  }
+}
+
+// The viewport aspect helper's return (Rev 1 822B5E34): the race camera's 1280x720 view widens
+// with fm4_ultrawide, for its projection and the CPU visibility record alike. Mirrors (384x128),
+// menus' and thumbnails' views come from other callers or sizes.
+void Fm4ViewportAspect(PPCContext& ctx, uint8_t* base, PPCRegister& r3, PPCRegister& f1) {
+  FM4_HOOK_CENSUS();
+  const uint32_t caller = uint32_t(ctx.lr);
+  if ((caller != kRaceCameraAspectReturn && caller != kRaceVisibilityAspectReturn) ||
+      LoadGuestWord(base, r3.u32 + 8) != 1280 || LoadGuestWord(base, r3.u32 + 12) != 720) {
+    return;
+  }
+  g_race_view_seen.store(true, std::memory_order_relaxed);
+  const float scale = g_race_aspect_scale.load(std::memory_order_relaxed);
+  if (scale != 1.0f) {
+    f1.f64 = double(float(f1.f64) * scale);
+  }
+}
+
+// The race camera's vertical field of view (radians), read by its slot publication (Rev 1
+// 822CA758) for the camera and for the CPU visibility record: under Vert+ it widens so that, with
+// the aspect widened by Fm4ViewportAspect, the horizontal view stays the 16:9 one.
+void Fm4RaceCameraFov(PPCRegister& r31, PPCRegister& f1) {
+  FM4_HOOK_CENSUS();
+  const float scale = g_race_aspect_scale.load(std::memory_order_relaxed);
+  if (scale >= 1.0f) {
+    return;
+  }
+  uint8_t* const base = rex::system::kernel_state()->memory()->virtual_membase();
+  if (LoadGuestWord(base, r31.u32 + 0x10) != 1280 || LoadGuestWord(base, r31.u32 + 0x14) != 720) {
+    return;
+  }
+  f1.f64 = double(fm4_static_recomp::VertPlusFov(float(f1.f64), scale));
+}
+
+namespace {
+std::optional<fm4_static_recomp::brand::Assets> g_brand_assets;
+}
+
+void fm4_static_recomp::PrepareBrandAssets(const std::filesystem::path& archive_path) {
+  if (!REXCVAR_GET(fm4_ultrawide) || rex::cvar::GetFlagByName("fm4_manufacturer_carousel_wide").empty()) return;
+  const auto archive = hostui::UiArchive::Open(archive_path);
+  if (archive) g_brand_assets = brand::Expand(*archive);
+}
+
+void Fm4BrandAssetAllocation(PPCRegister& r31, PPCRegister& r30, PPCRegister& r3) {
+  using namespace fm4_static_recomp::brand;
+  if (!g_brand_assets) return;
+  for (size_t i = 0; i < std::size(kMembers); ++i) {
+    const auto& m = kMembers[i];
+    if (r3.u32 != m.stock_size + 1 || r30.u32 != m.stock_size || (*g_brand_assets)[i].empty()) continue;
+    const uint8_t* base = rex::system::kernel_state()->memory()->virtual_membase();
+    const uint8_t* resource = base + r31.u32;
+    const uint32_t size = LoadGuestWord(resource + 0x78), capacity = LoadGuestWord(resource + 0x7c);
+    if (size < m.name.size() || size > capacity || size > 1024 || resource[0x88] || resource[0x89]) return;
+    const std::string_view path(reinterpret_cast<const char*>(base + LoadGuestWord(resource + 0x68)), size);
+    const auto file = path.substr(path.find_last_of("/\\") + 1);
+    if (!std::equal(file.begin(), file.end(), m.name.begin(), m.name.end(), [](char a, char b) {
+      return (a >= 'A' && a <= 'Z' ? a + ('a' - 'A') : a) == b;
+    })) return;
+    // Scene members can load on different threads or survive a resize in the scene cache.
+    static const bool wide = g_window_aspect_scale.load(std::memory_order_relaxed) > 1.0f;
+    if (!wide) return;
+    r3.u32 = m.expanded_size + 1;
+    // This path reads the stock length from the resource, not r30; keep the capacity until the read returns.
+    r30.u32 = m.expanded_size;
+    return;
+  }
+}
+
+void Fm4BrandAssetRead(PPCRegister& r31, PPCRegister& r30) {
+  if (r30.u32 == fm4_static_recomp::kSavedItemSceneBytes && REXCVAR_GET(fm4_ultrawide)) {
+    uint8_t* const base = rex::system::kernel_state()->memory()->virtual_membase();
+    const uint8_t* resource = base + r31.u32;
+    if (!resource[0x88] && !resource[0x89] && LoadGuestWord(resource + 0x90) == r30.u32 &&
+        fm4_static_recomp::WidenSavedItemMask({base + LoadGuestWord(resource + 0x8c), r30.u32})) return;
+  }
+  using namespace fm4_static_recomp::brand;
+  if (!g_brand_assets) return;
+  for (size_t i = 0; i < std::size(kMembers); ++i) {
+    const auto& m = kMembers[i];
+    const auto& data = (*g_brand_assets)[i];
+    if (r30.u32 != m.expanded_size || data.empty()) continue;
+    uint8_t* base = rex::system::kernel_state()->memory()->virtual_membase();
+    uint8_t* resource = base + r31.u32;
+    if (LoadGuestWord(resource + 0x90) != m.stock_size || resource[0x88] || resource[0x89]) return;
+    uint8_t* buffer = base + LoadGuestWord(resource + 0x8c);
+    if (fm4_static_recomp::hostui::Crc32({buffer, m.stock_size}) != m.stock_crc) return;
+    std::memcpy(buffer, data.data(), data.size());
+    buffer[data.size()] = 0;
+    StoreGuestWord(resource + 0x90, m.expanded_size);
+    REXLOG_INFO("Quick Race picker: expanded {} to {} bytes", m.name, data.size());
+    return;
+  }
+}
+
+void Fm4CarPickerScene(PPCRegister& r3) {
+  FM4_HOOK_CENSUS();
+  const uint8_t* const base = rex::system::kernel_state()->memory()->virtual_membase();
+  const uint32_t frontend = LoadGuestWord(base, fm4_guest::kFrontendFlowPointer);
+  const uint32_t flow = frontend ? LoadGuestWord(base, frontend + 0x10) : 0;
+  g_replay_theater.store(flow == 24, std::memory_order_relaxed);
+  static thread_local uint32_t home_scene = 0;
+  static thread_local bool profile_on_stack = false;
+  const bool race_picker_flow = flow == 5 || flow == fm4_static_recomp::kTestDriveFlow;
+  if (!profile_on_stack && flow != 0 && flow != 2 && !race_picker_flow && !(flow >= 10 && flow <= 17)) {
+    home_scene = 0;
+    g_career_navigation.store(CareerPage::kNone, std::memory_order_relaxed);
+    return;
+  }
+  const uint32_t sentinel = LoadGuestWord(base, r3.u32 + 0x20);
+  uint32_t scene = 0, previous_scene = 0;
+  bool splash = false;
+  uint32_t profile = 0, register_car = 0;
+  const uint32_t background = g_showroom_background.load(std::memory_order_relaxed);
+  auto navigation_page = flow == 12 ? CareerPage::kWorkshop : CareerPage::kNone;
+  for (uint32_t node = LoadGuestWord(base, sentinel); node != sentinel;
+       node = LoadGuestWord(base, node)) {
+    const uint32_t candidate = LoadGuestWord(base, node + 8);
+    if (base[candidate + 0x4D]) continue;
+    if ((flow == 10 || flow == 12 || flow == 13) && candidate == background) {
+      // Back can restore the background mode before the guest changes its flow.
+      const auto control = fm4_static_recomp::FrontendShowroomControl(flow, LoadGuestWord(base, candidate + 0xBC8),
+                                                                      LoadGuestWord(base, candidate + 0xBC4));
+      g_showroom_control.store(control, std::memory_order_relaxed);
+    }
+    const auto table = LoadGuestWord(base, candidate);
+    if (flow == 12 && table == fm4_guest::kPaintMenuVtable) navigation_page = CareerPage::kWorkshopPicker;
+    if (flow == 10 && table == fm4_guest::kCareerMainMenuVtable) navigation_page = CareerPage::kCareerMenu;
+    if (flow == 10 && (table == fm4_guest::kLiveryCatalogVtable || table == fm4_guest::kLoadSaveLiveryVtable ||
+                       table == fm4_guest::kLoadSaveLiveryGroupVtable)) navigation_page = CareerPage::kWorkshop;
+    if (flow == 15 && table == fm4_guest::kQuickUpgradeVtable) navigation_page = CareerPage::kWorkshopPicker;
+    if (flow == 17 && table == fm4_guest::kRegisterCarVtable && base[candidate + 0x4C]) register_car = candidate;
+    if ((flow == 16 || flow == 17) && table == fm4_guest::kLoadingCareerVtable) navigation_page = CareerPage::kRaceLoading;
+    if (flow == 17 && table == fm4_guest::kRaceInfoVtable) navigation_page = CareerPage::kRaceInfo;
+    if (flow == 17 && table == fm4_guest::kCalendarCarCheckVtable && scene &&
+        LoadGuestWord(base, scene) == fm4_guest::kWorldTourVtable) navigation_page = CareerPage::kWorldTour;
+    if (flow == 16 && table == fm4_guest::kCalendarCarCheckVtable && scene &&
+        LoadGuestWord(base, scene) == fm4_guest::kCareerEventSelectVtable) navigation_page = CareerPage::kEventList;
+    previous_scene = scene;
+    scene = candidate;
+    if (base[candidate + 0x4C] && LoadGuestWord(base, candidate) == fm4_guest::kSplashSceneVtable) splash = true;
+    if (base[candidate + 0x4C] && LoadGuestWord(base, candidate) == fm4_guest::kMyProfileSceneVtable) profile = candidate;
+  }
+  // Keep the underlying page across modal dialogs and presents without a guest scene update.
+  g_career_navigation.store(navigation_page, std::memory_order_relaxed);
+  if (flow >= 10 && flow <= 15 && scene && base[scene + 0x4C]) {
+    constexpr std::array workshop_scenes{
+        fm4_guest::kUpgradeShopVtable, fm4_guest::kQuickUpgradeVtable, fm4_guest::kTuneMenuVtable,
+        fm4_guest::kBenchmarkVtable, fm4_guest::kLoadSaveTuneVtable, fm4_guest::kPaintMenuVtable,
+        fm4_guest::kLiveryColorSelectVtable, fm4_guest::kLiveryLayerSelectVtable,
+        fm4_guest::kLiveryLayerPositionVtable, fm4_guest::kLiveryVinylSelectVtable,
+        fm4_guest::kLiveryCatalogVtable, fm4_guest::kTintAmountVtable, fm4_guest::kLoadSaveLiveryVtable,
+        fm4_guest::kLoadSaveLiveryGroupVtable};
+    const auto table = LoadGuestWord(base, scene);
+    if (flow == 14 && table == fm4_guest::kUpgradeConfirmVtable && previous_scene &&
+        base[previous_scene + 0x4C] && LoadGuestWord(base, previous_scene) == fm4_guest::kUpgradeShopVtable) {
+      g_career_event_seen.store(CareerPage::kUpgradeShop, std::memory_order_relaxed);
+    } else if (std::find(workshop_scenes.begin(), workshop_scenes.end(), table) != workshop_scenes.end()) {
+      const auto page = table == fm4_guest::kTuneMenuVtable ? CareerPage::kTuneSetup
+                      : table == fm4_guest::kUpgradeShopVtable ? CareerPage::kUpgradeShop
+                      : table == fm4_guest::kQuickUpgradeVtable || table == fm4_guest::kPaintMenuVtable
+                        ? CareerPage::kWorkshopPicker : CareerPage::kWorkshop;
+      g_career_event_seen.store(page, std::memory_order_relaxed);
+    }
+  }
+  // Media popups change the flow while retaining the profile; settings replace the scene itself.
+  profile_on_stack = profile != 0;
+  if (scene && base[scene + 0x4C]) {
+    if (profile) {
+      g_career_event_seen.store(scene == profile ? CareerPage::kProfile : CareerPage::kProfileChild, std::memory_order_relaxed);
+    } else if (flow == 10) {
+      constexpr std::array pages{fm4_guest::kProfileControllerVtable, fm4_guest::kProfileHudVtable,
+          fm4_guest::kProfileAudioVtable, fm4_guest::kProfileVideoVtable, fm4_guest::kProfileMultiscreenVtable,
+          fm4_guest::kProfileHeadTrackingVtable, fm4_guest::kTeamCreditsVtable};
+      if (std::find(pages.begin(), pages.end(), LoadGuestWord(base, scene)) != pages.end())
+        g_career_event_seen.store(CareerPage::kProfileChild, std::memory_order_relaxed);
+    }
+  }
+  if (scene && base[scene + 0x4C] && (flow == 16 || flow == 17)) {
+    const auto table = LoadGuestWord(base, scene);
+    if (flow == 16 && table == fm4_guest::kCareerEventSelectVtable) g_career_event_seen.store(CareerPage::kEventList, std::memory_order_relaxed);
+    if (flow == 17 && table == fm4_guest::kWorldTourVtable) g_career_event_seen.store(CareerPage::kWorldTour, std::memory_order_relaxed);
+  }
+  // The flow changes before the outgoing main-menu tile leaves the stack.
+  if (flow == 0) home_scene = splash ? scene : 0;
+  else if ((flow != 2 && flow != 5 && flow != 10) || scene != home_scene || !splash) home_scene = 0;
+  if (home_scene) g_splash_seen.store(true, std::memory_order_relaxed);
+  if (scene && (race_picker_flow || flow == 10 || flow == 11 || flow == 16 || flow == 17)) {
+    if (register_car) scene = register_car;
+    // The action sheet leaves My Cars visible underneath. Its own scene has no carousel rows.
+    if (flow == 10 && previous_scene && LoadGuestWord(base, scene) == fm4_guest::kPopupMenuSceneVtable &&
+        LoadGuestWord(base, previous_scene) == fm4_guest::kMyCarsSceneVtable) scene = previous_scene;
+    const uint32_t table = LoadGuestWord(base, scene);
+    const bool initialized = base[scene + 0x4C] != 0;
+    const auto picker = race_picker_flow ? fm4_static_recomp::RacePickerForScene(
+        flow, table, fm4_guest::kCarPickerSceneVtable, fm4_guest::kManufacturerPickerSceneVtable,
+        fm4_guest::kTrackPickerSceneVtable, fm4_guest::kEnvironmentPickerSceneVtable, initialized)
+        : (flow == 16 || flow == 17) ? fm4_static_recomp::EventPickerForScene(
+            flow, table, fm4_guest::kCareerRaceSelectVtable, fm4_guest::kRegisterCarVtable, initialized)
+        : fm4_static_recomp::CareerCarsPickerForScene(
+            flow, table, fm4_guest::kMyCarsSceneVtable, fm4_guest::kHomespaceSelectSceneVtable,
+            fm4_guest::kManufacturerPickerSceneVtable, fm4_guest::kCarPickerSceneVtable, initialized);
+    if (picker != FreePlayPicker::kNone) {
+      if (REXCVAR_GET(fm4_ultrawide)) PublishPickerRows(base, scene, picker);
+      g_picker_seen.store(picker, std::memory_order_relaxed);
+    }
+  }
+}
+
+void Fm4ShowroomBackgroundMode(PPCRegister& r3, PPCRegister& r4) {
+  FM4_HOOK_CENSUS();
+  const uint8_t* const base = rex::system::kernel_state()->memory()->virtual_membase();
+  const uint32_t frontend = LoadGuestWord(base, fm4_guest::kFrontendFlowPointer);
+  const uint32_t flow = frontend ? LoadGuestWord(base, frontend + 0x10) : 0;
+  g_showroom_background.store(r3.u32, std::memory_order_relaxed);
+  g_autovista_picker.store(flow == 2 && r4.u32 == 3, std::memory_order_relaxed);
+  g_autovista_walkaround.store(flow == 2 && r4.u32 == 15, std::memory_order_relaxed);
+  const uint32_t owner = LoadGuestWord(base, r3.u32 + 0xBC4);
+  g_paint_exit_view.SetBackground(flow, LoadGuestWord(base, r3.u32 + 0xBC8), r4.u32, owner);
+  const uint32_t control = fm4_static_recomp::FrontendShowroomControl(flow, r4.u32, owner);
+  g_showroom_control.store(control, std::memory_order_release);
+}
+
+void Fm4ShowroomViewAspect(PPCRegister& r30, PPCRegister& r31, PPCRegister& f31) {
+  FM4_HOOK_CENSUS();
+  const uint32_t control = g_showroom_control.load(std::memory_order_acquire);
+  if (!control && !g_paint_exit_view.pending()) return;
+  uint8_t* const base = rex::system::kernel_state()->memory()->virtual_membase();
+  const uint32_t slot = r31.u32;
+  const auto x = LoadGuestWord(base, slot + 0x60), y = LoadGuestWord(base, slot + 0x64);
+  const auto width = LoadGuestWord(base, slot + 0x68), height = LoadGuestWord(base, slot + 0x6C);
+  const auto owner = LoadGuestWord(base, slot + 0x5C);
+  const auto page = g_career_event_layout.load(std::memory_order_relaxed);
+  const float scale = g_view_aspect_scale.load(std::memory_order_relaxed);
+  const auto inset = fm4_static_recomp::UpgradePreviewViewport(scale);
+  const uint8_t mode = base[slot + 0x78];
+  const bool exiting_paint = g_paint_exit_view.Submit(owner, x, y, width, height, mode);
+  const bool workshop = control && owner == control && !mode &&
+      ((page == CareerPage::kWorkshop && x == 0 && y == 0 && width == 1280 && height == 719) ||
+       (page == CareerPage::kUpgradeShop && x == uint32_t(inset.x) && width == uint32_t(inset.width) &&
+        y == 169 && height == 312));
+  if (workshop || fm4_static_recomp::IsShowroomAspectSlot(control, owner, x, y, width, height, mode)) {
+    g_showroom_view_seen.store(control, std::memory_order_relaxed);
+  } else if (!exiting_paint || scale <= 1.0f) {
+    return;
+  }
+  if (scale == 1.0f) return;
+  f31.f64 = double(float(f31.f64) * scale);
+  if (scale < 1.0f) {
+    // The FOV setter has run; projection and the visibility volume both read this field.
+    constexpr float kRadiansPerDegree = std::numbers::pi_v<float> / 180.0f;
+    const float fov = std::bit_cast<float>(LoadGuestWord(base, slot + 0x50));
+    const float adapted = fm4_static_recomp::VertPlusFov(fov * kRadiansPerDegree, scale);
+    StoreGuestWord(base + r30.u32 + 0x104, std::bit_cast<uint32_t>(adapted / kRadiansPerDegree));
+  }
+}
+
+// Motion blur rebuilds the camera's projection with a fixed 9/16 for its X scale (Rev 1
+// 82882838, in f28): the widened race camera's is 9/16 divided by its widening.
+void Fm4MotionBlurAspect(PPCRegister& f28) {
+  FM4_HOOK_CENSUS();
+  const float scale = g_race_aspect_scale.load(std::memory_order_relaxed);
+  if (scale != 1.0f) {
+    f28.f64 = double(float(f28.f64) / scale);
   }
 }
 
@@ -1331,12 +1705,12 @@ void Fm4MusicStreamPlaying(PPCRegister& r31, PPCRegister& r3) {
 
 void Fm4MusicMovieStarted(PPCRegister& r31) {
   FM4_HOOK_CENSUS();
-  fm4_static_recomp::SetCustomMusicMoviePlaying(r31.u32, true);
+  fm4_static_recomp::SetNativeMoviePlaying(r31.u32, true);
 }
 
 void Fm4MusicMovieStopped(PPCRegister& r31) {
   FM4_HOOK_CENSUS();
-  fm4_static_recomp::SetCustomMusicMoviePlaying(r31.u32, false);
+  fm4_static_recomp::SetNativeMoviePlaying(r31.u32, false);
 }
 
 void Fm4MainLoopSession(PPCRegister& r11) {
@@ -1374,6 +1748,7 @@ void Fm4MainLoopSession(PPCRegister& r11) {
       ReplayBlur() != g_applied_replay_blur.load(std::memory_order_relaxed)) {
     ApplyPixelShaderConstantOverride();
   }
+  UpdateUltrawide();
 }
 
 void Fm4RaceMenuSceneCreated(PPCRegister& r3) {
@@ -1816,6 +2191,10 @@ void SetInputTick(std::function<void()> tick) {
   g_input_tick = std::move(tick);
 }
 
+void SetUltrawideWindowSize(uint32_t width, uint32_t height) {
+  g_window_aspect_scale.store(UltrawideScale(width, height), std::memory_order_relaxed);
+}
+
 void SetGraphicsPageOpener(std::function<void()> opener) {
   const std::lock_guard lock(g_graphics_page_mutex);
   g_graphics_page_opener = std::move(opener);
@@ -2112,4 +2491,917 @@ bool Fm4AudioStableGain(PPCContext&, uint8_t* base, PPCRegister& r21, PPCRegiste
   r21.u64 -= processed;
   r28.u64 += uint64_t(processed) * r23.u32 * 4;
   return r21.u32 == 0;
+}
+
+namespace {
+float LoadGuestFloat(const uint8_t* base, uint32_t address) {
+  return std::bit_cast<float>(LoadGuestWord(base, address));
+}
+
+void StoreGuestFloat(uint8_t* base, uint32_t address, float value) {
+  const uint32_t word = std::byteswap(std::bit_cast<uint32_t>(value));
+  std::memcpy(base + address, &word, 4);
+}
+
+// On a row-vector world matrix the selected column scales and its translation maps.
+void MapUiMatrix(uint8_t* base, uint32_t matrix, fm4_static_recomp::XMap map, bool vertical) {
+  const uint32_t column = matrix + (vertical ? 4 : 0);
+  for (uint32_t row = 0; row < 3; ++row) {
+    StoreGuestFloat(base, column + 0x10 * row, map.scale * LoadGuestFloat(base, column + 0x10 * row));
+  }
+  StoreGuestFloat(base, column + 0x30, map(LoadGuestFloat(base, column + 0x30)));
+}
+
+// A drawn quad's box on the canvas: its mesh's vertices (stride 0x20, position first) through a
+// world matrix (the node's +7C, or the published copy at the element's +10, same X column).
+// Renderer element E = Q[0]; mesh record = E[5C][E8] + 0x60 * E[98], vertex count at +0, vertex
+// fetch constant at +48 (physical address, size in words).
+fm4_static_recomp::UiBox ElementBox(uint8_t* base, uint32_t element, uint32_t matrix) {
+  fm4_static_recomp::UiBox box;
+  const uint32_t context = element ? LoadGuestWord(base, element + 0x5C) : 0;
+  if (context == 0) return box;
+  const uint32_t mesh = LoadGuestWord(base, context + 0xE8) + 0x60 * LoadGuestWord(base, element + 0x98);
+  const uint32_t fetch0 = LoadGuestWord(base, mesh + 0x48), fetch1 = LoadGuestWord(base, mesh + 0x4C);
+  const uint32_t physical = fetch0 & 0x1FFFFFFC;
+  if ((fetch0 & 3) != 3 || physical == 0) return box;
+  const uint32_t count = std::min({LoadGuestWord(base, mesh), ((fetch1 >> 2) & 0xFFFFFF) / 8, 64u});
+  const uint8_t* vertices = rex::system::kernel_state()->memory()->TranslatePhysical<uint8_t*>(physical);
+  float m[3][2];
+  for (uint32_t row = 0; row < 3; ++row) {
+    m[row][0] = LoadGuestFloat(base, matrix + 0x10 * row);
+    m[row][1] = LoadGuestFloat(base, matrix + 0x10 * row + 4);
+  }
+  const float tx = LoadGuestFloat(base, matrix + 0x30), ty = LoadGuestFloat(base, matrix + 0x34);
+  for (uint32_t i = 0; i < count; ++i) {
+    const float x = LoadGuestFloat(vertices, 0x20 * i), y = LoadGuestFloat(vertices, 0x20 * i + 4),
+                z = LoadGuestFloat(vertices, 0x20 * i + 8);
+    const float wx = x * m[0][0] + y * m[1][0] + z * m[2][0] + tx;
+    const float wy = x * m[0][1] + y * m[1][1] + z * m[2][1] + ty;
+    box.x.Add(wx, wx);
+    box.y.Add(wy, wy);
+  }
+  return box;
+}
+
+fm4_static_recomp::UiBox QuadBox(uint8_t* base, uint32_t node) {
+  return ElementBox(base, LoadGuestWord(base, node), node + 0x7C);
+}
+
+constexpr std::string_view kPickerWarehouse = "game:\\media\\ui\\textures\\ui4\\buycar\\thumbnail_background.xds";
+constexpr std::string_view kPickerSpotlight = "game:\\media\\ui\\textures\\ui4\\buycar\\manu_select_bg.xds";
+
+std::string_view UiTexturePath(const uint8_t* base, uint32_t texture) {
+  const uint32_t resource = texture ? LoadGuestWord(base, texture + 0x110) : 0;
+  if (!resource) return {};
+  const uint32_t name = LoadGuestWord(base, resource + 0x84) < 16 ? resource + 0x70 : LoadGuestWord(base, resource + 0x70);
+  return {reinterpret_cast<const char*>(base + name), LoadGuestWord(base, resource + 0x80)};
+}
+
+std::string_view UiElementTexturePath(const uint8_t* base, uint32_t element) {
+  const uint32_t material = element ? LoadGuestWord(base, element + 0x70) : 0;
+  if (!material) return {};
+  const uint32_t textures = LoadGuestWord(base, material + 0xDC);
+  return textures == LoadGuestWord(base, material + 0xE0) ? std::string_view{} : UiTexturePath(base, LoadGuestWord(base, textures));
+}
+
+// A text's box on the canvas: the layout its element caches (alignment +DC/+E0, measured size
+// +108/+10C, layout offset +110/+114; RE 8233F5A0) through a world matrix. Pending layout can retain stale bounds;
+// culling against them would skip the native draw that measures the text.
+fm4_static_recomp::UiBox TextBox(uint8_t* base, uint32_t element, uint32_t matrix) {
+  if (base[element + kTextElementLayout]) return {};
+  using fm4_static_recomp::TextSpan;
+  fm4_static_recomp::XSpan lx = TextSpan(LoadGuestWord(base, element + 0xDC), LoadGuestFloat(base, element + 0x108),
+                                         LoadGuestFloat(base, element + 0x110), false);
+  fm4_static_recomp::XSpan ly = TextSpan(LoadGuestWord(base, element + 0xE0), LoadGuestFloat(base, element + 0x10C),
+                                         LoadGuestFloat(base, element + 0x114), true);
+  if (lx.empty() || ly.empty()) lx = ly = {0.0f, 0.0f};
+  fm4_static_recomp::UiBox box;
+  for (const float x : {lx.lo, lx.hi}) {
+    for (const float y : {ly.lo, ly.hi}) {
+      const float wx = x * LoadGuestFloat(base, matrix) + y * LoadGuestFloat(base, matrix + 0x10) +
+                       LoadGuestFloat(base, matrix + 0x30);
+      const float wy = x * LoadGuestFloat(base, matrix + 4) + y * LoadGuestFloat(base, matrix + 0x14) +
+                       LoadGuestFloat(base, matrix + 0x34);
+      box.x.Add(wx, wx);
+      box.y.Add(wy, wy);
+    }
+  }
+  return box;
+}
+
+// fm4_ultrawide's UI placement state per Anark traversal: the open path from the root, each
+// subtree's content box before placement, from the last tick (decides) and this one (grows), and
+// the placements its children got when their parent was visited.
+struct UiPathEntry {
+  uint32_t node = 0;
+  uint32_t depth = 0;
+  fm4_static_recomp::XMap map;  // placement of this node, its ancestors' included
+  bool placed = false;          // this node or an ancestor took a placement
+  bool native_picker_row = false;
+};
+struct UiScene {
+  uint64_t tick = 0;
+  std::unordered_map<uint32_t, fm4_static_recomp::UiBox> last, current;
+  std::unordered_map<uint32_t, fm4_static_recomp::UiPlacement> decided;
+  std::vector<UiPathEntry> path;
+};
+
+// A traversed quad's or text's renderer element: its node and the placement it took.
+struct UiPlacedElement {
+  uint32_t node;
+  fm4_static_recomp::XMap map;
+  fm4_static_recomp::XMap texture;
+  bool native_picker_row;
+  bool badge_caption;
+};
+thread_local float t_badge_grid_scale;
+
+// The UI placement's state, under one lock: scenes by traversal, and the renderer elements
+// traversed this tick and the last, for the draw hooks.
+struct UiPlacementState {
+  std::mutex mutex;
+  std::unordered_map<uint32_t, UiScene> scenes;
+  uint64_t tick = 0;
+  float scale = 1.0f;
+  FreePlayPicker row_owner = FreePlayPicker::kNone;
+  std::array<uint32_t, fm4_static_recomp::kExpandedPickerRows> picker_rows{};
+  std::unordered_map<uint32_t, UiPlacedElement> elements, last_elements;
+};
+UiPlacementState g_ui;
+
+void PublishPickerRows(const uint8_t* base, uint32_t scene, FreePlayPicker picker) {
+  const uint32_t list = LoadGuestWord(base, scene + (picker == FreePlayPicker::kCar ? 0x16C : picker == FreePlayPicker::kTrack ? 0x160 : 0x164));
+  decltype(g_ui.picker_rows) packets{};
+  if (list) {
+    const uint32_t begin = LoadGuestWord(base, list + 0x130);
+    const uint32_t end = LoadGuestWord(base, list + 0x134);
+    const auto count = fm4_static_recomp::PickerRowCount(picker, end - begin);
+    // The native row controls keep the same Anark packets when the data and animation change.
+    for (uint32_t i = 0; i < count; ++i) {
+      const uint32_t row = LoadGuestWord(base, begin + 4 * i);
+      const uint32_t handle = row ? LoadGuestWord(base, row + 0x54) : 0;
+      const uint32_t native = handle ? LoadGuestWord(base, handle + 0x10) : 0;
+      if (native) packets[i] = LoadGuestWord(base, native + 4);
+    }
+  }
+  const std::lock_guard lock(g_ui.mutex);
+  g_ui.row_owner = picker;
+  g_ui.picker_rows = packets;
+}
+
+std::optional<UiPlacedElement> FindPlacedUiElement(uint32_t element, float scale) {
+  const std::lock_guard lock(g_ui.mutex);
+  if (g_ui.scale != scale) return {};
+  if (const auto now = g_ui.elements.find(element); now != g_ui.elements.end()) return now->second;
+  if (const auto last = g_ui.last_elements.find(element); last != g_ui.last_elements.end()) return last->second;
+  return {};
+}
+
+// Places the children of a group that took no placement itself (child at +DC, sibling at +D8).
+void PlaceUiChildren(const uint8_t* base, UiScene& scene, uint32_t node, bool vertical) {
+  std::vector<uint32_t> children;
+  std::vector<fm4_static_recomp::UiSibling> siblings;
+  for (uint32_t child = LoadGuestWord(base, node + 0xDC); child != 0 && children.size() < 1024;
+       child = LoadGuestWord(base, child + 0xD8)) {
+    const auto last = scene.last.find(child);
+    const uint8_t kind = base[child + 0xA];
+    children.push_back(child);
+    siblings.push_back({last == scene.last.end() ? fm4_static_recomp::UiBox{} : last->second,
+                        kind == 2 || kind == 9});
+  }
+  const auto placed = vertical ? fm4_static_recomp::PlaceUiSiblingsY(siblings)
+                               : fm4_static_recomp::PlaceUiSiblings(siblings);
+  for (size_t i = 0; i < children.size(); ++i) scene.decided[children[i]] = placed[i];
+}
+}  // namespace
+
+// Each Anark node after its inherited matrix is pushed (Rev 1 8233D04C in 8233CFF8; r30 = the
+// traversal, its stack {matrix 0x40, opacity +40, dirty +44} at +2C, r31 = the node: kind +A,
+// inherited opacity +E4, world +7C, flags +FB). In adapted race frames every group's children are
+// placed together on the expanded axis from their content in the last tick: a placed node's world
+// and its pushed matrix are mapped, its children recompute from that, and flags 10 (publish
+// now) and 20 (rebuild next tick, so the mapping never accumulates) are set. Cameras stay.
+void Fm4UltrawideUi(PPCRegister& r30, PPCRegister& r31) {
+  using fm4_static_recomp::UiBox;
+  using fm4_static_recomp::UiPlacement;
+  const float scale = g_view_aspect_scale.load(std::memory_order_relaxed);
+  const auto picker = g_picker_layout.load(std::memory_order_relaxed);
+  const bool picker_layout = picker != FreePlayPicker::kNone;
+  const std::lock_guard lock(g_ui.mutex);
+  if (g_ui.scale != scale) {
+    g_ui.scale = scale;
+    g_ui.elements.clear();
+    g_ui.last_elements.clear();
+  }
+  if (scale == 1.0f) {
+    g_ui.scenes.clear();
+    return;
+  }
+  const bool vertical = scale < 1.0f;
+  uint8_t* const base = rex::system::kernel_state()->memory()->virtual_membase();
+  const uint32_t stack = r30.u32 + 0x2C;
+  const uint32_t depth = LoadGuestWord(base, stack + 0x28);
+  const uint32_t pushed = LoadGuestWord(base, stack + 0x20) + 0x48 * (depth - 1);
+  const uint32_t node = r31.u32;
+  UiScene& scene = g_ui.scenes[r30.u32];
+  const uint64_t tick = g_ui_tick.load(std::memory_order_relaxed);
+  if (g_ui.tick != tick) {
+    g_ui.last_elements.swap(g_ui.elements);
+    g_ui.elements.clear();
+    g_ui.tick = tick;
+  }
+  if (scene.tick != tick) {
+    scene.last.swap(scene.current);
+    scene.current.clear();
+    scene.decided.clear();
+    scene.tick = tick;
+  }
+  while (!scene.path.empty() && scene.path.back().depth >= depth) scene.path.pop_back();
+  const UiPathEntry parent = scene.path.empty() ? UiPathEntry{} : scene.path.back();
+  const uint8_t kind = base[node + 0xA];
+  const bool quad = kind == 2 || kind == 9;
+  fm4_static_recomp::XMap own, texture;
+  bool badge_caption = false;
+  bool placed = parent.placed;
+  bool native_picker_row = parent.native_picker_row;
+  UiPlacement placement = UiPlacement::kUnknown;
+  if (!vertical && kind == 1 && parent.node) {
+    const uint32_t record = LoadGuestWord(base, node + 4);
+    const uint32_t group = LoadGuestWord(base, parent.node + 4);
+    if (record && group) {
+      if (const auto map = fm4_static_recomp::RaceHudWidgetMap(LoadGuestWord(base, group),
+              LoadGuestWord(base, record), scale)) {
+        own = parent.map.Inverted().Then(*map);
+        placed = true;
+      }
+    }
+  }
+  if (!vertical && picker_layout && picker == g_ui.row_owner && kind == 1) {
+    if (const auto native = fm4_static_recomp::NativePickerRowPlacement(g_ui.picker_rows, node, parent.map)) {
+      own = *native;
+      placed = true;
+      native_picker_row = true;
+    }
+  }
+  if (!vertical && picker == FreePlayPicker::kTrack && kind == 1 && parent.node &&
+      fm4_static_recomp::IsTrackDividerOverlay(LoadGuestFloat(base, node + 0x6C),
+          LoadGuestFloat(base, node + 0x70), LoadGuestFloat(base, node + 0x74),
+          parent.map.Inverse(LoadGuestFloat(base, parent.node + 0xAC)),
+          LoadGuestFloat(base, parent.node + 0xB0))) {
+    // Both track pickers flatten their stationary lines into the list overlay at runtime.
+    own = parent.map.Inverted();
+    placed = true;
+    native_picker_row = true;
+  }
+  if (!vertical && picker_layout && kind == 1 &&
+      std::abs(LoadGuestFloat(base, node + 0x6C) + 525.0f) < 0.5f &&
+      std::abs(LoadGuestFloat(base, node + 0x70) - 74.0f) < 0.5f) {
+    const uint32_t child = LoadGuestWord(base, node + 0xDC);
+    if (child && base[child + 0xA] == 1 && std::abs(LoadGuestFloat(base, child + 0x70) + 201.0f) < 0.5f) {
+      // The list dividers are stationary. Anchor their group once, not each line to its nearest screen edge.
+      own = parent.map.Inverted();
+      placed = true;
+      native_picker_row = true;
+    }
+  }
+  if (picker == FreePlayPicker::kTrack && (quad || kind == 5)) {
+    const float x = LoadGuestFloat(base, node + 0x6C), y = LoadGuestFloat(base, node + 0x70);
+    if (fm4_static_recomp::IsTrackLayoutDescriptionAnchor(quad, x, y) ||
+        (vertical && quad && fm4_static_recomp::IsTrackHeaderPlate(x, y))) {
+      const auto column = vertical ? fm4_static_recomp::UiPlacementMapY(UiPlacement::kRight, {}, scale)
+                                   : fm4_static_recomp::UiPlacementMap(UiPlacement::kRight, {}, scale);
+      own = parent.map.Inverted().Then(vertical && quad && fm4_static_recomp::IsTrackPanelDivider(x, y)
+                                           ? fm4_static_recomp::TrackPanelDividerMapY(scale) : column);
+      placed = true;
+    }
+  }
+  if (kind == 5 && picker == FreePlayPicker::kManufacturer) {
+    const float x = LoadGuestFloat(base, node + 0xAC), y = LoadGuestFloat(base, node + 0xB0);
+    const float stock_x = vertical ? x : parent.map.Inverse(x);
+    const float stock_y = vertical ? parent.map.Inverse(y) : y;
+    if (fm4_static_recomp::IsManufacturerHistoryAnchor(stock_x, stock_y)) {
+      own = parent.map.Inverted().Then(fm4_static_recomp::ManufacturerHistoryMap(stock_x, stock_y, scale));
+      placed = true;
+    }
+  }
+  if (!vertical && quad && picker == FreePlayPicker::kAutovista) {
+    auto box = QuadBox(base, node);
+    box.x = {parent.map.Inverse(box.x.lo), parent.map.Inverse(box.x.hi)};
+    if (fm4_static_recomp::IsAutovistaTile(box)) {
+      own = parent.map.Inverted();
+      native_picker_row = placed = true;
+    }
+  }
+  const auto career = g_career_event_layout.load(std::memory_order_relaxed);
+  const bool workshop_picker = career == CareerPage::kWorkshopPicker || career == CareerPage::kUpgradeShop;
+  if (quad && (picker_layout || workshop_picker) && g_picker_carousel_wide.load(std::memory_order_relaxed)) {
+    const float y = LoadGuestFloat(base, node + 0xB0);
+    if (std::abs(y + 188.5f) < 1.0f || std::abs(y + 253.5f) < 1.0f) {
+      auto box = QuadBox(base, node);
+      if (!box.empty()) {
+        box.x = {parent.map.Inverse(box.x.lo), parent.map.Inverse(box.x.hi)};
+        const auto layout = fm4_static_recomp::PickerCarouselMap(box, scale);
+        if (!layout.identity()) {
+          own = parent.map.Inverted().Then(layout);
+          placed = true;
+          if (workshop_picker && fm4_static_recomp::IsPickerCarouselDivider(box)) native_picker_row = true;
+        }
+      }
+    }
+  }
+  const bool workshop = workshop_picker || career == CareerPage::kWorkshop || career == CareerPage::kTuneSetup;
+  if (!vertical && career == CareerPage::kWorkshop && depth == 5 && kind == 1 && parent.node &&
+      std::abs(LoadGuestFloat(base, parent.node + 0x6C) - 22) < 0.5f &&
+      std::abs(LoadGuestFloat(base, parent.node + 0x70) - 147) < 0.5f &&
+      std::abs(LoadGuestFloat(base, node + 0x6C)) < 0.5f &&
+      std::abs(LoadGuestFloat(base, node + 0x70) - 22) < 0.5f) {
+    // The vinyl tabs scroll as a unit. At either end their combined text bounds are off-centre.
+    own = parent.map.Inverted();
+    placed = true;
+  }
+  if (!vertical && career == CareerPage::kWorkshop && kind == 1 && parent.node) {
+    const float x = LoadGuestFloat(base, node + 0x6C), y = LoadGuestFloat(base, node + 0x70);
+    const bool readout = depth == 4 && std::abs(x - 103) < 0.5f && std::abs(y + 259) < 0.5f;
+    const bool tabs = (depth == 7 || depth == 8) && std::abs(y - 16) < 0.5f &&
+        std::abs(LoadGuestFloat(base, parent.node + 0x6C)) < 0.5f &&
+        std::abs(LoadGuestFloat(base, parent.node + 0x70) - (depth == 7 ? -22 : 7)) < 0.5f;
+    // Missing neighbors or a single visible value must not pull the whole group to an edge.
+    if (tabs || readout) {
+      own = parent.map.Inverted();
+      placed = true;
+    }
+  }
+  if (!vertical && career == CareerPage::kWorkshop && quad && (depth == 6 || depth == 8) && scene.path.size() >= 2) {
+    const uint32_t shelf = scene.path[scene.path.size() - 2].node;
+    const bool values = depth == 6 && std::abs(LoadGuestFloat(base, shelf + 0x70) + 293) < 0.5f &&
+                        std::abs(LoadGuestFloat(base, parent.node + 0x70) - 9) < 0.5f;
+    const bool bumpers = depth == 8 && std::abs(LoadGuestFloat(base, shelf + 0x70) + 22) < 0.5f &&
+                         std::abs(LoadGuestFloat(base, parent.node + 0x70)) < 0.5f;
+    if (values || bumpers) {
+      const auto span = QuadBox(base, node).x;
+      if (!span.empty() && std::abs((span.hi - span.lo) / parent.map.scale - 1) < 0.1f) {
+        const float centre = parent.map.Inverse((span.lo + span.hi) * 0.5f);
+        const float edge = bumpers ? std::copysign((scale - 1) * fm4_static_recomp::kUiCanvasHalfWidth, centre) : 0;
+        own = parent.map.Inverted().Then({scale, centre * (1 - scale) + edge});
+        placed = true;
+      }
+    }
+  }
+  if (!vertical && career == CareerPage::kTuneSetup) {
+    if (const auto map = fm4_static_recomp::TuneSetupMap(depth, kind, LoadGuestFloat(base, node + 0x6C),
+                                                         LoadGuestFloat(base, node + 0x70), scale)) {
+      own = parent.map.Inverted().Then(*map);
+      placed = true;
+    }
+  }
+  if (quad && !vertical && (picker_layout || workshop) && UiElementTexturePath(base, LoadGuestWord(base, node)) ==
+          (UsesCarPickerBackdrop(picker) ? kPickerWarehouse : kPickerSpotlight)) {
+    const auto span = QuadBox(base, node).x;
+    // The stats cover the rightmost 285 units. Keep four underneath to hide the texture's dark edge.
+    const auto backdrop = fm4_static_recomp::PlacePickerBackdrop(
+        {parent.map.Inverse(span.lo), parent.map.Inverse(span.hi)}, scale, picker == FreePlayPicker::kCar ? 281.0f : 0.0f);
+    if (!backdrop.geometry.identity()) {
+      own = parent.map.Inverted().Then(backdrop.geometry);
+      // The spotlight has an authored two-period mirror; a [0,1] clamp exposes its bright center.
+      if (UsesCarPickerBackdrop(picker)) texture = backdrop.texture;
+      placed = true;
+    }
+  }
+  if (!vertical && quad && std::abs(LoadGuestFloat(base, node + 0xB0)) < 1.0f) {
+    const bool picker_fade = workshop || picker == FreePlayPicker::kCar || picker == FreePlayPicker::kManufacturer;
+    // The Shop traverses its first fade before the presenter receives the new page.
+    const uint32_t frontend = !picker_fade && kind == 2 && depth == 4 &&
+                                      (career == CareerPage::kNone || career == CareerPage::kCareerMenu)
+                                  ? LoadGuestWord(base, fm4_guest::kFrontendFlowPointer) : 0;
+    if (picker_fade || (frontend && LoadGuestWord(base, frontend + 0x10) == 14)) {
+      auto box = QuadBox(base, node);
+      if (!box.empty()) {
+        box.x = {parent.map.Inverse(box.x.lo), parent.map.Inverse(box.x.hi)};
+        if (fm4_static_recomp::IsFullPickerFade(box)) {
+          own = parent.map.Inverted().Then(fm4_static_recomp::XMap{scale, 0.0f});
+          placed = true;
+        }
+      }
+    }
+  }
+  if (!vertical && (career == CareerPage::kProfile || career == CareerPage::kProfileChild)) {
+    // The player card and saved thumbnail share the preview's centre, not the nearest screen edge.
+    placed = true;
+    const float x = LoadGuestFloat(base, node + 0x6C), y = LoadGuestFloat(base, node + 0x70);
+    const auto stat = fm4_static_recomp::ProfileStatMap(depth, kind, x, y, scale);
+    const float edge = (scale - 1) * fm4_static_recomp::kUiCanvasHalfWidth;
+    const auto badge_root = [&](uint32_t n) {
+      if (std::abs(LoadGuestFloat(base, n + 0x6C) + 525) >= 0.5f) return false;
+      const float y = LoadGuestFloat(base, n + 0x70);
+      return std::abs(y - 84) < 0.5f || std::abs(y - 186) < 0.5f;
+    };
+    const bool badge_grid = career == CareerPage::kProfileChild &&
+        ((depth == 4 && kind == 1 && badge_root(node)) ||
+         std::any_of(scene.path.begin(), scene.path.end(), [&](const UiPathEntry& entry) {
+           return entry.depth == 4 && badge_root(entry.node);
+         }));
+    if (badge_grid) {
+      const auto grid = fm4_static_recomp::ProfileRowSpan({-525, 575}, -edge, edge);
+      if (depth == 4) {
+        own = parent.map.Inverted().Then(grid);
+      } else if (depth >= 9 && quad && std::any_of(scene.path.begin(), scene.path.end(), [&](const UiPathEntry& entry) {
+                   return entry.depth == 6 && std::abs(LoadGuestFloat(base, entry.node + 0x70)) < 0.5f;
+                 })) {
+        const auto span = QuadBox(base, node).x;
+        if (!span.empty() && (span.hi - span.lo) / parent.map.scale < 200) {
+          const float centre = (span.lo + span.hi) / 2;
+          own = {1 / parent.map.scale, centre * (1 - 1 / parent.map.scale)};
+        }
+      } else if (depth == 10 && kind == 5) {
+        badge_caption = true;
+      }
+    } else if (career == CareerPage::kProfile && depth == 10 && kind == 5 && std::abs(x - 289) < 0.5f && std::abs(y + 17) < 0.5f) {
+      const auto ink = TextBox(base, LoadGuestWord(base, node), node + 0x7C).x;
+      // Keep the row's animation: its column midpoint is 133.5 units left of the name anchor.
+      if (!ink.empty()) own = {1, LoadGuestFloat(base, node + 0xAC) - 133.5f - edge / 2 - (ink.lo + ink.hi) / 2};
+    } else if (!stat.identity()) {
+      own = parent.map.Inverted().Then(stat);
+    } else if (kind == 1) {
+      own = fm4_static_recomp::ProfileGroupMap(depth, x, y, scale);
+    } else if (quad) {
+      const auto bounds = QuadBox(base, node);
+      const fm4_static_recomp::XSpan stock{parent.map.Inverse(bounds.x.lo), parent.map.Inverse(bounds.x.hi)};
+      const auto at = [](float a, float b) { return std::abs(a - b) < 1.f; };
+      const bool title_rows = career == CareerPage::kProfileChild && (depth == 9 || depth == 10) &&
+          std::any_of(scene.path.begin(), scene.path.end(), [&](const UiPathEntry& entry) {
+            return entry.depth == 4 && at(LoadGuestFloat(base, entry.node + 0x6C), -525) &&
+                   at(LoadGuestFloat(base, entry.node + 0x70), 146);
+          });
+      const auto photo = career == CareerPage::kProfileChild && depth == 5 && !stock.empty()
+          ? fm4_static_recomp::ProfilePhotoMap(UiElementTexturePath(base, LoadGuestWord(base, node)), stock, scale)
+          : std::nullopt;
+      if (photo) {
+        own = parent.map.Inverted().Then(*photo);
+      } else if (career == CareerPage::kProfileChild && depth == 5 && at(stock.hi - stock.lo, 285) &&
+          (at(stock.lo, 575) || at(stock.lo, 574)) && parent.node &&
+          at(LoadGuestFloat(base, parent.node + 0x6C), 356) && at(LoadGuestFloat(base, parent.node + 0x70), 309)) {
+        own = parent.map.Inverted().Then({1, edge});
+      } else if (career == CareerPage::kProfileChild && depth == 5 && at(x, 574.5f) && at(y, 57) && at(stock.lo, 574)) {
+        own = parent.map.Inverted().Then({1, edge});
+      } else if (career == CareerPage::kProfile && depth == 10 && stock.lo >= 38 && stock.lo <= 43 &&
+          stock.hi >= 304 && stock.hi <= 311) {
+        own = parent.map.Inverted().Then(fm4_static_recomp::ProfileAffinityBarMap(edge));
+      } else if (title_rows && at(stock.lo, -525) && stock.hi >= 325 && stock.hi <= 356) {
+        own = parent.map.Inverted().Then(fm4_static_recomp::ProfileRowSpan(stock, -edge, edge));
+      } else if (title_rows && stock.lo >= 285 && stock.hi <= 356 && stock.hi > 307) {
+        own = parent.map.Inverted().Then({1, edge});
+      } else if (depth == 5 && stock.lo >= 348 && stock.lo <= 356 && stock.hi <= 357 && bounds.y.hi - bounds.y.lo > 200) {
+        own = parent.map.Inverted().Then({1, edge});
+      } else if (career == CareerPage::kProfile && depth == 4 && std::abs(stock.hi - stock.lo - 1280) < 1 &&
+          std::abs(bounds.y.lo + 361) < 1 && std::abs(bounds.y.hi - 361) < 1) {
+        // The entrance fade is centered on the detail panel rather than the canvas.
+        own = parent.map.Inverted().Then(fm4_static_recomp::XMap{scale, -scale * (stock.lo + stock.hi) / 2});
+      } else if (depth == 5 && std::abs(stock.hi - stock.lo - 1165) < 1.0f &&
+          UiElementTexturePath(base, LoadGuestWord(base, node)) == kPickerWarehouse) {
+        const auto backdrop = fm4_static_recomp::PlacePickerBackdrop(stock, scale);
+        own = parent.map.Inverted().Then(backdrop.geometry);
+        texture = backdrop.texture;
+      } else if (depth == 6 && std::abs(x + 321) < 0.5f && std::abs(y) < 0.5f &&
+                 UiElementTexturePath(base, LoadGuestWord(base, node)) == R"(game:\media\ui\textures\ui4\logos\forza\fm_credits_back.xds)") {
+        own = parent.map.Inverted().Then(fm4_static_recomp::UiPlacementMap(UiPlacement::kLeft, {}, scale));
+      } else if (depth == 5 && std::abs(x - 1270) < 0.5f && std::abs(y + 653) < 0.5f) {
+        // The footer end cap is authored inside the left-anchored header.
+        own = parent.map.Inverted().Then(fm4_static_recomp::UiPlacementMap(UiPlacement::kRight, {}, scale));
+      } else if (depth == 5 && std::abs(x - 650) < 0.5f && std::abs(y + 122.5f) < 0.5f &&
+                 std::abs(stock.hi - stock.lo - 1300) < 1) {
+        // The badge grid's backing has transparent margins; stretching it exposes a repeated strip.
+        own = {};
+      } else if (career == CareerPage::kProfileChild && depth == 5 && std::abs(x + 517) < 0.5f && std::abs(y - 1) < 0.5f) {
+        own = parent.map.Inverted().Then(fm4_static_recomp::UiPlacementMap(UiPlacement::kLeft, {}, scale));
+      } else if (!stock.empty() && career == CareerPage::kProfileChild && depth <= 7 &&
+                 stock.lo >= -540 && stock.lo <= -515 && stock.hi < 639) {
+        const auto placement = stock.hi < -490 ? UiPlacement::kLeft : UiPlacement::kStretch;
+        own = parent.map.Inverted().Then(fm4_static_recomp::UiPlacementMap(placement, stock, scale, true));
+      } else if (!stock.empty() && career == CareerPage::kProfile &&
+                 std::abs(stock.lo + 283) < 1 && (depth == 7 || depth == 11) && stock.hi > 0 && stock.hi < 400) {
+        own = parent.map.Inverted().Then(fm4_static_recomp::ProfileRowSpan(stock, -edge, stock.hi > 300 ? edge : 0));
+      } else if (!stock.empty() && stock.lo <= -285 && stock.hi >= 639 && stock.hi - stock.lo >= 920) {
+        own = parent.map.Inverted().Then(fm4_static_recomp::PlacePickerBackdrop(stock, scale).geometry);
+      }
+    }
+  }
+  if (!vertical && career == CareerPage::kEventList) {
+    const float x = LoadGuestFloat(base, node + 0x6C), y = LoadGuestFloat(base, node + 0x70);
+    if (depth == 6 && kind == 1 && parent.node &&
+        std::abs(LoadGuestFloat(base, parent.node + 0x6C) + 20) < 0.25f &&
+        std::abs(LoadGuestFloat(base, parent.node + 0x70) - 3) < 0.25f) {
+      const float stock_x = parent.map.Inverse(LoadGuestFloat(base, node + 0xAC));
+      own = {1, parent.map.scale * fm4_static_recomp::CalendarColumnSpread(scale) * std::clamp((stock_x + 502) / 624, 0.f, 1.f)};
+      placed = true;
+    } else if (const auto map = fm4_static_recomp::CareerEventMap(depth, kind, x, y, scale)) {
+      const bool description = depth == 5 && kind == 5 && std::abs(x + 135) < 0.25f && std::abs(y - 186) < 0.25f;
+      if ((kind == 1 && map->scale > 1) || description) {
+        const float zoom = fm4_static_recomp::CalendarZoom(scale);
+        const fm4_static_recomp::XMap row = description ? fm4_static_recomp::XMap{1, -280 * (zoom - 1)}
+                                                        : fm4_static_recomp::XMap{zoom, 180 * (1 - zoom)};
+        MapUiMatrix(base, node + 0x7C, row, true);
+        MapUiMatrix(base, pushed, row, true);
+      }
+      own = parent.map.Inverted().Then(*map);
+      placed = true;
+    }
+  }
+  if (g_autovista_walkaround.load(std::memory_order_relaxed)) {
+    // The world-space markers and animated diagrams share the camera's centre, not a menu edge.
+    placed = true;
+    if (kind == 1) {
+      own = fm4_static_recomp::AutovistaGroupMap(depth, LoadGuestFloat(base, node + 0x6C),
+                                                 LoadGuestFloat(base, node + 0x70), scale);
+    } else if (quad) {
+      const auto box = QuadBox(base, node);
+      if (!vertical && depth == 7 && std::abs(LoadGuestFloat(base, node + 0x6C) + 676) < 0.25f &&
+          std::abs(box.x.hi - box.x.lo - 1220) < 1) {
+        const float stretch = 1 + 2 * parent.map.offset / 1220;
+        own = {stretch, box.x.hi * (1 - stretch)};
+      }
+      if (!box.empty() && std::abs(box.x.lo + 640) <= 1 && std::abs(box.x.hi - 640) <= 1) {
+        if (!vertical) own = {scale, 0};
+        else if (box.y.lo <= -359 && box.y.hi >= 359) own = {1 / scale, 0};
+      }
+    }
+  }
+  if (!vertical && workshop_picker) {
+    const float x = LoadGuestFloat(base, node + 0x6C), y = LoadGuestFloat(base, node + 0x70);
+    if (kind == 1 && depth == 4 && std::abs(x - 25) < 0.25f &&
+        (std::abs(y + 189) < 0.25f || std::abs(y + 171) < 0.25f)) native_picker_row = true;
+    auto map = fm4_static_recomp::WorkshopPickerMap(depth, kind, x, y, scale);
+    if (career == CareerPage::kUpgradeShop && quad && parent.node && (depth == 7 || depth == 8)) {
+      const float px = LoadGuestFloat(base, parent.node + 0x6C), py = LoadGuestFloat(base, parent.node + 0x70);
+      if ((depth == 7 && std::abs(std::abs(px) - 880) < 0.25f && std::abs(py) < 0.25f) ||
+          (depth == 8 && std::abs(px - 5) < 0.25f && std::abs(py + 20.5f) < 0.25f)) {
+        auto box = QuadBox(base, node);
+        box.x = {parent.map.Inverse(box.x.lo), parent.map.Inverse(box.x.hi)};
+        map = depth == 8 ? fm4_static_recomp::UpgradeGridStrokeMap(box, scale)
+                         : fm4_static_recomp::UpgradeEndBackingMap(box, px < 0, scale);
+      }
+    }
+    if (career == CareerPage::kUpgradeShop && depth == 4 && quad &&
+        std::abs(x - 640) < 0.25f && std::abs(y - 360) < 0.25f) {
+      auto box = QuadBox(base, node);
+      box.x = {parent.map.Inverse(box.x.lo), parent.map.Inverse(box.x.hi)};
+      map = fm4_static_recomp::UpgradeMaskMap(box, scale);
+    }
+    if (map) {
+      own = parent.map.Inverted().Then(*map);
+      placed = true;
+    }
+  }
+  if (!vertical && career == CareerPage::kRaceInfo && depth == 6 && quad) {
+    auto box = QuadBox(base, node);
+    box.x = {parent.map.Inverse(box.x.lo), parent.map.Inverse(box.x.hi)};
+    if (const auto map = fm4_static_recomp::WorldTourSetupMap(UiElementTexturePath(base, LoadGuestWord(base, node)), box, scale)) {
+      own = parent.map.Inverted().Then(*map);
+      placed = true;
+    } else if (parent.node && std::abs(LoadGuestFloat(base, parent.node + 0x6C) - 45) < 0.25f &&
+               std::abs(LoadGuestFloat(base, parent.node + 0x70) - 10) < 0.25f &&
+               std::abs(LoadGuestFloat(base, node + 0x6C) - 134) < 0.25f &&
+               std::abs(LoadGuestFloat(base, node + 0x70) - 42) < 0.25f) {
+      own = parent.map.Inverted();
+      placed = true;
+    }
+  }
+  if (!vertical && career == CareerPage::kRaceLoading && quad &&
+      UiElementTexturePath(base, LoadGuestWord(base, node)) == R"(game:\media\ui\textures\ui4\dynamicloading\dynload_background_5.xds)") {
+    const fm4_static_recomp::XMap cover{scale, 0};
+    own = parent.map.Inverted().Then(cover);
+    MapUiMatrix(base, node + 0x7C, cover, true);
+    MapUiMatrix(base, pushed, cover, true);
+    placed = true;
+  }
+  if (!vertical && career == CareerPage::kWorldTour) {
+    placed = true;
+    if (kind == 1 && parent.node && fm4_static_recomp::IsWorldTourTitleRail(depth, LoadGuestFloat(base, node + 0x70),
+            LoadGuestFloat(base, parent.node + 0x6C), LoadGuestFloat(base, parent.node + 0x70))) {
+      own = parent.map.Inverted().Then(fm4_static_recomp::UiPlacementMap(UiPlacement::kLeft, {}, scale));
+    } else if (parent.map.identity()) {
+      own = fm4_static_recomp::WorldTourNodeMap(depth, kind, LoadGuestFloat(base, node + 0x6C),
+          LoadGuestFloat(base, node + 0x70), LoadGuestFloat(base, node + 0x74), quad ? QuadBox(base, node) : UiBox{}, scale);
+    }
+  }
+  if (!vertical && g_splash_layout.load(std::memory_order_relaxed)) {
+    placed = true;
+    if (quad) {
+      const auto box = QuadBox(base, node);
+      own = fm4_static_recomp::SplashQuadMap(box, scale);
+      if (fm4_static_recomp::IsSplashImage(box)) texture = fm4_static_recomp::SplashImageTextureMap();
+      if (fm4_static_recomp::IsFullPickerFade(box)) {
+        own = fm4_static_recomp::SplashWorldMap(scale);
+        // Cover from the left edge, preserving the map proportions and its horizon below the cards.
+        const fm4_static_recomp::XMap cover_y{own.scale, (own.scale - 1.0f) * 90.0f};
+        MapUiMatrix(base, node + 0x7C, cover_y, true);
+        MapUiMatrix(base, pushed, cover_y, true);
+      }
+    }
+  }
+  // The saved-item mask already covers 32:9. A second stretch widens the hole over the selected tile.
+  if (!vertical && quad && depth == 5 && std::abs(LoadGuestFloat(base, node + 0x74) - 25) < 0.5f) {
+    const auto box = QuadBox(base, node);
+    if (std::abs(parent.map.Inverse(box.x.lo) + 1280) < 1 && std::abs(parent.map.Inverse(box.x.hi) - 1280) < 1) {
+      own = parent.map.Inverted();
+      placed = true;
+    }
+  }
+  if (!placed) {
+    const auto decided = scene.decided.find(node);
+    placement = decided == scene.decided.end() ? UiPlacement::kUnknown : decided->second;
+    if (placement != UiPlacement::kUnknown && placement != UiPlacement::kContainer) {
+      placed = true;
+      const UiBox& box = scene.last[node];
+      own = vertical ? fm4_static_recomp::UiPlacementMapY(placement, box.y, scale,
+                                                          picker_layout && picker != FreePlayPicker::kTrack)
+                     : fm4_static_recomp::UiPlacementMap(placement, box.x, scale,
+                                                         picker_layout || workshop);
+    } else {
+      PlaceUiChildren(base, scene, node, vertical);
+    }
+  }
+  if (!vertical && quad && (career == CareerPage::kWorldTour || career == CareerPage::kRaceInfo)) {
+    auto box = QuadBox(base, node);
+    box.x = {own(box.x.lo), own(box.x.hi)};
+    if (const auto map = fm4_static_recomp::WorldTourPosterArtworkMap(UiElementTexturePath(base, LoadGuestWord(base, node)), box, scale)) {
+      own = own.Then(*map);
+      placed = true;
+    }
+  }
+  if (!own.identity()) {
+    MapUiMatrix(base, node + 0x7C, own, vertical);
+    MapUiMatrix(base, pushed, own, vertical);
+    base[pushed + 0x44] = 1;
+    base[node + 0xFB] |= 0x30;
+  }
+  // A scene's camera (kind 3) under a placed group (the pre-race menu's) would move with it, and
+  // its view, the inverse of its world, would cancel the placement: it keeps its unplaced world.
+  if (kind == 3 && !parent.map.identity()) {
+    MapUiMatrix(base, node + 0x7C, parent.map.Inverted(), vertical);
+    base[node + 0xFB] |= 0x30;
+  }
+  const UiPathEntry entry{node, depth, parent.map.Then(own), placed, native_picker_row};
+  if (quad || kind == 5) g_ui.elements[LoadGuestWord(base, node)] = {node, entry.map, texture, native_picker_row, badge_caption};
+  UiBox drawn;
+  if (LoadGuestFloat(base, node + 0xE4) >= 0.01f) {
+    if (quad) {
+      const UiBox box = QuadBox(base, node);
+      // A quad without area (a stray point) is not content.
+      if (!box.empty() && box.x.hi - box.x.lo >= 0.5f && box.y.hi - box.y.lo >= 0.5f) {
+        drawn = box;
+      }
+    } else if (kind == 5) {
+      drawn = TextBox(base, LoadGuestWord(base, node), node + 0x7C);
+    }
+  }
+  if (!drawn.empty()) {
+    auto& span = vertical ? drawn.y : drawn.x;
+    span = {entry.map.Inverse(span.lo), entry.map.Inverse(span.hi)};
+    scene.current[node].Add(drawn);
+    for (const UiPathEntry& ancestor : scene.path) scene.current[ancestor.node].Add(drawn);
+  }
+  scene.path.push_back(entry);
+}
+
+namespace {
+// Whether a UI element drawn now lies wholly off the canvas, before any placement: from its node's
+// world and the placement it took when traversed (the element's published copy can lag a tick),
+// else from the published copy at +10 (a scene the game keeps drawing without re-traversing it).
+// Off-canvas UI was outside the 16:9 frame; the squeeze would bring it into view.
+bool OffUiCanvas(uint32_t element, bool text, float scale) {
+  uint8_t* const base = rex::system::kernel_state()->memory()->virtual_membase();
+  const auto placed = FindPlacedUiElement(element, scale);
+  if (text && placed && placed->badge_caption) {
+    t_badge_grid_scale = placed->map.scale;
+    return false;
+  }
+  const uint32_t matrix = placed ? placed->node + 0x7C : element + 0x10;
+  auto box = text ? TextBox(base, element, matrix) : ElementBox(base, element, matrix);
+  auto& span = scale < 1.0f ? box.y : box.x;
+  if (placed && !span.empty()) span = {placed->map.Inverse(span.lo), placed->map.Inverse(span.hi)};
+  const bool wide_picker_row = placed && placed->native_picker_row &&
+                               g_picker_carousel_wide.load(std::memory_order_relaxed);
+  if (!text && placed && scale > 1.0f && fm4_static_recomp::IsPickerTitleFade(
+          g_picker_layout.load(std::memory_order_relaxed), box,
+          LoadGuestFloat(base, placed->node + 0x6C), LoadGuestFloat(base, placed->node + 0x70))) {
+    return true;
+  }
+  if (!fm4_static_recomp::OffUiCanvasSpan(box, scale, wide_picker_row)) return false;
+  if (!text && scale > 1 && span.hi >= -640 * scale && span.lo <= 640 * scale && g_career_event_layout.load(std::memory_order_relaxed) == CareerPage::kWorldTour) {
+    const auto mat = LoadGuestWord(base, element + 0x70);
+    const auto first = mat ? LoadGuestWord(base, mat + 0xDC) : 0;
+    if (first && first != LoadGuestWord(base, mat + 0xE0)) {
+      const auto res = LoadGuestWord(base, LoadGuestWord(base, first) + 0x110);
+      constexpr std::string_view dir = R"(game:\media\ui\textures\ui4\world_tour\wt-)";
+      if (res && LoadGuestWord(base, res + 0x80) >= dir.size() &&
+          std::memcmp(base + LoadGuestWord(base, res + 0x70), dir.data(), dir.size()) == 0) return false;
+    }
+  }
+  return true;
+}
+}  // namespace
+
+namespace {
+struct PosterDraw {
+  uint32_t element;
+  fm4_static_recomp::XMap u, v_offset;
+  bool shade;
+};
+thread_local PosterDraw t_poster_draw{};
+
+void DrawWorldTourPosterEdges(uint8_t* base, uint32_t stack, uint32_t element, uint32_t texture, float scale) {
+  const uint32_t resource = LoadGuestWord(base, texture + 0x110);
+  const uint32_t length = resource ? LoadGuestWord(base, resource + 0x80) : 0;
+  if (length <= fm4_static_recomp::kWorldTourPosterPrefix.size()) return;
+  const std::string_view path(reinterpret_cast<const char*>(base + LoadGuestWord(base, resource + 0x70)), length);
+  if (!path.starts_with(fm4_static_recomp::kWorldTourPosterPrefix)) return;
+  const uint32_t context = LoadGuestWord(base, element + 0x5C);
+  const uint32_t mesh = LoadGuestWord(base, context + 0xE8) + 0x60 * LoadGuestWord(base, element + 0x98);
+  if (LoadGuestWord(base, mesh + 4) != 1) return;
+  const auto box = ElementBox(base, element, element + 0x10);
+  const uint32_t renderer = LoadGuestWord(base, stack + 0x104), material = LoadGuestWord(base, element + 0x70);
+  const uint32_t draw = LoadGuestWord(base, LoadGuestWord(base, renderer) + 0x1C);
+  // The recorder retains the stock mesh and texture handle, but copies these world/material packets by value.
+  const uint32_t copy = stack - 0x200, tint = stack - 0x100;
+  for (const bool right : {false, true}) {
+    const auto wing = fm4_static_recomp::WorldTourPosterWing(path, box, scale, right);
+    if (!wing) return;
+    std::memcpy(base + copy, base + element, 0xAC);
+    StoreGuestWord(base + copy + 0x70, tint);
+    MapUiMatrix(base, copy + 0x10, *wing, false);
+    const auto replay = [&] {
+      CallGuest(*rex::runtime::current_ppc_context(), base, copy - 0x20, draw, {renderer, copy, 2});
+    };
+    const auto black = [&] {
+      for (const auto offset : {0x70, 0x74, 0x78, 0x80, 0x84, 0x88}) StoreGuestFloat(base, tint + offset, 0);
+    };
+    std::memcpy(base + tint, base + material, 0xE4);
+    // Some posters are translucent. An untextured backing keeps the satellite map out of their softened edges.
+    StoreGuestWord(base + tint + 0xE0, LoadGuestWord(base, tint + 0xDC));
+    StoreGuestWord(base + tint + 0xD8, 0);
+    black();
+    const float opacity = LoadGuestFloat(base, element + 0x9C);
+    // Before the texture-stage hook Anark has stored the combined scene, material and element opacity here.
+    const float fade = std::clamp(LoadGuestFloat(base, material + 0x7C), 0.f, 1.f);
+    StoreGuestFloat(base, copy + 0x9C, opacity * fm4_static_recomp::PosterBackingOpacityScale(fade));
+    t_poster_draw.element = copy;
+    replay();
+    std::memcpy(base + tint, base + material, 0xE4);
+    StoreGuestWord(base + tint + 0xD8, 0);
+    for (unsigned i = 0; i < fm4_static_recomp::kPosterTapCount; ++i) {
+      const auto tap = fm4_static_recomp::PosterEdgeTap(right, i, fade);
+      StoreGuestFloat(base, copy + 0x9C, opacity * tap.opacity_scale);
+      t_poster_draw = {copy, tap.u, tap.v_offset, false};
+      replay();
+    }
+    StoreGuestFloat(base, copy + 0x9C, opacity);
+    StoreGuestWord(base + tint + 0xD8, LoadGuestWord(base, material + 0xD8));
+    black();
+    t_poster_draw = {copy, fm4_static_recomp::PosterShadeU(right), {}, true};
+    replay();
+    t_poster_draw = {};
+  }
+}
+
+}  // namespace
+
+// The UI geometry submit for one renderer element (Rev 1 8233E140, before its prologue): in
+// adapted race frames it skips quads lying wholly off the canvas along the expanded axis.
+bool Fm4UltrawideUiDraw(PPCRegister& r4) {
+  if (t_poster_draw.element && r4.u32 == t_poster_draw.element) return false;
+  const float scale = g_view_aspect_scale.load(std::memory_order_relaxed);
+  return scale != 1.0f && OffUiCanvas(r4.u32, false, scale);
+}
+
+void Fm4CarPickerWarehouseTexture(PPCRegister& r1, PPCRegister& r27, PPCRegister& r31) {
+  if (t_poster_draw.element && r27.u32 == t_poster_draw.element) {
+    auto* base = rex::system::kernel_state()->memory()->virtual_membase();
+    const uint32_t matrix = r1.u32 + 0x130;
+    if (t_poster_draw.shade) {
+      MapUiMatrix(base, matrix, t_poster_draw.u, false);
+      StoreGuestWord(base + r1.u32 + 0x180, static_cast<uint32_t>(rex::graphics::xenos::ClampMode::kClampToBorder));
+      MapUiMatrix(base, matrix, {0, 0.125f}, true);
+      return;
+    }
+    StoreGuestWord(base + r1.u32 + 0x184, static_cast<uint32_t>(rex::graphics::xenos::ClampMode::kClampToEdge));
+    for (uint32_t row = 0; row < 4; ++row) {
+      const auto at = matrix + row * 16;
+      StoreGuestFloat(base, at + 4, LoadGuestFloat(base, at + 4) + t_poster_draw.v_offset.scale * LoadGuestFloat(base, at) +
+                                        (row == 3 ? t_poster_draw.v_offset.offset : 0));
+    }
+    MapUiMatrix(base, matrix, t_poster_draw.u, false);
+    return;
+  }
+  const float scale = g_view_aspect_scale.load(std::memory_order_relaxed);
+  if (scale <= 1.0f) return;
+  const auto page = g_career_event_layout.load(std::memory_order_relaxed);
+  if (page == CareerPage::kWorldTour || page == CareerPage::kRaceInfo) {
+    DrawWorldTourPosterEdges(rex::system::kernel_state()->memory()->virtual_membase(), r1.u32, r27.u32, r31.u32, scale);
+  }
+  const bool splash = g_splash_layout.load(std::memory_order_relaxed);
+  if (!splash && !UsesCarPickerBackdrop(g_picker_layout.load(std::memory_order_relaxed)) &&
+      page != CareerPage::kProfile && page != CareerPage::kProfileChild) return;
+  uint8_t* const base = rex::system::kernel_state()->memory()->virtual_membase();
+  if (!splash && UiTexturePath(base, r31.u32) != kPickerWarehouse) return;
+  const auto placed = FindPlacedUiElement(r27.u32, scale);
+  if (!placed || placed->texture.identity()) return;
+  FM4_HOOK_CENSUS();
+  MapUiMatrix(base, r1.u32 + 0x130, placed->texture, !splash);
+}
+
+void Fm4SplashRailDraw(PPCRegister& r27, PPCRegister& r4, PPCRegister& r6, PPCRegister& r8, PPCRegister& r10) {
+  if (!g_splash_layout.load(std::memory_order_relaxed)) return;
+  const float y = std::bit_cast<float>(uint32_t(r10.u64));
+  if (std::abs(y + 238.0f) >= 2.0f) return;
+  uint8_t* const base = rex::system::kernel_state()->memory()->virtual_membase();
+  const auto map = fm4_static_recomp::SplashRailDrawMap(ElementBox(base, r27.u32, r27.u32 + 0x10),
+                                                        g_view_aspect_scale.load(std::memory_order_relaxed));
+  if (map.identity()) return;
+  // Only the upload's by-value X components change: the guest measures its original rail on the next layout.
+  const auto map_x = [&](PPCRegister& xy, float offset) {
+    const float x = std::bit_cast<float>(uint32_t(xy.u64 >> 32));
+    xy.u64 = (uint64_t(std::bit_cast<uint32_t>(map.scale * x + offset)) << 32) | uint32_t(xy.u64);
+  };
+  map_x(r4, 0); map_x(r6, 0); map_x(r8, 0); map_x(r10, map.offset);
+}
+
+// The UI text draw (Rev 1 822FA110, before its prologue): the same for the measured text bounds.
+bool Fm4UltrawideUiText(PPCRegister& r4) {
+  t_badge_grid_scale = 1;
+  const float scale = g_view_aspect_scale.load(std::memory_order_relaxed);
+  return scale != 1.0f && OffUiCanvas(r4.u32, true, scale);
+}
+
+// A recycled column's traversal matrix can still belong to the previous caption. Use the published draw origin.
+void Fm4BadgeCaptionDraw(PPCRegister& r1, PPCRegister&) {
+  if (t_badge_grid_scale <= 1) return;
+  uint8_t* const base = rex::system::kernel_state()->memory()->virtual_membase();
+  const uint32_t matrix = r1.u32 + 0x90;
+  const auto map = fm4_static_recomp::BadgeCaptionMap(t_badge_grid_scale, LoadGuestFloat(base, matrix + 0x30));
+  MapUiMatrix(base, matrix, map, false);
+}
+
+namespace {
+// A UI control's viewport query in progress on this thread (Fm4UltrawideUiViewportQuery to
+// Fm4UltrawideUiViewport): its element and the placement taken out of its projection.
+struct UiViewportQuery {
+  uint32_t element = 0;
+  float scale = 1.0f;
+  fm4_static_recomp::XMap map;
+};
+thread_local UiViewportQuery t_ui_viewport_query;
+}  // namespace
+
+// A UI control's viewport query (Rev 1 822A2FB8 in 822A2EE8, before 8233F228 projects the element
+// at r31 through its world matrix, copied to r1+90, into the base viewport and clamps it there):
+// undo the element's placement so a control moved past the 16:9 edge is not clamped and refitted.
+void Fm4UltrawideUiViewportQuery(PPCRegister& r1, PPCRegister& r31) {
+  UiViewportQuery& query = t_ui_viewport_query;
+  const float scale = g_view_aspect_scale.load(std::memory_order_relaxed);
+  query = {r31.u32, scale, {}};
+  if (scale == 1.0f) return;
+  const auto placed = FindPlacedUiElement(r31.u32, scale);
+  if (!placed || placed->map.identity()) return;
+  uint8_t* const base = rex::system::kernel_state()->memory()->virtual_membase();
+  const uint32_t matrix = r1.u32 + 0x90;
+  const bool vertical = scale < 1.0f;
+  const uint32_t translation = vertical ? 0x34 : 0x30;
+  // The element's published matrix can lag its node by a tick: undo only a placement it carries.
+  if (std::abs(LoadGuestFloat(base, matrix + translation) -
+               LoadGuestFloat(base, placed->node + 0x7C + translation)) > 0.01f) {
+    return;
+  }
+  query.map = placed->map;
+  MapUiMatrix(base, matrix, query.map.Inverted(), vertical);
+}
+
+// After the projection (Rev 1 822A2FCC; r3 = the 24-byte integer viewport x, y, width, height,
+// r28 = the query engine, its base viewport at +1C): the viewport's centre is placed like the
+// element and squeezed as the HUD draws are, keeping its size. The SDK squeezes the control's
+// draws and scissor about this viewport's centre.
+void Fm4UltrawideUiViewport(PPCRegister& r3, PPCRegister& r28, PPCRegister& r31) {
+  UiViewportQuery& query = t_ui_viewport_query;
+  const float scale = g_view_aspect_scale.load(std::memory_order_relaxed);
+  // Autovista also uses this query to cut UV rectangles from its 1280x720 infographic texture.
+  const bool authored = g_autovista_walkaround.load(std::memory_order_relaxed) && query.map.identity();
+  if (!authored && query.element == r31.u32 && query.scale == scale && scale != 1.0f) {
+    uint8_t* const base = rex::system::kernel_state()->memory()->virtual_membase();
+    const bool vertical = scale < 1.0f;
+    const uint32_t offset = vertical ? 4 : 0;
+    const uint32_t result = r3.u32 + offset;
+    const uint32_t viewport = LoadGuestWord(base, r28.u32 + 0x1C) + offset;
+    const auto place = vertical ? fm4_static_recomp::PlaceUiViewportY : fm4_static_recomp::PlaceUiViewportX;
+    const auto x = LoadGuestWord(base, result), width = LoadGuestWord(base, result + 8);
+    if (!vertical && g_career_event_layout.load(std::memory_order_relaxed) == CareerPage::kUpgradeShop &&
+        x == 115 && width == 880 && LoadGuestWord(base, result + 4) == 169 && LoadGuestWord(base, result + 12) == 312) {
+      const auto inset = fm4_static_recomp::UpgradePreviewViewport(scale);
+      StoreGuestWord(base + result, uint32_t(inset.x));
+      StoreGuestWord(base + result + 8, uint32_t(inset.width));
+    } else {
+      const auto placed = place(int32_t(x), int32_t(width), LoadGuestWord(base, viewport),
+                                LoadGuestWord(base, viewport + 8), query.map, scale);
+      StoreGuestWord(base + result, uint32_t(placed.x));
+    }
+  }
+  query = {};
 }

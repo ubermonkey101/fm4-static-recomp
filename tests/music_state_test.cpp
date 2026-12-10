@@ -72,6 +72,18 @@ TEST_CASE("Native movie lifetimes suppress music through overlapping playback", 
   CHECK(state.Generation(0) == generation);
 }
 
+TEST_CASE("Movie presentation follows native playback without a custom soundtrack", "[music][ultrawide]") {
+  fm4_static_recomp::MusicState state;
+  CHECK_FALSE(state.MoviePlaying());
+  state.SetMoviePlaying(100, true);
+  state.SetMoviePlaying(101, true);
+  state.SetMoviePlaying(100, false);
+  state.SetMoviePlaying(100, false);
+  CHECK(state.MoviePlaying());
+  state.SetMoviePlaying(101, false);
+  CHECK_FALSE(state.MoviePlaying());
+}
+
 TEST_CASE("Race loading silences menu streams before countdown playback", "[music]") {
   fm4_static_recomp::MusicState state;
   state.SetStreams({{{10, 20, 0.4f, false}, {11, 21, 0.7f, true}, {}, {12, 22, 0.2f, false}}});

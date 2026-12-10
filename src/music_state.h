@@ -35,10 +35,11 @@ class MusicState {
     else movies_.erase(movie);
   }
 
+  bool MoviePlaying() const { return !movies_.empty(); }
   const MusicStream& Stream(size_t slot) const { return streams_[slot]; }
   uint64_t Generation(size_t slot) const { return generations_[slot]; }
   bool Paused(size_t slot) const { return (race_session_ && (slot == 0 || slot == 3)) ||
-           !movies_.empty() || !streams_[slot].object || streams_[slot].paused; }
+           MoviePlaying() || !streams_[slot].object || streams_[slot].paused; }
   float Gain(size_t slot) const { return Paused(slot) ? 0.0f : streams_[slot].volume; }
 
  private:

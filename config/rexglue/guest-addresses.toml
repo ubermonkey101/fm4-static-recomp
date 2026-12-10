@@ -17,9 +17,58 @@ kTextAssign = 0x82360E98
 # Where a scene text element's setup resumes after its string's GetText (the string lookup's
 # caller's return address); the element is the caller's r31.
 kTextSetupGetTextReturn = 0x8234FDA4
+# The aspect helper's return addresses in the race camera's slot publication (Rev 1 822CA758):
+# the camera's aspect, then the CPU visibility record's.
+kRaceCameraAspectReturn = 0x822CAC2C
+kRaceVisibilityAspectReturn = 0x822CAE8C
 
 # Guest data the hooks read.
 [data]
+kCareerMainMenuVtable = 0x8203E384
+kMyProfileSceneVtable = 0x8203E4C4
+kProfileControllerVtable = 0x82027724
+kProfileHudVtable = 0x8202507C
+kProfileAudioVtable = 0x82024A6C
+kProfileVideoVtable = 0x820264D4
+kProfileMultiscreenVtable = 0x82039AEC
+kProfileHeadTrackingVtable = 0x82035234
+kTeamCreditsVtable = 0x8202C4DC
+kSplashSceneVtable = 0x8204649C
+kCareerEventSelectVtable = 0x82031FC4
+kCareerRaceSelectVtable = 0x820309E4
+kRaceInfoVtable = 0x82043FE4
+kLoadingCareerVtable = 0x8202EC3C
+kRegisterCarVtable = 0x820440EC
+kCalendarCarCheckVtable = 0x82033B6C
+kWorldTourVtable = 0x8204CBDC
+# ForzaUI::CCarSelect, shared by Free Play and other front-end flows.
+kCarPickerSceneVtable = 0x82034114
+# ForzaUI::CManufacturerSelect.
+kManufacturerPickerSceneVtable = 0x8202C3CC
+# ForzaUI::CTrackSelect (not the Kinect or scoreboard scene).
+kTrackPickerSceneVtable = 0x82026FBC
+# ForzaUI::CEnvironmentSelect, the circuit-logo carousel before the layout picker.
+kEnvironmentPickerSceneVtable = 0x820269B4
+kMyCarsSceneVtable = 0x8203AA4C
+kPopupMenuSceneVtable = 0x82027A24
+kHomespaceSelectSceneVtable = 0x82026AB4
+kPaintMenuVtable = 0x82026DBC
+kLiveryColorSelectVtable = 0x82027184
+kLiveryLayerSelectVtable = 0x8202728C
+kLiveryVinylSelectVtable = 0x8202738C
+kBenchmarkVtable = 0x8202751C
+kLiveryCatalogVtable = 0x82027824
+kLiveryLayerPositionVtable = 0x82027924
+kTintAmountVtable = 0x82027F4C
+kQuickUpgradeVtable = 0x8202A524
+kTuneMenuVtable = 0x8202ADDC
+kUpgradeShopVtable = 0x8204736C
+kUpgradeConfirmVtable = 0x82045D7C
+kLoadSaveTuneVtable = 0x8202CC44
+kLoadSaveLiveryVtable = 0x8202CDDC
+kLoadSaveLiveryGroupVtable = 0x8203779C
+# Holds the front-end flow object (mode at +0x10).
+kFrontendFlowPointer = 0x82DC36E8
 # Holds the render scenario manager.
 kScenarioManagerPointer = 0x82DC3750
 # Each scenario control's offset, indexed by control id.
