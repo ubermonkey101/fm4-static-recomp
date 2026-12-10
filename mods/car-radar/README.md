@@ -4,14 +4,18 @@ A radar seen from above that fades in when other cars come near the player: the 
 the middle with its nose up, the cars around it as outlines pointing the way they face (white far
 off, amber then red as they close in), and a bar on the rim on the side a car is alongside. It
 fades out again once nobody is within range. One switch on the launcher's MODS page (**CAR
-RADAR**, game option `--fm4_car_radar`), with these settings:
+RADAR**, game option `--fm4_car_radar`), with these settings. It comes up when a car is inside
+70 % of the range (so 14 m at 20 m) and stays up until the nearest is past 80 %; while it's up, it
+shows every car out to the full range.
+
+Settings:
 
 | Setting | Option | Default |
 |---|---|---|
 | Also in the chase views | `fm4_car_radar_external_views` | off: only the cockpit, hood and bumper views |
 | Range | `fm4_car_radar_range` | 20 m (10 to 40) |
-| Size | `fm4_car_radar_size` | 1.0 (0.5 to 2) |
-| Opacity | `fm4_car_radar_opacity` | 0.85 (0.3 to 1) |
+| Size | `fm4_car_radar_size` | 0.8 (0.5 to 2) |
+| Opacity | `fm4_car_radar_opacity` | 0.5 (0.3 to 1) |
 | Height on screen | `fm4_car_radar_y` | 0.7 of the screen down (`fm4_car_radar_x` across, 0.5, has no launcher setting) |
 
 The radar shows only while driving (not in the pause menu, replays or the results), and leaves out

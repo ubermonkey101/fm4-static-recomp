@@ -154,7 +154,7 @@ class RadarOverlay final : public rex::ui::ImGuiDialog {
     if (frames == last_frames_) {
       const auto deadline = Clock::now() + std::chrono::milliseconds(40);
       while (frames == last_frames_ && Clock::now() < deadline) {
-        std::this_thread::sleep_for(std::chrono::microseconds(250));
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
         frames = GuestFrames();
       }
     }

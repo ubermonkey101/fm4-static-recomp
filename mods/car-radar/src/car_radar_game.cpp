@@ -27,13 +27,13 @@ REXCVAR_DEFINE_BOOL(fm4_car_radar_external_views, false, "Forza Motorsport 4",
                     "it only in the cockpit, hood and bumper views");
 REXCVAR_DEFINE_DOUBLE(fm4_car_radar_range, 20.0, "Forza Motorsport 4",
                       "Car radar mod: how far around the player the radar reaches, in metres "
-                      "(10 to 40); it fades in as a car comes inside this");
-REXCVAR_DEFINE_DOUBLE(fm4_car_radar_size, 1.0, "Forza Motorsport 4",
+                      "(10 to 40); it fades in as a car comes inside 70 % of this");
+REXCVAR_DEFINE_DOUBLE(fm4_car_radar_size, 0.8, "Forza Motorsport 4",
                       "Car radar mod: the radar's size on screen, 1 = 100 % (0.5 to 2)");
 REXCVAR_DEFINE_BOOL(fm4_car_radar_show_always, false, "Forza Motorsport 4",
                     "Car radar mod (testing): show the radar while driving in any view, cars near "
                     "or not (the F3 section's Show the radar now)");
-REXCVAR_DEFINE_DOUBLE(fm4_car_radar_opacity, 0.85, "Forza Motorsport 4",
+REXCVAR_DEFINE_DOUBLE(fm4_car_radar_opacity, 0.5, "Forza Motorsport 4",
                       "Car radar mod: the radar's opacity when fully shown (0.3 to 1)");
 
 namespace fm4_static_recomp::carradar {
@@ -91,6 +91,7 @@ struct Race {
   CameraView view = CameraView::kUnknown;
   uint32_t view_vtable = 0;
   Fader fader;
+  bool cars_near = false;  // a car is inside the range's show distance (see CarsWantRadar)
   double next_log = 0;
   double clock = 0;
   bool logged_rows = false;
@@ -313,8 +314,9 @@ void Tick(const uint8_t* base, double step_seconds, bool driving) {
   debug.cars = shown.cars.size();
   debug.nearest = nearest;
 
+  g_race.cars_near = CarsWantRadar(nearest, range, g_race.cars_near);
   const bool want = cars_ok && driving && (debug.allowed || force) &&
-                    (!shown.cars.empty() || force);
+                    (g_race.cars_near || force);
   const float fade = g_race.fader.Update(want, seconds);
   shown.alpha = fade * float(std::clamp(REXCVAR_GET(fm4_car_radar_opacity), 0.3, 1.0));
   if (g_race.clock >= g_race.next_log && want) {

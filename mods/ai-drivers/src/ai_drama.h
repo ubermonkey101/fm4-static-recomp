@@ -123,6 +123,8 @@ class Mistakes {
   // Metres left (+) of the line for a car running wide now.
   float Wide(size_t car, double time) const;
   bool Early(size_t car, double time) const;
+  const Options& options() const { return options_; }
+  void SetOptions(const Options& options) { options_ = options; }
   static float Chance(float stress, const Options& options);
   DriveSettings EarlySettings() const;
 
@@ -265,6 +267,18 @@ DriveSettings ChargeSettings(bool rival);
 // and pace x1.08 at 4 s). With slow_field and the player outside the top 3 and 3 s or more
 // behind a car, that car eases off (pace down to x0.85 at 10 s), rivals excepted. Stepped so the
 // settings do not change every frame. `gap`: seconds behind the player (negative: ahead).
+// The rubber band's numbers (the AI difficulty section of F3 sets them; these are the defaults).
+struct BandOptions {
+  double start_gap = 0.3;    // seconds behind the player where the boost starts
+  double full_gap = 4.0;     // and where it is at full strength
+  float max_torque = 2.5f;   // the boost at full strength
+  float max_pace = 1.08f;
+  bool slow_field = true;    // the cars ahead of a player far down the order ease off
+  double slow_from = 3.0;    // seconds the player is behind such a car where it starts
+  double slow_full = 10.0;   // and where it is at its slowest
+  float slow_pace = 0.85f;   // its slowest pace
+};
+DriveSettings RubberBand(int player_position, double gap, bool rival, const BandOptions& options);
 DriveSettings RubberBand(int player_position, double gap, bool rival, bool slow_field = true);
 
 // --- Rivals ---------------------------------------------------------------------------------

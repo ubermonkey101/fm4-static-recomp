@@ -9,6 +9,7 @@
 #include <cmath>
 #include <format>
 #include <cstdint>
+#include <cstdlib>
 #include <filesystem>
 #include <map>
 #include <memory>
@@ -37,6 +38,8 @@
 REXCVAR_DEFINE_BOOL(fm4_ai_overlay_pacing, true, "Forza Motorsport 4",
                     "AI reactions: while the reactions or the debug view are on screen, present "
                     "each game frame once (no extra paints at the display's rate)");
+
+REXCVAR_DECLARE(bool, fm4_ai_band_slow_field);
 
 namespace fm4_static_recomp::aireactions {
 namespace {
@@ -130,7 +133,7 @@ class ReactionsOverlay final : public rex::ui::ImGuiDialog {
     if (pacing_ && frames == last_frames_) {
       const auto deadline = start + std::chrono::milliseconds(40);
       while (frames == last_frames_ && Clock::now() < deadline) {
-        std::this_thread::sleep_for(std::chrono::microseconds(250));
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
         frames = GuestFrames();
       }
       ++waits_;
@@ -788,6 +791,117 @@ void DrawDebugSection() {
     editing = intensity;
   } else {
     editing.reset();
+  }
+}
+
+// The AI difficulty section of the F3 overlay, UI thread: every number the difficulty changes
+// use, as sliders (for this session; the launcher's MODS page keeps the skill ones), and each
+// driver's skill, torque and rubber band now.
+void DrawDifficultySection() {
+  struct Slider {
+    const char* label;
+    const char* name;
+    float low, high;
+    const char* format;
+    float fallback;  // the default, for Reset
+  };
+  static constexpr Slider kSkill[] = {
+      {"Skill floor", "fm4_ai_skill_floor", 0.0f, 1.2f, "%.2f", 0.8f},
+      {"Skill x", "fm4_ai_skill_scale", 0.8f, 1.3f, "x%.2f", 1.0f},
+      {"Torque cap", "fm4_ai_torque_cap", 1.0f, 3.0f, "x%.1f", 2.5f},
+  };
+  static constexpr Slider kBand[] = {
+      {"Boost starts (s behind)", "fm4_ai_band_start", 0.0f, 5.0f, "%.1f s", 0.3f},
+      {"Boost full (s behind)", "fm4_ai_band_full", 0.5f, 15.0f, "%.1f s", 4.0f},
+      {"Boost skill at full", "fm4_ai_band_pace", 1.0f, 1.3f, "x%.2f", 1.08f},
+      {"Ease off from (s ahead)", "fm4_ai_band_slow_from", 0.0f, 20.0f, "%.1f s", 3.0f},
+      {"Ease off full (s ahead)", "fm4_ai_band_slow_full", 1.0f, 30.0f, "%.1f s", 10.0f},
+      {"Eased-off skill", "fm4_ai_band_slow_pace", 0.5f, 1.0f, "x%.2f", 0.85f},
+  };
+  static constexpr Slider kMistakes[] = {
+      {"Mistake chance (full stress)", "fm4_ai_mistake_chance", 0.0f, 1.0f, "%.2f", 0.45f},
+      {"Early-braking skill", "fm4_ai_mistake_early_pace", 0.5f, 1.0f, "x%.2f", 0.85f},
+      {"Early-braking time", "fm4_ai_mistake_early_seconds", 0.0f, 3.0f, "%.1f s", 0.8f},
+  };
+  const auto sliders = [](const auto& list) {
+    for (const Slider& slider : list) {
+      float value = std::strtof(rex::cvar::GetFlagByName(slider.name).c_str(), nullptr);
+      ImGui::SetNextItemWidth(200.0f);
+      if (ImGui::SliderFloat(slider.label, &value, slider.low, slider.high, slider.format)) {
+        rex::cvar::SetFlagByName(slider.name, std::format("{}", value));
+      }
+      if (ImGui::IsItemDeactivatedAfterEdit()) {
+        REXLOG_INFO("AI difficulty: {} = {}", slider.name, value);
+      }
+    }
+  };
+  ImGui::TextUnformatted("Changes apply at once, for this session.");
+  ImGui::SeparatorText("Skill (braking and cornering) and torque");
+  sliders(kSkill);
+  ImGui::SeparatorText("Rubber band");
+  sliders(kBand);
+  bool slow = REXCVAR_GET(fm4_ai_band_slow_field);
+  if (ImGui::Checkbox("Ease off when the player is far back (outside the top 3)", &slow)) {
+    rex::cvar::SetFlagByName("fm4_ai_band_slow_field", slow ? "true" : "false");
+  }
+  ImGui::SeparatorText("Mistakes");
+  sliders(kMistakes);
+  if (ImGui::Button("Reset all to the defaults")) {
+    const auto reset = [](const auto& list) {
+      for (const Slider& slider : list) {
+        rex::cvar::SetFlagByName(slider.name, std::format("{}", slider.fallback));
+      }
+    };
+    reset(kSkill);
+    reset(kBand);
+    reset(kMistakes);
+    rex::cvar::SetFlagByName("fm4_ai_band_slow_field", "true");
+    REXLOG_INFO("AI difficulty: reset to the defaults");
+  }
+
+  ImGui::SeparatorText("Drivers now");
+  const std::optional<DifficultyShown> shown = VisibleDifficulty();
+  if (!shown || !shown->racing) {
+    ImGui::TextUnformatted("No race running.");
+    return;
+  }
+  ImGui::Text("Player P%d. Skill = braking share of grip held in the car (game's roll in "
+              "brackets); torque = the car's factor now.", shown->player_position);
+  constexpr ImGuiTableFlags kFlags = ImGuiTableFlags_Borders | ImGuiTableFlags_RowBg |
+                                     ImGuiTableFlags_SizingFixedFit;
+  if (ImGui::BeginTable("ai_difficulty", 9, kFlags)) {
+    for (const char* header : {"Pos", "Driver", "Gap s", "Band", "Settings", "Braking",
+                               "Cornering", "Torque", "Game resets"}) {
+      ImGui::TableSetupColumn(header);
+    }
+    ImGui::TableHeadersRow();
+    for (const DifficultyCar& car : shown->cars) {
+      ImGui::TableNextRow();
+      ImGui::TableNextColumn();
+      ImGui::Text("P%d%s", car.position, car.rival ? " R" : "");
+      ImGui::TableNextColumn();
+      ImGui::TextUnformatted(car.name.empty() ? "?" : car.name.c_str());
+      ImGui::TableNextColumn();
+      ImGui::Text("%+.1f", car.gap);
+      ImGui::TableNextColumn();
+      ImGui::Text("s x%.2f t x%.1f", car.band_pace, car.band_torque);
+      if (!car.linked) {
+        ImGui::TableNextColumn();
+        ImGui::TextUnformatted("(driver not found)");
+        continue;
+      }
+      ImGui::TableNextColumn();
+      ImGui::Text("s x%.2f t x%.1f", car.pace, car.torque);
+      ImGui::TableNextColumn();
+      ImGui::Text("%.2f (%.2f-%.2f)", car.held_braking, car.game_skill[0], car.game_skill[1]);
+      ImGui::TableNextColumn();
+      ImGui::Text("%.2f (%.2f-%.2f)", car.held_cornering, car.game_skill[2], car.game_skill[3]);
+      ImGui::TableNextColumn();
+      ImGui::Text("x%.2f", car.live_torque);
+      ImGui::TableNextColumn();
+      ImGui::Text("%u / %u", car.skill_resets, car.torque_resets);
+    }
+    ImGui::EndTable();
   }
 }
 
