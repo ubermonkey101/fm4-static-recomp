@@ -46,6 +46,7 @@
 #include "ai_spike.h"
 #include "custom_music.h"
 #include "car_dirt.h"
+#include "car_radar_game.h"
 #include "game_hooks.h"
 #include "hud_mod_events.h"
 #include "hud_toggle.h"
@@ -776,6 +777,7 @@ void LogCarStep(uint32_t car, uint32_t substeps, uint32_t low_detail, double sec
   g_car_stepped.store(true, std::memory_order_relaxed);
   fm4_static_recomp::aispike::NoteCar(car);
   fm4_static_recomp::aireactions::NoteCar(car);
+  fm4_static_recomp::carradar::NoteCar(car);
   if (g_fast_load_cars_stopped.load(std::memory_order_relaxed)) {
     EndFastLoad("first car step");
   }
@@ -1004,6 +1006,10 @@ void Fm4MainLoopStep(PPCContext& ctx, uint8_t* base, PPCRegister& r1, PPCRegiste
       base, f31.f64, [&](uint32_t address, uint32_t argument, double f1) {
         return CallGuest(ctx, base, r1.u32, address, {argument, 0}, f1);
       });
+  fm4_static_recomp::carradar::Tick(
+      base, f31.f64,
+      fm4_static_recomp::input::CurrentInputContext() ==
+          fm4_static_recomp::input::InputContext::kDriving);
   g_showroom_pending_ms.fetch_add(r30.u32, std::memory_order_relaxed);
   g_ui_pending_ms.fetch_add(r30.u32, std::memory_order_relaxed);
   if (!g_car_stepped.exchange(false, std::memory_order_relaxed) &&
@@ -1053,6 +1059,7 @@ void Fm4CollisionAudio(PPCRegister& r1, PPCRegister& r3, PPCRegister& r4, PPCReg
 void Fm4AiCarCreated(PPCRegister& r31) {
   FM4_HOOK_CENSUS();
   fm4_static_recomp::aireactions::NoteAiCar(r31.u32);
+  fm4_static_recomp::carradar::NoteAiCar(r31.u32);
 }
 
 // The AI follower's steering (sub_822F8498, Rev 1) with its line's target point in the stack copy
@@ -1904,6 +1911,19 @@ void Fm4CameraLookSpringStep(PPCRegister& r31) {
   fm4_static_recomp::lookaround::ChaseLookStep(
       rex::system::kernel_state()->memory()->virtual_membase(), r31.u32,
       rex::input::mnk::IsHoldLookEngaged());
+  // The car radar mod: the chase cameras are the views from outside the car.
+  fm4_static_recomp::carradar::NoteCamera(rex::system::kernel_state()->memory()->virtual_membase(),
+                                          r31.u32,
+                                          fm4_static_recomp::carradar::CameraView::kExternal);
+}
+
+// The car radar mod (Rev 1): the cockpit, hood and bumper cameras' update (sub_8268CF90, r30 =
+// the camera), after its layer evaluation: the views from in or on the car.
+void Fm4InCarCameraUpdate(PPCRegister& r30) {
+  FM4_HOOK_CENSUS();
+  fm4_static_recomp::carradar::NoteCamera(rex::system::kernel_state()->memory()->virtual_membase(),
+                                          r30.u32,
+                                          fm4_static_recomp::carradar::CameraView::kInCar);
 }
 
 bool Fm4AngleSpringCut(PPCRegister& r31) {

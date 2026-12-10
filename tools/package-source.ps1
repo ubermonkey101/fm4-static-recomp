@@ -66,7 +66,8 @@ $include = @(
     'tools/toolchain.py', 'tools/toolchain', 'tools/microsoft-licences.ps1', 'tools/create-crash-report.ps1',
     # The mods CMakeLists.txt compiles into the game (linux/package-launcher-linux.py's MOD_SOURCES).
     'mods/ai-drivers/src', 'mods/ai-drivers/assets', 'mods/ai-drivers/tests',
-    'mods/look-around/src', 'mods/look-around/tests'
+    'mods/look-around/src', 'mods/look-around/tests',
+    'mods/car-radar/src', 'mods/car-radar/tests'
 )
 foreach ($relative in $include) {
     $source = Join-Path $root $relative
