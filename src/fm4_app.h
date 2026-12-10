@@ -91,6 +91,26 @@ class FullscreenToggle final : public rex::ui::WindowInputListener {
   rex::ui::Window& window_;
 };
 
+// Feeds the window's client size to fm4_ultrawide.
+class UltrawideResize final : public rex::ui::WindowListener {
+ public:
+  explicit UltrawideResize(rex::ui::Window& window) : window_(window) {
+    window_.AddListener(this);
+    Update();
+  }
+  ~UltrawideResize() override { window_.RemoveListener(this); }
+
+  void OnResize(rex::ui::UISetupEvent&) override { Update(); }
+
+ private:
+  void Update() {
+    fm4_static_recomp::SetUltrawideWindowSize(window_.GetActualPhysicalWidth(),
+                                              window_.GetActualPhysicalHeight());
+  }
+
+  rex::ui::Window& window_;
+};
+
 class Fm4App final : public rex::ReXApp {
  public:
   using rex::ReXApp::ReXApp;
@@ -159,6 +179,7 @@ class Fm4App final : public rex::ReXApp {
           }
           return false;
         });
+    fm4_static_recomp::PrepareBrandAssets(game_data_root() / "Media" / "UI.zip");
     fm4_static_recomp::InstallPixelShaderSwitches();
     fm4_static_recomp::InstallAudioPopFix();
     fm4_static_recomp::InstallAudioCompatibility();
@@ -251,6 +272,7 @@ class Fm4App final : public rex::ReXApp {
     if (rex::ui::Window* const window = this->window()) {
       window->SetCursorVisibility(rex::ui::Window::CursorVisibility::kAutoHidden);
       fullscreen_toggle_ = std::make_unique<FullscreenToggle>(*window);
+      ultrawide_resize_ = std::make_unique<UltrawideResize>(*window);
       fm4_static_recomp::ui::LimitFrameRateToDisplay(
           fm4_static_recomp::ui::DisplayRefreshHz(window->GetNativeWindowHandle()));
     }
@@ -317,6 +339,7 @@ class Fm4App final : public rex::ReXApp {
     }
     host_ui_.reset();
     fullscreen_toggle_.reset();
+    ultrawide_resize_.reset();
   }
 
   // A registered dialog, even one with nothing to draw, moves presentation to
@@ -612,4 +635,5 @@ class Fm4App final : public rex::ReXApp {
   std::atomic<bool> keyboard_prompts_{false};
   std::unique_ptr<fm4_static_recomp::hostui::HostUi> host_ui_;
   std::unique_ptr<FullscreenToggle> fullscreen_toggle_;
+  std::unique_ptr<UltrawideResize> ultrawide_resize_;
 };

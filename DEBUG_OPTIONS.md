@@ -78,6 +78,10 @@ Views and measurements:
 | `--fm4_frame_rate=30..59` | `120` | A frame rate below the lowest a player picks (60), for testing slow processors; the launcher's SETTINGS → ADVANCED → **30 FPS (DIAGNOSTIC)** passes `30`. Each car still steps about every 1/60 s: the game runs it twice a tick |
 | `--fm4_debug_vblank_hz` | `0` | Override the normal guest vblank rate for throughput tests above the player frame-rate range (`0`: off, up to `2000` Hz); for example, `--fm4_debug_vblank_hz=360` or `480`. Takes effect live; fast loading and `--fm4_console_rate` retain precedence. This is a high ceiling, not literal unlimited FPS, and does not turn off host VSync or a presentation limit. Normal frame-rate settings and their UI range stay unchanged |
 | `--fm4_menu_vblank_hz` | `0` | Vblanks per second the game's main loop sees outside races (`0`: every vblank) |
+| `--fm4_ultrawide` | `true` | The aspect ratio mod (on the launcher's MODS page). While on, `--window_aspect_ratio` defaults to `free`. Custom aspect ratios for races, hot laps, replays, the Free Play Quick Race manufacturer and car pickers, and the Free Play car showroom (color selection and Free Look). Wider than 16:9, cameras show more to the sides; at 16:10 they show more above and below. The picker keeps its car image proportional and uses more of the warehouse backdrop. UI stays proportional and moves toward the new edges. Other menus and loading screens stay at 16:9. With a compatible runtime, windows outside 16:10–32:9 fit the nearest supported view with bars. Older runtimes support ultrawide but fit a 16:9 view into a 16:10 window. Use `--window_aspect_ratio=free` to resize the window freely |
+| `--fm4_manufacturer_carousel_wide` | `false` | Internal live SDK flag set by `--fm4_ultrawide` for both Quick Race pickers. Their shared wide carousel clip retains the stock side insets instead of shrinking toward the middle. |
+| `--fh1_hud_squeeze_y` | `1` | Live. Squeezes the HUD vertically about the middle by this factor; `--fm4_ultrawide` sets it for 16:10 views (and uses `--fh1_hud_squeeze` for wider views) |
+| `--present_source_aspect` | `0` | Live. The aspect the frame is fitted to the window by (`0`: the game's 16:9); `--fm4_ultrawide` sets it for adapted views. `--present_letterbox` still decides bars or stretching for a window of another shape |
 | `--fm4_physics_log` | empty | A CSV file receiving every main loop time step and each car's physics substeps |
 | `--fm4_car_min_substeps` | `0` | A car's physics substeps per tick are at least this many; the launcher passes `6` on Project Forza Plus 4 |
 | `--fm4_hook_census` | `false` | Log each of the game code hooks once, on its first hit (`Hook census: <name>`): the render tests check that a Rev 1 build reaches the hooks a 1.0 build does |
@@ -90,6 +94,15 @@ Views and measurements:
 | `--xma_stream_start_resets_carry` | `true` | A stream's first frame drops the samples the decoder kept from the stream before, as the hardware does; `false` joins them to the new stream (#37) |
 | `--xma_frameless_end_of_stream` | `true` | The packets after a stream's last frame that start no frame end the input, as on the hardware; `false` flags error 4 and decodes the buffer again from its start (#37) |
 | `--xma_decode_kicks_inline` | `true` | Decode game audio on the game thread that starts it; `false` decodes it on the XMA decoder thread instead; the mixer then now and then reads a block before it is decoded, heard as crackle (#37) |
+
+### Ultrawide photo limitation
+
+Photo Mode still saves full-size photos at 1280×720, even when the camera shows an
+ultrawide view. The wider scene is squeezed into that file; the saved dimensions do
+not identify the original camera aspect ratio. The full-size photo viewer fills the
+current window, so a photo taken at 16:9 can appear stretched in an ultrawide window.
+Preserving the capture's proportions requires changes to Photo Mode's capture/export
+path and remains a known limitation; existing photos are not automatically corrected.
 
 ## The renderer
 

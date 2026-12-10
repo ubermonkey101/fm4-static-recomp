@@ -43,6 +43,7 @@ struct Voice {
 
 std::mutex g_music_mutex;
 std::atomic<bool> g_music_enabled{false};
+std::atomic<bool> g_native_movie_playing{false};
 std::array<std::atomic<bool>, 2> g_replacing{};
 uint32_t g_manager = 0;
 MusicState g_state;
@@ -136,12 +137,15 @@ bool CustomMusicPlaying(size_t slot, uint32_t stream, bool& playing) {
   return true;
 }
 
-void SetCustomMusicMoviePlaying(uint32_t movie, bool playing) {
-  if (!CustomMusicEnabled()) return;
+bool NativeMoviePlaying() { return g_native_movie_playing.load(std::memory_order_relaxed); }
+
+void SetNativeMoviePlaying(uint32_t movie, bool playing) {
   {
     const std::lock_guard lock(g_music_mutex);
     g_state.SetMoviePlaying(movie, playing);
+    g_native_movie_playing.store(g_state.MoviePlaying(), std::memory_order_relaxed);
   }
+  if (!CustomMusicEnabled()) return;
   REXLOG_INFO("Custom music: native movie {:08X} {}", movie, playing ? "started" : "stopped");
   UpdateCustomMusic();
 }

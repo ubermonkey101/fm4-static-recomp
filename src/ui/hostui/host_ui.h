@@ -88,6 +88,7 @@ class HostUi final : public rex::ui::UIDrawer, public rex::ui::WindowInputListen
     float x = 0.0f;  // render-target pixels of the 1280x720 origin
     float y = 0.0f;
     float scale = 1.0f;  // render-target pixels per title pixel
+    float wing = 0.0f;  // title pixels beyond each side of the centered layout
   };
 
   struct Batch {
