@@ -360,11 +360,15 @@ TEST_CASE("Body rows give back their attitude", "[head_motion]") {
 }
 
 
-TEST_CASE("Each view has its own settings; every view starts as the cockpit is tuned",
-          "[head_motion]") {
+TEST_CASE("Each view has its own settings; each starts as tuned", "[head_motion]") {
   const ViewSettings defaults = DefaultViewSettings();
+  CHECK(defaults[size_t(View::kCockpit)] == CockpitDefaults());
+  CHECK(defaults[size_t(View::kCockpit)].group[0].translation[0] == Approx(-0.49f));
+  CHECK(defaults[size_t(View::kCockpit)].group[0].translation[2] == Approx(1.5f));
+  CHECK(defaults[size_t(View::kHood)] == OutsideViewDefaults());
+  CHECK(defaults[size_t(View::kHood)].group[0].translation[0] == Approx(-1.75f));
+  CHECK(defaults[size_t(View::kHood)].group[0].translation[2] == Approx(5.0f));
   for (const Settings& s : defaults) {
-    CHECK(s == CockpitDefaults());
     CHECK(s.enabled);
     CHECK(s.horizon == Approx(0.65f));
     CHECK(s.suspension == Approx(2));
@@ -407,7 +411,7 @@ TEST_CASE("A settings file from before views is the cockpit's", "[head_motion]")
   // What the old file does not say keeps the cockpit's defaults.
   CHECK((*loaded)[size_t(View::kCockpit)].bump_low_speed == Approx(0.65f));
   CHECK((*loaded)[size_t(View::kHood)].master == Approx(2));
-  CHECK((*loaded)[size_t(View::kChase)] == CockpitDefaults());
+  CHECK((*loaded)[size_t(View::kChase)] == OutsideViewDefaults());
   CHECK_FALSE(ParseViews("nothing\n"));
 }
 

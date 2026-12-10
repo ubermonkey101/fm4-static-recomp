@@ -97,7 +97,7 @@ public static class Mods
             [
                 ModSetting.Toggle("mix", "MIX WITH FM4'S RACE MUSIC",
                     "Off: races play only FH2 songs. On: each new race song comes from FH2 or from FM4's own " +
-                    "soundtrack, half and half.", "fm4_custom_music_add", on: false),
+                    "soundtrack, half and half.", "fm4_custom_music_add"),
             ]),
         new("aspect_ratio", "ASPECT RATIO",
             "The game fills a screen or window of another shape, from 16:10 (Steam Deck) to 32:9, " +

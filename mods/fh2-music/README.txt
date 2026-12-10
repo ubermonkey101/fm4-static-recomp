@@ -15,8 +15,8 @@ What you get
     Horizon Pulse (22), Horizon Bass Arena (22), Horizon XS (20).
 - The menus always keep FM4's own music.
 - The launcher's MODS page lists FORZA HORIZON 2 RADIO. Its MIX WITH FM4'S RACE MUSIC toggle:
-    off (the default): races play only the FH2 radio.
-    on: each new race song comes from FH2 or from FM4's own soundtrack, half and half.
+    on (the default): each new race song comes from FH2 or from FM4's own soundtrack, half and half.
+    off: races play only the FH2 radio.
   Switching the mod itself off makes races play FM4's own music again and keeps the songs
   installed.
 - FM4 shuffles each set and controls the fades and volume as it does for its own soundtrack.

@@ -36,21 +36,21 @@ public class LaunchArgumentsTests
     }
 
     [Fact]
-    public void Fh2_radio_plays_alone_by_default_and_its_mix_setting_is_passed_when_on()
+    public void Fh2_radio_mixes_by_default_and_its_mix_setting_is_passed_when_off()
     {
         var (layout, profile, settings, temp) = Setup();
         using var _ = temp;
         Directory.CreateDirectory(Path.GetDirectoryName(layout.LauncherToml)!);
         var fh2 = Mods.All.Single(m => m.Key == "fh2_music");
         var mix = fh2.Options.Single(s => s.Key == "mix");
-        Assert.Equal(0, settings.ModValue(fh2, mix));
+        Assert.Equal(1, settings.ModValue(fh2, mix));
         Assert.DoesNotContain(LaunchArguments.ForPlay(layout, "0.3.3", profile, settings, new WindowsPlatform()),
             a => a.StartsWith("--fm4_custom_music_add"));
-        settings.SetModValue(fh2, mix, 1);
+        settings.SetModValue(fh2, mix, 0);
         settings.Save();
-        Assert.Contains("mod_fh2_music_mix = true", File.ReadAllText(layout.LauncherToml));
+        Assert.Contains("mod_fh2_music_mix = false", File.ReadAllText(layout.LauncherToml));
         settings = LauncherSettings.Load(layout.LauncherToml);
-        Assert.Contains("--fm4_custom_music_add=true",
+        Assert.Contains("--fm4_custom_music_add=false",
             LaunchArguments.ForPlay(layout, "0.3.3", profile, settings, new WindowsPlatform()));
     }
 
