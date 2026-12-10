@@ -38,6 +38,10 @@ AA apply again. In a window: [Upscalers in a window](windowed.md#upscalers-in-a-
 upscales by more than 1.8x on an RTX 40 or later GPU, and K otherwise. K, M, J and L force one;
 Default leaves the choice to the DLSS runtime and the NVIDIA app.
 
+An NR-capable SDK and a user-supplied Neural Rendering runtime can optionally process the scene
+before any of these upscalers. It is off by default. See
+[Neural Rendering](neural-rendering.md).
+
 ## FSR 1: the light one
 
 UPSCALER also offers **FSR 1** (AMD FidelityFX Super Resolution 1), on any GPU. It is not
