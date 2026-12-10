@@ -10,7 +10,8 @@ On the Deck: unpack it, then ./install-deck.sh, build the game in the launcher, 
 
 From the data folder it takes only what the mods and saves need: config/launcher.toml,
 config/graphics.toml (import-mods.py reads only the tonemap keys from it), config/head_motion.ini,
-music/, game/Media/Camera/CameraPhysics.xml and profiles/. No disc files beyond that camera file.
+music/, game/Media/Camera/CameraPhysics.xml and profiles/ (without links: a profile's link to the
+Disc 2 install is left out). No disc files beyond that camera file.
 """
 import argparse
 import datetime
@@ -44,6 +45,15 @@ def tar_permissions(member):
     member.uname = member.gname = ''
     member.mode = 0o755 if member.isdir() or Path(member.name).name in EXECUTABLES else 0o644
     return member
+
+
+def skip_links(folder, names):
+    """copytree ignore: links and junctions, such as a profile's link to the Disc 2 install
+    (user/0000000000000000), which is disc content the Deck's launcher installs itself."""
+    skipped = [n for n in names if (Path(folder) / n).is_symlink() or (Path(folder) / n).is_junction()]
+    for name in skipped:
+        log(f'  skip link {Path(folder) / name}')
+    return skipped
 
 
 def main():
@@ -93,7 +103,7 @@ def main():
         target = mods / name
         target.parent.mkdir(parents=True, exist_ok=True)
         if source.is_dir():
-            shutil.copytree(source, target)
+            shutil.copytree(source, target, ignore=skip_links)
             size = sum(p.stat().st_size for p in target.rglob('*') if p.is_file())
         else:
             shutil.copy2(source, target)

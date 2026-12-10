@@ -16,7 +16,8 @@ What it does, each step logged:
   game/Media/Camera/CameraPhysics.xml  the head motion preset's tuned camera file, only if this
                  install's file is still the game's own (its original is kept beside it, as the
                  Windows installer does).
-  profiles/      each profile folder (saves, achievements, AI drivers' memory).
+  profiles/      each profile folder (saves, achievements, AI drivers' memory), copied over
+                 this install's folder of the same name.
 
 Every file it replaces is first copied to data/backups/import-mods-<time>/.
 """
@@ -71,7 +72,7 @@ class Importer:
             return
         target.parent.mkdir(parents=True, exist_ok=True)
         if path.is_dir():
-            shutil.copytree(path, target)
+            shutil.copytree(path, target, symlinks=True)  # never follow the Disc 2 link
         else:
             shutil.copy2(path, target)
 
@@ -204,12 +205,12 @@ class Importer:
             target = self.data / 'profiles' / profile.name
             files = sum(1 for p in profile.rglob('*') if p.is_file())
             self.log(f'  {profile.name}: {files} files')
+            # Copied over this install's folder, not in place of it: what only this install has,
+            # such as its link to the Disc 2 install, stays.
             if target.exists():
                 self.back_up(target)
-                if not self.dry_run:
-                    shutil.rmtree(target)
             if not self.dry_run:
-                shutil.copytree(profile, target)
+                shutil.copytree(profile, target, symlinks=True, dirs_exist_ok=True)
 
     def run(self):
         steps = (self.launcher_settings, self.graphics_settings, self.head_motion, self.music,
