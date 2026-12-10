@@ -779,3 +779,12 @@ name = "Fm4CameraPhysicsSectionDone"
 address = 0x8234603C
 name = "Fm4CameraPhysicsSummed"
 registers = ["r31"]
+
+# Car radar mod (Rev 1 only; mods/car-radar): which camera is in use. The cockpit, hood and bumper
+# cameras' update (sub_8268CF90, r30 = the camera; CCamDriver 0x82004D0C, CCamBumperHigh
+# 0x82004B7C) after its layer evaluation (bl 0x82378C20), at lwz r3,16(r30): an in-car view this
+# frame. The chase views are seen at Fm4CameraLookSpringStep (main-xex.toml).
+[[midasm_hook]]
+address = 0x8268CFBC
+name = "Fm4InCarCameraUpdate"
+registers = ["r30"]
