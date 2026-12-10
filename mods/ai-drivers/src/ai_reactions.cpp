@@ -90,6 +90,31 @@ REXCVAR_DEFINE_BOOL(fm4_ai_band_slow_field, true, "Forza Motorsport 4",
 REXCVAR_DEFINE_DOUBLE(fm4_ai_torque_cap, 2.5, "Forza Motorsport 4",
                       "AI drivers (driving changes): the most the mod multiplies an AI car's "
                       "torque by (1 to 3)");
+REXCVAR_DEFINE_DOUBLE(fm4_ai_band_start, 0.3, "Forza Motorsport 4",
+                      "AI drivers (driving changes): seconds behind the player where the rubber "
+                      "band's boost starts (0 to 5)");
+REXCVAR_DEFINE_DOUBLE(fm4_ai_band_full, 4.0, "Forza Motorsport 4",
+                      "AI drivers (driving changes): seconds behind the player where the rubber "
+                      "band's boost is full (torque up to fm4_ai_torque_cap; 0.5 to 15)");
+REXCVAR_DEFINE_DOUBLE(fm4_ai_band_pace, 1.08, "Forza Motorsport 4",
+                      "AI drivers (driving changes): the rubber band's skill boost at full "
+                      "strength (1 to 1.3)");
+REXCVAR_DEFINE_DOUBLE(fm4_ai_band_slow_from, 3.0, "Forza Motorsport 4",
+                      "AI drivers (driving changes): with fm4_ai_band_slow_field, seconds the "
+                      "player is behind a car where it starts to ease off (0 to 20)");
+REXCVAR_DEFINE_DOUBLE(fm4_ai_band_slow_full, 10.0, "Forza Motorsport 4",
+                      "AI drivers (driving changes): and where it is at its slowest (1 to 30)");
+REXCVAR_DEFINE_DOUBLE(fm4_ai_band_slow_pace, 0.85, "Forza Motorsport 4",
+                      "AI drivers (driving changes): the slowest an eased-off car's skill goes, "
+                      "as a share of its own (0.5 to 1)");
+REXCVAR_DEFINE_DOUBLE(fm4_ai_mistake_chance, 0.45, "Forza Motorsport 4",
+                      "AI drivers (driving changes): the chance of a braking mistake at a corner "
+                      "for a fully stressed driver (0 to 1)");
+REXCVAR_DEFINE_DOUBLE(fm4_ai_mistake_early_pace, 0.85, "Forza Motorsport 4",
+                      "AI drivers (driving changes): a driver braking too early drops to this "
+                      "share of its skill (0.5 to 1)");
+REXCVAR_DEFINE_DOUBLE(fm4_ai_mistake_early_seconds, 0.8, "Forza Motorsport 4",
+                      "AI drivers (driving changes): for this many seconds (0 to 3)");
 REXCVAR_DEFINE_BOOL(fm4_ai_reactions_debug_view, false, "Forza Motorsport 4",
                     "AI reactions (testing): the debug view (]) is on from the start of a race");
 REXCVAR_DEFINE_BOOL(fm4_ai_reactions_markers, false, "Forza Motorsport 4",
@@ -254,6 +279,8 @@ struct Race {
   bool paused = false;    // the cars stopped stepping but are still there
   double paused_since = 0;
   std::vector<DriveSettings> band;             // by car: the rubber band's
+  std::vector<double> gap;                     // by car: seconds behind the player (- ahead)
+  double next_difficulty = 0;                  // the F3 difficulty table's next refresh
   std::mt19937 field_random{std::random_device{}()};
   uint64_t name_cursor = 0;                    // the name search, 0 once it is done
 };
@@ -698,6 +725,32 @@ void ApplySettings(uint8_t* base, const GuestCall& call, size_t car,
 }
 
 float TorqueCap() { return float(std::clamp(REXCVAR_GET(fm4_ai_torque_cap), 1.0, 3.0)); }
+
+}  // namespace
+
+// The difficulty numbers from their cvars, clamped (also read by the F3 section).
+BandOptions CurrentBand() {
+  BandOptions o;
+  o.start_gap = std::clamp(REXCVAR_GET(fm4_ai_band_start), 0.0, 5.0);
+  o.full_gap = std::clamp(REXCVAR_GET(fm4_ai_band_full), 0.5, 15.0);
+  o.max_torque = TorqueCap();
+  o.max_pace = float(std::clamp(REXCVAR_GET(fm4_ai_band_pace), 1.0, 1.3));
+  o.slow_field = REXCVAR_GET(fm4_ai_band_slow_field);
+  o.slow_from = std::clamp(REXCVAR_GET(fm4_ai_band_slow_from), 0.0, 20.0);
+  o.slow_full = std::clamp(REXCVAR_GET(fm4_ai_band_slow_full), 1.0, 30.0);
+  o.slow_pace = float(std::clamp(REXCVAR_GET(fm4_ai_band_slow_pace), 0.5, 1.0));
+  return o;
+}
+
+MistakeOptions CurrentMistakes() {
+  MistakeOptions o;
+  o.chance = float(std::clamp(REXCVAR_GET(fm4_ai_mistake_chance), 0.0, 1.0));
+  o.early_pace = float(std::clamp(REXCVAR_GET(fm4_ai_mistake_early_pace), 0.5, 1.0));
+  o.early_seconds = std::clamp(REXCVAR_GET(fm4_ai_mistake_early_seconds), 0.0, 3.0);
+  return o;
+}
+
+namespace {
 
 // Torque through the game's setter, which writes it into the car; skipped when it is already so.
 // Returns whether it had to be set.
@@ -1539,6 +1592,53 @@ void UpdateDebug() {
   g_debug_view = std::move(view);
 }
 
+// The F3 difficulty section's table, four times a second (whether the section is open or not:
+// it is a dozen small rows).
+std::optional<DifficultyShown> g_difficulty;  // under g_feed_mutex
+
+void UpdateDifficulty() {
+  if (g_clock < g_race.next_difficulty) {
+    return;
+  }
+  g_race.next_difficulty = g_clock + 0.25;
+  DifficultyShown shown;
+  shown.racing = g_race.racing && !g_race.cars.empty() && !g_race.finished;
+  shown.player_position = shown.racing ? g_race.order.Position(0) : 0;
+  if (shown.racing) {
+    for (size_t car = 1; car < g_race.cars.size(); ++car) {
+      DifficultyCar row;
+      row.position = g_race.order.Position(car);
+      row.name = car < g_race.names.size() ? g_race.names[car] : std::string();
+      row.gap = car < g_race.gap.size() ? g_race.gap[car] : 0.0;
+      if (car < g_race.band.size()) {
+        row.band_pace = g_race.band[car].pace;
+        row.band_torque = g_race.band[car].torque;
+      }
+      row.rival = g_race.rivals.Is(int(car));
+      if (car < g_race.drivers.size() && g_race.drivers[car]) {
+        const Driver& driver = *g_race.drivers[car];
+        row.linked = true;
+        row.pace = driver.applied.pace;
+        row.torque = driver.applied.torque;
+        for (int i = 0; i < 4; ++i) {
+          row.game_skill[i] = driver.pace[i];
+        }
+        row.held_braking = driver.held_braking;
+        row.held_cornering = driver.held_cornering;
+        row.live_torque = driver.live_torque;
+        row.max_perf = driver.max_perf;
+        row.skill_resets = driver.skill_resets;
+        row.torque_resets = driver.torque_resets;
+      }
+      shown.cars.push_back(std::move(row));
+    }
+    std::sort(shown.cars.begin(), shown.cars.end(),
+              [](const DifficultyCar& a, const DifficultyCar& b) { return a.position < b.position; });
+  }
+  const std::lock_guard lock(g_feed_mutex);
+  g_difficulty = std::move(shown);
+}
+
 void LogCars() {
   for (size_t i = 0; i < g_race.cars.size(); ++i) {
     const CarState& car = g_race.cars[i];
@@ -1863,7 +1963,7 @@ void UpdateDrama(double step_seconds, const std::vector<double>& progress) {
       REXLOG_INFO("AI reactions: t={:.2f} P{} ({}) is stressed out (stress {:.2f}, pressed by "
                   "#{}; brake mistakes now {:.0f}% a braking point)",
                   g_clock - g_race.started, g_race.order.Position(car), CarLabel(car),
-                  event.before, by, Mistakes::Chance(event.before, MistakeOptions{}) * 100);
+                  event.before, by, Mistakes::Chance(event.before, g_race.mistakes.options()) * 100);
       if (NearPlayer(event.car, 100.0f)) {
         auto reaction = g_race.director.Speak(
             g_clock, event.car, g_race.order, Cause::kStressed, Emoji::kAnxious,
@@ -1911,17 +2011,20 @@ void UpdateDrama(double step_seconds, const std::vector<double>& progress) {
     }
   }
   g_race.band.assign(progress.size(), DriveSettings{});
+  g_race.gap.assign(progress.size(), 0.0);
   g_race.rival_settings.assign(progress.size(), DriveSettings{});
   g_race.rivals.Fade(step_seconds);
   if (behaviour) {
     UpdateFriends();
   }
   const float close = g_race.rivals.options().close_metres;
+  const BandOptions band = CurrentBand();
+  g_race.mistakes.SetOptions(CurrentMistakes());
   for (size_t car = 1; car < progress.size(); ++car) {
     const double gap = g_race.gaps.Gap(progress[0], progress[car]);
+    g_race.gap[car] = gap;
     if (behaviour) {
-      g_race.band[car] = RubberBand(player_position, gap, g_race.rivals.Is(int(car)),
-                                    REXCVAR_GET(fm4_ai_band_slow_field));
+      g_race.band[car] = RubberBand(player_position, gap, g_race.rivals.Is(int(car)), band);
       if (g_race.rivals.Is(int(car))) {
         g_race.rival_settings[car] = RivalSettings(gap, NearPlayer(int(car), 30.0f));
       }
@@ -2401,6 +2504,11 @@ void NoteOverlayDraw(double milliseconds) {
   g_perf.draw_max = std::max(g_perf.draw_max, milliseconds);
 }
 
+std::optional<DifficultyShown> VisibleDifficulty() {
+  const std::lock_guard lock(g_feed_mutex);
+  return g_difficulty;
+}
+
 void Tick(uint8_t* base, double step_seconds, const GuestCall& call) {
   if (!Enabled()) {
     return;
@@ -2468,6 +2576,7 @@ void TickRace(uint8_t* base, double step_seconds, const GuestCall& call) {
                 g_clock - g_race.paused_since);
   }
   UpdateDebug();
+  UpdateDifficulty();
   bool overlay_needed;
   {
     const std::lock_guard lock(g_feed_mutex);

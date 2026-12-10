@@ -67,6 +67,15 @@ TEST_CASE("Cars fade toward the edge of the range", "[car_radar]") {
   CHECK(DistanceFade(20, 20) == Approx(0));
 }
 
+TEST_CASE("The radar comes up at 70 % of the range and holds to 80 %", "[car_radar]") {
+  CHECK_FALSE(CarsWantRadar(20, 20, false));  // nothing inside the range
+  CHECK_FALSE(CarsWantRadar(15, 20, false));  // inside the range, not yet close enough
+  CHECK(CarsWantRadar(13.9f, 20, false));
+  CHECK(CarsWantRadar(15, 20, true));         // already up: held until 80 %
+  CHECK_FALSE(CarsWantRadar(16.1f, 20, true));
+  CHECK_FALSE(CarsWantRadar(std::nanf(""), 20, true));
+}
+
 TEST_CASE("A car alongside lights its side", "[car_radar]") {
   std::vector<Blip> cars;
   Blip left;

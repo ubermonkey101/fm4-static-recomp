@@ -9,6 +9,7 @@
 #include <optional>
 #include <vector>
 
+#include "ai_drama.h"
 #include "ai_reactions_logic.h"
 
 namespace rex::ui {
@@ -103,6 +104,34 @@ struct DebugShown {
   std::vector<std::optional<Placement>> places;   // by entry in `cars`: over the car, if seen
 };
 std::optional<DebugShown> VisibleDebug();
+
+// --- The AI difficulty section of the F3 overlay (UI thread) ---
+// Its numbers come from cvars (fm4_ai_skill_*, fm4_ai_torque_cap, fm4_ai_band_*,
+// fm4_ai_mistake_*); these read them, clamped, as the game thread uses them.
+BandOptions CurrentBand();
+MistakeOptions CurrentMistakes();
+// Every AI driver's difficulty state, refreshed four times a second.
+struct DifficultyCar {
+  int position = 0;
+  std::string name;
+  double gap = 0;             // seconds behind the player (- ahead)
+  float band_pace = 1, band_torque = 1;  // the rubber band's
+  bool rival = false;
+  bool linked = false;        // its driver found (otherwise nothing below)
+  float pace = 1, torque = 1; // all the mod's settings combined
+  float game_skill[4] = {};   // the game's braking min/max, cornering min/max
+  float held_braking = 0, held_cornering = 0;
+  float live_torque = 1;      // the car's torque factor now
+  float max_perf = 0;         // metres behind the player from which the game gives max skill
+  uint32_t skill_resets = 0, torque_resets = 0;
+};
+struct DifficultyShown {
+  bool racing = false;
+  int player_position = 0;
+  std::vector<DifficultyCar> cars;  // in race order
+};
+std::optional<DifficultyShown> VisibleDifficulty();
+void DrawDifficultySection();
 // `fonts_zip` is the disc's Media/UI/Fonts.zip: the feed is written in the game's own fonts,
 // or in ImGui's if they cannot be read.
 std::unique_ptr<rex::ui::ImGuiDialog> CreateOverlay(rex::ui::ImGuiDrawer* imgui_drawer,
