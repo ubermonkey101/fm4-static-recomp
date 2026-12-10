@@ -5,24 +5,50 @@
 image = "rev1"
 
 [addresses]
+# hook Fm4UltrawideUiViewportQuery: identical function
+0x822A2DB0 = { at = 0x822A2FB8, fingerprint = "fc727b106b4a0ec4" }
+# hook Fm4UltrawideUiViewport: identical function
+0x822A2DC4 = { at = 0x822A2FCC, fingerprint = "8f062ed12a8aa944" }
 # hook Fm4UiSceneStep: identical function
 0x822A46D0 = { at = 0x822A48E0, fingerprint = "e9974b79bace224f" }
 # hook Fm4MusicUpdate: identical function
 0x822B0040 = { at = 0x822AFF70, fingerprint = "7ea8081381454a3a" }
 # kMakeLocString: identical function
 0x822B1AE8 = { at = 0x822B1A18, fingerprint = "9d447230fd4d8cc0" }
+# hook Fm4ViewportAspect: fragment, neighbours' shift
+0x822B63AC = { at = 0x822B5E34, fingerprint = "f332ea5b5437103c" }
 # hook Fm4AngleSpringCut: identical function
 0x822BC340 = { at = 0x822BBE70, fingerprint = "10c2c708eb082dc0" }
 # hook Fm4AngleSpringCut jump_address_on_true: identical function
 0x822BC348 = { at = 0x822BBE78, fingerprint = "1ec4f263cfebd711" }
+# hook Fm4RaceCameraFov: identical function
+0x822CABF8 = { at = 0x822CA7C8, fingerprint = "0406dd3508ccac62" }
+# kRaceCameraAspectReturn: identical function
+0x822CAC2C = { at = 0x822CA7FC, fingerprint = "e1996fe5f0463f97" }
+# hook Fm4RaceCameraFov: identical function
+0x822CAE7C = { at = 0x822CAA4C, fingerprint = "31b0160e6ba7bc54" }
+# kRaceVisibilityAspectReturn: identical function
+0x822CAE8C = { at = 0x822CAA5C, fingerprint = "e30d9014ff1fca80" }
 # hook Fm4MainLoopSession: changed function, aligned
 0x822F7C30 = { at = 0x822F76D0, fingerprint = "a10a38dfed0f4a75", changed = "reviewed: only a vtable slot far after the hooks moved (+0x114 became +0x118 at 0x822F8128); the hooks' code and registers are unchanged" }
 # hook Fm4MainLoopStep: changed function, aligned
 0x822F7D48 = { at = 0x822F77E8, fingerprint = "b595d62fce737a00", changed = "reviewed: only a vtable slot far after the hooks moved (+0x114 became +0x118 at 0x822F8128); the hooks' code and registers are unchanged" }
+# hook Fm4UltrawideUiText: most similar function, aligned
+0x822FA650 = { at = 0x822FA110, fingerprint = "a4f9e464951cab68", changed = "entry hook: prologue identical in both, r4 = the text element" }
+# hook Fm4BadgeCaptionDraw: aligned text draw packet copy
+0x822FA7DC = { at = 0x822FA29C, fingerprint = "0ba5905637602729" }
 # hook Fm4MusicStreamGain: identical function
 0x82338D2C = { at = 0x823387E4, fingerprint = "baf8b444f4af153d" }
 # hook Fm4MusicStreamPlaying: identical function
 0x82338DBC = { at = 0x82338874, fingerprint = "43ddd63cb7472886" }
+# hook Fm4UltrawideUi: identical function
+0x8233D594 = { at = 0x8233D04C, fingerprint = "a118772ebb9d9799" }
+# hook Fm4UltrawideUiDraw: identical function
+0x8233E688 = { at = 0x8233E140, fingerprint = "5086badaad66ac3f" }
+# hook Fm4CarPickerWarehouseTexture: identical function
+0x8233E898 = { at = 0x8233E350, fingerprint = "18cd6d4508d6ea31" }
+# hook Fm4SplashRailDraw: identical function and packed world-matrix loads
+0x8233EBD4 = { at = 0x8233E68C, fingerprint = "d8c9abd92a0f1271" }
 # hook Fm4TextElementUpdate: identical function
 0x8233FE4C = { at = 0x8233F904, fingerprint = "cfdee1e48e7be6d4" }
 # kTextSetupGetTextReturn: identical function
@@ -59,6 +85,8 @@ image = "rev1"
 0x824B0008 = { at = 0x824B3C48, fingerprint = "1acdb4bc6de2dff7", changed = "reviewed: only relocated addresses differ (base constructor, the CHudOptions vtable 0x820255CC from RTTI, a string, calls); the hook is the entry and reads only r3" }
 # hook Fm4RaceMenuSceneDestroyed: identical function through its vtables
 0x824B0100 = { at = 0x824B3D40, fingerprint = "59e63f9ae9a5584c" }
+# hook Fm4ShowroomViewAspect: identical function
+0x824B81BC = { at = 0x824BC034, fingerprint = "f2d691e4b5652ba8" }
 # hook Fm4ShowroomCameraStep: identical function
 0x824B9D84 = { at = 0x824BDCE4, fingerprint = "66a87f7000537c3f" }
 # hook Fm4AutovistaCameraUpdate: identical function
@@ -69,6 +97,8 @@ image = "rev1"
 0x824CBD90 = { at = 0x824D0070, fingerprint = "59e63f9ae9a5584c" }
 # hook Fm4QuickRaceSetupLaps: identical function
 0x824D38BC = { at = 0x824D7FEC, fingerprint = "98e320c7d4b82ce7" }
+# hook Fm4ShowroomBackgroundMode: identical function
+0x824FB6F0 = { at = 0x824FFA48, fingerprint = "f70db89d861a12cf" }
 # hook Fm4AddGraphicsOption: identical function
 0x8256CCF4 = { at = 0x82572C0C, fingerprint = "9b13a0c5611cb98b" }
 # hook Fm4OpenGraphicsOption: identical function
@@ -135,6 +165,8 @@ image = "rev1"
 0x828223C4 = { at = 0x828289A4, fingerprint = "3b141171cf1a9caf" }
 # hook Fm4PhysicsLogCar: identical function
 0x82822D28 = { at = 0x828292F0, fingerprint = "a7fb129dbb9c7ea2" }
+# hook Fm4MotionBlurAspect: identical function
+0x8287B488 = { at = 0x82882838, fingerprint = "7bdc82374bedf104" }
 # hook Fm4ReflectionCubeSetup: identical function
 0x828D15B0 = { at = 0x828DC988, fingerprint = "4892515488a5bb94" }
 # hook Fm4ReflectionCubeMemory: identical function
@@ -157,8 +189,13 @@ image = "rev1"
 0x82971220 = { at = 0x82479318, fingerprint = "5a66f80459b96770" }
 # hook Fm4MusicMovieStopped: identical function
 0x8297AA50 = { at = 0x82986018, fingerprint = "6b1a9754897b4f63" }
+# hook Fm4CarPickerScene: identical function
+0x8297F948 = { at = 0x8298AB00, fingerprint = "78e76083332da691" }
 # hook Fm4MusicMovieStarted: identical function
 0x829851AC = { at = 0x8298FF94, fingerprint = "6a89bc7dbeb283a1" }
+# Brand resource byte-buffer allocation and read completion
+0x82A6FFE8 = { at = 0x82A7AB08, fingerprint = "4b69c4e272759c83" }
+0x82A70020 = { at = 0x82A7AB40, fingerprint = "ad0c33759bce1730" }
 # exact_single_fma_functions: identical function
 0x82B3FC08 = { at = 0x82B4A208, fingerprint = "f55ca4ffa79c0297" }
 # exact_single_fma_functions: identical function
@@ -185,7 +222,59 @@ image = "rev1"
 0x82C77C98 = { at = 0x82C82BB0, fingerprint = "1d5499af1f5bc655" }
 # rexcrt SwitchToFiber: fragment, neighbours' shift
 0x82C77CF8 = { at = 0x82C82C10, fingerprint = "97f3f29734d22b76" }
+# ForzaUI::CCareerEventSelect and CWorldTour primary RTTI and code reference in both images
+0x82031FC4 = { at = 0x82032564, references = 1 }
+0x820309E4 = { at = 0x82030F54, references = 1 }
+0x82043FE4 = { at = 0x82044624, references = 1 }
+0x8202EC3C = { at = 0x8202F194, references = 1 }
+0x820440EC = { at = 0x8204472C, references = 1 }
+0x82033B6C = { at = 0x8203410C, references = 1 }
+0x8204CBDC = { at = 0x8204D21C, references = 1 }
+# ForzaUI::CMyProfile primary RTTI and two code references in both images.
+0x8203E4C4 = { at = 0x8203EB04, references = 2 }
+# CMainMenu primary vtable
+0x8203E384 = { at = 0x8203E9C4, references = 1 }
+# Profile option pages replace CMyProfile on the scene stack; primary RTTI in both images.
+0x82027724 = { at = 0x82027F44, references = 2 }
+0x8202507C = { at = 0x820255CC, references = 2 }
+0x82024A6C = { at = 0x82024FBC, references = 2 }
+0x820264D4 = { at = 0x82026CF4, references = 1 }
+0x82039AEC = { at = 0x8203A07C, references = 2 }
+0x82035234 = { at = 0x820357D4, references = 2 }
+0x8202C4DC = { at = 0x8202D29C, references = 2 }
+# Upgrade, tuning and livery scene primary RTTI tables in both images.
+0x82026DBC = { at = 0x820275DC, references = 1 }
+0x82027184 = { at = 0x820279A4, references = 1 }
+0x8202728C = { at = 0x82027AAC, references = 1 }
+0x8202738C = { at = 0x82027BAC, references = 1 }
+0x8202751C = { at = 0x82027D3C, references = 2 }
+0x82027824 = { at = 0x82028044, references = 1 }
+0x82027924 = { at = 0x82028144, references = 1 }
+0x82027F4C = { at = 0x8202876C, references = 1 }
+0x8202A524 = { at = 0x8202AEAC, references = 1 }
+0x8202ADDC = { at = 0x8202B764, references = 1 }
+0x8204736C = { at = 0x820479A4, references = 1 }
+0x82045D7C = { at = 0x820463BC, references = 1 }
+0x8202CC44 = { at = 0x8202BF04, references = 1 }
+0x8202CDDC = { at = 0x8202D02C, references = 1 }
+0x8203779C = { at = 0x82035BD4, references = 1 }
+# kSplashSceneVtable: ForzaUI::CSplash RTTI and constructor in both images
+0x8204649C = { at = 0x82046AD4, references = 1 }
+# kManufacturerPickerSceneVtable: data, ForzaUI::CManufacturerSelect RTTI and two code references in both images
+0x8202C3CC = { at = 0x8202D18C, references = 2 }
+# kTrackPickerSceneVtable: ForzaUI::CTrackSelect RTTI and constructor in both images
+0x82026FBC = { at = 0x820277DC, references = 1 }
+# kEnvironmentPickerSceneVtable: ForzaUI::CEnvironmentSelect RTTI in both images
+0x820269B4 = { at = 0x820271D4, references = 2 }
+# CPopupMenu, CMyCars and CHomespaceSelect primary RTTI tables, each with one constructor reference.
+0x82027A24 = { at = 0x82028244, references = 1 }
+0x8203AA4C = { at = 0x8203AFFC, references = 1 }
+0x82026AB4 = { at = 0x820272D4, references = 1 }
+# kCarPickerSceneVtable: data, ForzaUI::CCarSelect RTTI and two code references in both images
+0x82034114 = { at = 0x820346B4, references = 2 }
 # kControlOffsetTable: data, 103 references in identical functions
 0x82D59FF0 = { at = 0x82D59FE0, references = 103 }
+# kFrontendFlowPointer: data, 411 references in identical functions
+0x82DC36E8 = { at = 0x82DC3828, references = 518, changed = "reviewed: 522 references in 1.0, 518 in Rev 1; 411 equivalent sites agree on the global and the flow field is still at +0x10" }
 # kScenarioManagerPointer: data, 79 references in identical functions
 0x82DC3750 = { at = 0x82DC3890, references = 112 }

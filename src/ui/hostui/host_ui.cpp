@@ -497,6 +497,9 @@ HostUi::Canvas HostUi::ComputeCanvas(rex::ui::UIDrawContext& context) const {
   canvas.scale = std::min(width / kTitleWidth, height / kTitleHeight);
   canvas.x = x + (width - kTitleWidth * canvas.scale) * 0.5f;
   canvas.y = y + (height - kTitleHeight * canvas.scale) * 0.5f;
+  if (canvas.scale > 0.0f) {
+    canvas.wing = (canvas.x - x) / canvas.scale;
+  }
   return canvas;
 }
 
@@ -856,6 +859,7 @@ void HostUi::DrawMenu(rex::ui::UIDrawContext& context) {
 
   // The title strip.
   fade_ = strip_fade;
+  canvas_.x -= canvas_.wing * canvas_.scale;
   DrawRect(0.0f, 0.0f, kStripWidth, kTitleHeight, kBlack);
   DrawRect(kStripWidth, 0.0f, kStripEdgeWidth, kTitleHeight, kStripEdge);
   DrawRect(0.0f, kAccentY, kStripWidth, 2.0f, kRed);
@@ -873,16 +877,18 @@ void HostUi::DrawMenu(rex::ui::UIDrawContext& context) {
   const size_t visible_rows = slider_section ? kVisibleRows - kSliderSectionRows : kVisibleRows;
 
   // Frame lines and column headers.
-  DrawRect(kContentLeft, kRowsTop - 1.0f, kTitleWidth - kContentLeft, 1.0f, kLine);
+  const float content_left = kContentLeft - canvas_.wing;
+  DrawRect(content_left, kRowsTop - 1.0f, kTitleWidth - content_left, 1.0f, kLine);
   DrawRect(kColumnX, kRowsTop - 45.0f, 1.0f, 45.0f, kLine);
   if (slider_section) {
-    DrawRect(kContentLeft, kRowsTop + list_shift - 1.0f, kRowsRight - kContentLeft, 1.0f, kLine);
+    DrawRect(content_left, kRowsTop + list_shift - 1.0f, kRowsRight - content_left, 1.0f, kLine);
     DrawRect(kColumnX, kRowsTop + list_shift - 45.0f, 1.0f, 45.0f, kLine);
   }
   DrawRect(kPanelX, 0.0f, 1.0f, kHelpLineY, kLine);
-  DrawRect(kContentLeft, kHelpLineY, kHelpRight - kContentLeft, 1.0f, kLine);
+  DrawRect(content_left, kHelpLineY, kHelpRight + canvas_.wing - content_left, 1.0f, kLine);
   DrawRect(kHelpRight, kHelpLineY, 1.0f, 33.0f, kLine);
-  DrawRect(kHelpRight + 5.0f, kHelpLineY - 1.0f, kTitleWidth - kHelpRight - 5.0f, 2.0f, kRed);
+  DrawRect(kHelpRight + canvas_.wing + 5.0f, kHelpLineY - 1.0f, kTitleWidth - kHelpRight - 5.0f,
+           2.0f, kRed);
   const std::vector<std::string>& headers = screen.headers();
   DrawText(Face::kMedium, kTextSize, headers.empty() ? "CATEGORY" : headers[0], kLabelRight,
            kHeaderBaseline + list_shift, kHeader, 1.0f);
@@ -902,7 +908,7 @@ void HostUi::DrawMenu(rex::ui::UIDrawContext& context) {
   row_rects_.assign(rows.size(), RowRect{0, 0, -1, -1});
   if (slider_section) {
     DrawSliderSection(rows[0], screen.focus() == 0 && rows[0].is_enabled());
-    row_rects_[0] = RowRect{canvas_.x + kContentLeft * canvas_.scale,
+    row_rects_[0] = RowRect{canvas_.x + content_left * canvas_.scale,
                             canvas_.y + kRowsTop * canvas_.scale,
                             canvas_.x + kRowsRight * canvas_.scale,
                             canvas_.y + (kRowsTop + kRowPitch) * canvas_.scale};
@@ -915,10 +921,10 @@ void HostUi::DrawMenu(rex::ui::UIDrawContext& context) {
     const float baseline = top + kRowBaseline;
     // In the gap between the rows; the list's own top line marks the first.
     if (row.divider_above && i > first) {
-      DrawRect(kContentLeft, top - 1.5f, kRowsRight - kContentLeft, 1.0f, kLine);
+      DrawRect(content_left, top - 1.5f, kRowsRight - content_left, 1.0f, kLine);
     }
     if (row.heading) {
-      DrawText(Face::kCondensed, kTextSize + 3.0f, row.label, kContentLeft + 4.0f, baseline,
+      DrawText(Face::kCondensed, kTextSize + 3.0f, row.label, content_left + 4.0f, baseline,
                kHeader);
       continue;
     }
@@ -961,7 +967,7 @@ void HostUi::DrawMenu(rex::ui::UIDrawContext& context) {
       DrawRect(kColumnX + 5.0f, top + (kBarHeight - kUnappliedMark) * 0.5f, kUnappliedMark,
                kUnappliedMark, kRed);
     }
-    row_rects_[i] = RowRect{canvas_.x + kContentLeft * canvas_.scale,
+    row_rects_[i] = RowRect{canvas_.x + content_left * canvas_.scale,
                             canvas_.y + top * canvas_.scale,
                             canvas_.x + kRowsRight * canvas_.scale,
                             canvas_.y + (top + kRowPitch) * canvas_.scale};
@@ -1047,11 +1053,11 @@ void HostUi::DrawMenu(rex::ui::UIDrawContext& context) {
                           std::chrono::steady_clock::now() - start_time_)
                           .count() /
                       80;
-    DrawRotated(kContentLeft + 22.0f, kHelpBaseline - 5.0f, 26.0f, float(step % 10) / 10.0f,
+    DrawRotated(content_left + 22.0f, kHelpBaseline - 5.0f, 26.0f, float(step % 10) / 10.0f,
                 kWhite, spinner_.get());
   }
   if (!status.text.empty()) {
-    DrawText(Face::kMedium, kHelpSize, status.text, kContentLeft + 44.0f, kHelpBaseline,
+    DrawText(Face::kMedium, kHelpSize, status.text, content_left + 44.0f, kHelpBaseline,
              status.warning ? kRed : kLabel);
   }
 
@@ -1077,7 +1083,7 @@ void HostUi::DrawTabs() {
   const float icon_width = keyboard_prompts_ ? kHelpIconSize : kTabIconWidth;
   const float icon_height = keyboard_prompts_ ? kHelpIconSize : kTabIconHeight;
   const float icon_top = kTabBaseline - 6.0f - icon_height * 0.5f;
-  float x = kContentLeft;
+  float x = kContentLeft - canvas_.wing;
   if (previous) {
     DrawRect(x, icon_top, icon_width, icon_height, kWhite, previous);
   }

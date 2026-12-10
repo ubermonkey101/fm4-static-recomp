@@ -139,7 +139,16 @@ void ApplyBuiltInDefaults(DefaultStage stage) {
   if (stage == DefaultStage::kBeforeGpuPlugin) {
     Apply(kBeforeGpuPlugin);
   } else {
+    // The aspect ratio mod (fm4_ultrawide) fills a window or screen of another shape, so the
+    // window is left free to take it unless the player chose a shape; with the mod off it keeps
+    // 16:9.
+    const bool free_window =
+        rex::cvar::GetFlagByName("fm4_ultrawide") == "true" &&
+        rex::cvar::GetFlagSource("window_aspect_ratio") == rex::cvar::Source::kDefault;
     Apply(kAfterGpuPlugin);
+    if (free_window && rex::cvar::SetFlagByName("window_aspect_ratio", "free")) {
+      REXLOG_INFO("Built-in default: window_aspect_ratio = free (aspect ratio mod)");
+    }
   }
 }
 
