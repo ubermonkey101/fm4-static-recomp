@@ -55,10 +55,10 @@ struct SteerEvent {
 };
 
 struct SteeringOptions {
-  float max_offset = 3.0f;      // metres, before the rivals' magnify
+  float max_offset = 4.5f;      // metres, before the rivals' magnify
   float aside_offset = 2.5f;
-  float block_rate = 1.5f;      // metres per second across
-  float block_rate_urgent = 3.0f;  // when the chaser closes fast or gets a nose alongside
+  float block_rate = 2.25f;     // metres per second across
+  float block_rate_urgent = 4.0f;  // when the chaser closes fast or gets a nose alongside
   float aside_rate = 1.5f;
   float return_rate = 1.5f;
   float behind_range = 25.0f;   // metres: a chaser further back is not blocked

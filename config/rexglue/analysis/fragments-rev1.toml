@@ -780,6 +780,43 @@ address = 0x8234603C
 name = "Fm4CameraPhysicsSummed"
 registers = ["r31"]
 
+# Look around mod (Rev 1 only; no 1.0 addresses known): the right stick turns the current camera
+# about its own pivot and the cockpit stays drawn when looking back
+# (mods/look-around/src/look_around_game.cpp). The cockpit, bumper and hood cameras' update
+# (sub_8268CF90, r30 = the camera; CCamDriver 0x82004D0C, CCamBumperHigh 0x82004B7C) steps the
+# look yaw, an angle spring at the camera + 0xE4 (sub_822BBCC0: +4 the angle, +16 a byte that sets
+# it to pi, +20 the target). Once it settles on 90, 135 or 180 degrees the update moves the eye
+# to the car's side or rear edge (+-0.6096 m from its bounds): the game's view from outside.
+
+# Before the spring step (addi r3,r30,0xE4 before bl 0x822BBCC0): the stick sets the target.
+[[midasm_hook]]
+address = 0x8268CFF0
+name = "Fm4CockpitLookStep"
+registers = ["r30"]
+
+# The spring settled (lfs f0,0xE8(r30), after beq 0x8268D1A0): true goes on at li r11,0 as for
+# any other angle, past the checks that move the eye outside.
+[[midasm_hook]]
+address = 0x8268D010
+name = "Fm4CockpitFixedLookView"
+registers = ["r30"]
+jump_address_on_true = 0x8268D198
+
+# After those checks (stb r11,0x101(r30)): the eye in car space at r1 + 80 (x across, y up, z
+# along), just before the update turns it into the world. The cockpit's head leans sideways.
+[[midasm_hook]]
+address = 0x8268D1A4
+name = "Fm4CockpitEye"
+registers = ["r1", "r30"]
+
+# The cockpit, bumper and hood cameras' "looking away" (sub_82691B68, vtable + 0x58, r3 = the
+# camera): true once the look yaw passes 45 degrees, and the game then stops drawing the car.
+# True here gives r11 = 1 (inside 45 degrees) at clrlwi r11,r11,24: the cockpit stays drawn.
+[[midasm_hook]]
+address = 0x82691B68
+name = "Fm4CameraLookingAway"
+registers = ["r3", "r11"]
+jump_address_on_true = 0x82691B94
 # Car radar mod (Rev 1 only; mods/car-radar): which camera is in use. The cockpit, hood and bumper
 # cameras' update (sub_8268CF90, r30 = the camera; CCamDriver 0x82004D0C, CCamBumperHigh
 # 0x82004B7C) after its layer evaluation (bl 0x82378C20), at lwz r3,16(r30): an in-car view this

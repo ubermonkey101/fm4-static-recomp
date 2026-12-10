@@ -60,6 +60,7 @@
 #include "tonemap_debug.h"  // deprecated: built only with -DFM4_TONEMAP_DEBUG=ON
 #endif
 #include "head_motion_debug.h"
+#include "look_around_game.h"
 #include "scripted_input.h"
 #include "shadow_map.h"
 #include "string_log.h"
@@ -1907,6 +1908,9 @@ thread_local uint32_t t_look_spring = 0;
 void Fm4CameraLookSpringStep(PPCRegister& r31) {
   FM4_HOOK_CENSUS();
   t_look_spring = r31.u32 + 0x108;
+  fm4_static_recomp::lookaround::ChaseLookStep(
+      rex::system::kernel_state()->memory()->virtual_membase(), r31.u32,
+      rex::input::mnk::IsHoldLookEngaged());
   // The car radar mod: the chase cameras are the views from outside the car.
   fm4_static_recomp::carradar::NoteCamera(rex::system::kernel_state()->memory()->virtual_membase(),
                                           r31.u32,
@@ -1925,8 +1929,46 @@ void Fm4InCarCameraUpdate(PPCRegister& r30) {
 bool Fm4AngleSpringCut(PPCRegister& r31) {
   FM4_HOOK_CENSUS();
   // The game cuts any angle spring straight to its target once the gap reaches 60 degrees;
-  // a fast mouse sweep opens such gaps, so the held look eases the whole way instead.
-  return r31.u32 == t_look_spring && rex::input::mnk::IsHoldLookEngaged();
+  // a fast mouse sweep opens such gaps, so the held look eases the whole way instead. The look
+  // around mod eases the stick's look the whole way too.
+  return (r31.u32 == t_look_spring && rex::input::mnk::IsHoldLookEngaged()) ||
+         fm4_static_recomp::lookaround::KeepEasing(r31.u32);
+}
+
+// The look around mod: the cockpit, bumper and hood cameras' update (sub_8268CF90, r30 = the
+// camera) before it steps the look yaw spring at the camera + 0xE4.
+void Fm4CockpitLookStep(PPCRegister& r30) {
+  FM4_HOOK_CENSUS();
+  fm4_static_recomp::lookaround::CockpitLookStep(
+      rex::system::kernel_state()->memory()->virtual_membase(), r30.u32);
+}
+
+// The same update before it turns the eye (r1 + 80, car space) into the world: the cockpit's
+// head leans toward the side it looks over.
+void Fm4CockpitEye(PPCRegister& r1, PPCRegister& r30) {
+  FM4_HOOK_CENSUS();
+  fm4_static_recomp::lookaround::LeanEye(rex::system::kernel_state()->memory()->virtual_membase(),
+                                         r30.u32, r1.u32 + 80);
+}
+
+// The cockpit camera's "looking away" (sub_82691B68, r3 = the camera): true sets r11 = 1, the
+// answer for a look inside 45 degrees, so the game keeps drawing the cockpit.
+bool Fm4CameraLookingAway(PPCRegister& r3, PPCRegister& r11) {
+  FM4_HOOK_CENSUS();
+  if (!fm4_static_recomp::lookaround::KeepCockpitDrawn(
+          rex::system::kernel_state()->memory()->virtual_membase(), r3.u32)) {
+    return false;
+  }
+  r11.u64 = 1;
+  return true;
+}
+
+// The same update, the spring settled: true skips the move of the eye outside the car at a
+// fixed look angle (side and rear views) and goes on as the game does at any other angle.
+bool Fm4CockpitFixedLookView(PPCRegister& r30) {
+  FM4_HOOK_CENSUS();
+  return fm4_static_recomp::lookaround::SkipFixedLookView(
+      rex::system::kernel_state()->memory()->virtual_membase(), r30.u32);
 }
 
 // Quick Race setup, after it read the track's lap count from the database (r3; r29 = the

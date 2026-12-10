@@ -356,7 +356,7 @@ class ReactionsOverlay final : public rex::ui::ImGuiDialog {
         // A friend of the player's: a light badge with a handshake, ringed in green, high over
         // the car.
         const float r = std::max(9.0f, size * 0.22f);
-        const float cy = y - size * 0.95f;
+        const float cy = std::max(y - size * 0.95f, r + 4.0f);
         draw->AddCircleFilled({x, cy}, r, IM_COL32(235, 250, 238, alpha(0.85f)), 24);
         draw->AddCircle({x, cy}, r, IM_COL32(60, 190, 90, alpha(1.0f)), 24, 3.0f);
         const float icon = r * 0.72f;
@@ -368,7 +368,7 @@ class ReactionsOverlay final : public rex::ui::ImGuiDialog {
         // A rival of the player's: a dark badge with a dagger, ringed in the car's colour and
         // white, high over the car.
         const float r = std::max(9.0f, size * 0.22f);
-        const float cy = y - size * 0.95f;
+        const float cy = std::max(y - size * 0.95f, r + 4.0f);
         draw->AddCircleFilled({x, cy}, r, IM_COL32(15, 15, 18, alpha(0.85f)), 24);
         draw->AddCircle({x, cy}, r, Rgb(emote.color ? emote.color : 0xD72D32u, alpha(1.0f)), 24, 3.0f);
         draw->AddCircle({x, cy}, r + 2.0f, IM_COL32(255, 255, 255, alpha(0.9f)), 24, 1.5f);
@@ -423,7 +423,9 @@ class ReactionsOverlay final : public rex::ui::ImGuiDialog {
     const float box_h = std::max(icon, name_h + words_h) + pad * 2.0f;
     // The box's bottom sits a little over the car; it pops up as it appears.
     const float lift = (1.0f - std::min(1.0f, emote.scale)) * 10.0f * scale;
-    const float bottom = y - size * 0.15f + lift;
+    // Held on screen: a car close by has the point over it near the top (room for a rival's
+    // teeth and RIVAL tab over the box).
+    const float bottom = std::max(y - size * 0.15f + lift, box_h + 34.0f * scale);
     const float left = std::clamp(x - box_w * 0.5f, 4.0f, io.DisplaySize.x - box_w - 4.0f);
     const float top = bottom - box_h;
     const float rounding = 8.0f * scale;

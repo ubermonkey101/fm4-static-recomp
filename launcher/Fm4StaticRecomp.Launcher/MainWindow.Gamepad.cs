@@ -9,7 +9,8 @@ namespace Fm4StaticRecomp.Launcher;
 
 // Gamepad and Enter: once the launcher is READY, A, Start or Enter starts the game straight away.
 // The D-pad (or left stick) moves the focus, A presses what has the focus once the pad has moved
-// it, and B is Escape (closes a dialog or a drop-down). Dialogs answer to the pad too.
+// it, and B is Escape (closes a dialog or a drop-down) or, with nothing open, quits the launcher.
+// Dialogs answer to the pad too.
 public partial class MainWindow
 {
     // A press that arrives just as a window comes to the front belongs to whatever was in front
@@ -26,7 +27,7 @@ public partial class MainWindow
         AddHandler(KeyDownEvent, PlayShortcut_KeyDown, RoutingStrategies.Bubble);
         AddHandler(PointerPressedEvent, (_, _) => _padNavigated = false, RoutingStrategies.Tunnel);
         Activated += (_, _) => _activatedAt = DateTime.UtcNow;
-        _gamepad = new Gamepad();
+        _gamepad = new Gamepad(line => Avalonia.Threading.Dispatcher.UIThread.Post(() => AppendLog(line)));
         _gamepad.Pressed += OnPadPressed;
         Closed += (_, _) => _gamepad?.Dispose();
     }
@@ -65,8 +66,10 @@ public partial class MainWindow
             case PadButton.A:
                 SendKey(window, focused, Key.Enter);
                 break;
+            // B backs out: an open drop-down or menu closes first; with nothing to close, B on the
+            // main window quits the launcher (closing waits for any setup work to stop, as usual).
             case PadButton.B:
-                SendKey(window, focused, Key.Escape);
+                if (!SendKey(window, focused, Key.Escape) && window == this) Close();
                 break;
             case PadButton.Up or PadButton.Down when focused is ComboBox or ComboBoxItem or MenuItem:
                 SendKey(window, focused, button == PadButton.Up ? Key.Up : Key.Down);
@@ -77,10 +80,21 @@ public partial class MainWindow
         }
     }
 
-    private static Window? ActiveWindow() =>
-        Application.Current?.ApplicationLifetime is IClassicDesktopStyleApplicationLifetime desktop
-            ? desktop.Windows.FirstOrDefault(w => w.IsActive)
-            : null;
+    // In a gamescope session (Steam Deck's Gaming Mode) the launcher is the only thing on screen
+    // but its window may never be told it is active: there, while the game is not running, the
+    // newest visible window (a dialog over the main window, else the main window) takes the pad.
+    private static readonly bool InGamescope =
+        OperatingSystem.IsLinux() && (!string.IsNullOrEmpty(Environment.GetEnvironmentVariable("GAMESCOPE_WAYLAND_DISPLAY"))
+                                      || Environment.GetEnvironmentVariable("SteamGamepadUI") == "1"
+                                      || Environment.GetEnvironmentVariable("SteamDeck") == "1");
+
+    private Window? ActiveWindow()
+    {
+        if (Application.Current?.ApplicationLifetime is not IClassicDesktopStyleApplicationLifetime desktop) return null;
+        if (desktop.Windows.FirstOrDefault(w => w.IsActive) is { } active) return active;
+        if (!InGamescope || _host is not { GameRunning: false }) return null;
+        return desktop.Windows.LastOrDefault(w => w.IsVisible && w.WindowState != WindowState.Minimized);
+    }
 
     private void MoveFocus(Window window, IInputElement? focused, bool forward)
     {
@@ -97,10 +111,13 @@ public partial class MainWindow
     }
 
     // The pad speaks as the keyboard: whatever handles that key on the focused control handles it.
-    private static void SendKey(Window window, IInputElement? focused, Key key)
+    // True when something took the key.
+    private static bool SendKey(Window window, IInputElement? focused, Key key)
     {
         var target = focused as Interactive ?? window;
-        target.RaiseEvent(new KeyEventArgs { RoutedEvent = KeyDownEvent, Key = key, Source = target });
+        var down = new KeyEventArgs { RoutedEvent = KeyDownEvent, Key = key, Source = target };
+        target.RaiseEvent(down);
         target.RaiseEvent(new KeyEventArgs { RoutedEvent = KeyUpEvent, Key = key, Source = target });
+        return down.Handled;
     }
 }

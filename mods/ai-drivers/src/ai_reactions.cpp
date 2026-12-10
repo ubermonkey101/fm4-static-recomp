@@ -10,10 +10,7 @@
 #include "ai_racecraft.h"
 #include "ai_steering.h"
 
-#ifndef WIN32_LEAN_AND_MEAN
-#define WIN32_LEAN_AND_MEAN
-#endif
-#include <windows.h>
+#include "host_region.h"
 
 #include <algorithm>
 #include <atomic>
@@ -57,7 +54,7 @@ REXCVAR_DEFINE_BOOL(fm4_ai_steering, true, "Forza Motorsport 4",
                     "AI reactions: with the driving changes on, a defending driver moves across "
                     "to block the car behind, and one backing down or being lapped moves to the "
                     "other side to let it by (PLAN-ai-drivers.md, E6)");
-REXCVAR_DEFINE_DOUBLE(fm4_ai_steering_max, 3.0, "Forza Motorsport 4",
+REXCVAR_DEFINE_DOUBLE(fm4_ai_steering_max, 4.5, "Forza Motorsport 4",
                       "AI reactions: how far across a blocking driver moves, in metres (the "
                       "bravest; rivals of the player half as far again)");
 REXCVAR_DEFINE_STRING(fm4_ai_steering_test, "", "Forza Motorsport 4",
@@ -319,6 +316,7 @@ constexpr uint64_t kSearchEnd = 0xC0000000;
 // About 0.4 ms a frame on the game thread while searching (16 MB cost 3-4 ms, a visible fps drop).
 constexpr uint64_t kSearchBytesPerTick = 2u << 20;
 constexpr size_t kMaxCandidates = 32;
+constexpr size_t kMaxStale = 512;  // set-aside cameras watched for moving again
 // The camera follows the player: one further away is some other view (a replay, a menu).
 constexpr float kCameraMaxDistance = 80.0f;
 // A camera whose view has not changed for this long while the player drives is a leftover.
@@ -335,7 +333,11 @@ struct CameraSearch {
   uint32_t address = 0;  // the camera in use
   std::optional<Camera> camera;
   std::map<uint32_t, CameraCandidate> candidates;
-  std::set<uint32_t> stale;  // leftovers seen this race
+  // Cameras set aside this race (their view stood still while the player drove, or they stopped
+  // reading as a camera near the player), with the view they had then. They are watched, not
+  // searched for again: a camera the player switches back to, or one the pause stood still,
+  // comes back as soon as its view moves.
+  std::map<uint32_t, std::array<float, 16>> stale;
   bool searching = false;  // no camera in use: since search_started
   bool sweeping = false;   // a sweep of memory is under way
   uint64_t cursor = kSearchStart;
@@ -350,12 +352,11 @@ CameraSearch g_camera;  // the game thread's
 std::atomic<int> g_race_laps{0};
 
 bool Committed(const uint8_t* base, uint64_t address, uint64_t size) {
-  MEMORY_BASIC_INFORMATION info;
-  if (!VirtualQuery(base + address, &info, sizeof(info)) || info.State != MEM_COMMIT ||
-      (info.Protect & (PAGE_NOACCESS | PAGE_GUARD)) || !(info.Protect & 0xEE)) {
+  HostRegion info;
+  if (!QueryHostRegion(base + address, info) || !info.readable) {
     return false;
   }
-  const uint64_t end = reinterpret_cast<uintptr_t>(info.BaseAddress) + info.RegionSize -
+  const uint64_t end = info.end -
                        reinterpret_cast<uintptr_t>(base);
   return address + size <= end;
 }
@@ -390,17 +391,16 @@ void SearchCameras(const uint8_t* base, const Vec3& player) {
       g_camera.cursor = g_camera.wide ? 0x10000 : kSearchStart;
       return;
     }
-    MEMORY_BASIC_INFORMATION info;
-    if (!VirtualQuery(base + g_camera.cursor, &info, sizeof(info))) {
+    HostRegion info;
+    if (!QueryHostRegion(base + g_camera.cursor, info)) {
       g_camera.cursor = limit;
       continue;
     }
     const uint64_t region_end = std::min<uint64_t>(
-        reinterpret_cast<uintptr_t>(info.BaseAddress) + info.RegionSize -
+        info.end -
             reinterpret_cast<uintptr_t>(base),
         limit);
-    const bool readable = info.State == MEM_COMMIT &&
-                          !(info.Protect & (PAGE_NOACCESS | PAGE_GUARD)) && (info.Protect & 0xEE);
+    const bool readable = info.readable;
     if (!readable) {
       g_camera.cursor = region_end;
       continue;
@@ -434,6 +434,9 @@ void UpdateCamera(const uint8_t* base, const Vec3& player, float player_speed) {
       if (address == g_camera.address) {
         REXLOG_INFO("AI reactions: the camera at {:08X} went away", address);
       }
+      if (g_camera.stale.size() < kMaxStale) {
+        g_camera.stale[address] = {};
+      }
       it = g_camera.candidates.erase(it);
       continue;
     }
@@ -447,8 +450,24 @@ void UpdateCamera(const uint8_t* base, const Vec3& player, float player_speed) {
       if (address == g_camera.address) {
         REXLOG_INFO("AI reactions: the camera at {:08X} stopped following the player", address);
       }
-      g_camera.stale.insert(address);
+      if (g_camera.stale.size() < kMaxStale) {
+        g_camera.stale[address] = candidate.view;
+      }
       it = g_camera.candidates.erase(it);
+      continue;
+    }
+    ++it;
+  }
+  // A set-aside camera whose view moves again is back (the player switched back to it, or the
+  // game ran again after a pause).
+  for (auto it = g_camera.stale.begin(); it != g_camera.stale.end();) {
+    const uint32_t address = it->first;
+    const auto camera =
+        Committed(base, address, 80) ? ReadCamera(base, address, player) : std::nullopt;
+    if (camera && camera->view != it->second && g_camera.candidates.size() < kMaxCandidates) {
+      REXLOG_INFO("AI reactions: the camera at {:08X} moves again", address);
+      g_camera.candidates[address] = {camera->view, true, g_clock};
+      it = g_camera.stale.erase(it);
       continue;
     }
     ++it;
@@ -1033,17 +1052,16 @@ void SearchNames(const uint8_t* base) {
   }
   uint64_t budget = kNameSearchBytesPerTick;
   while (budget > 0 && g_race.name_cursor < kSearchEnd) {
-    MEMORY_BASIC_INFORMATION info;
-    if (!VirtualQuery(base + g_race.name_cursor, &info, sizeof(info))) {
+    HostRegion info;
+    if (!QueryHostRegion(base + g_race.name_cursor, info)) {
       g_race.name_cursor = kSearchEnd;
       break;
     }
     const uint64_t region_end = std::min<uint64_t>(
-        reinterpret_cast<uintptr_t>(info.BaseAddress) + info.RegionSize -
+        info.end -
             reinterpret_cast<uintptr_t>(base),
         kSearchEnd);
-    const bool readable = info.State == MEM_COMMIT &&
-                          !(info.Protect & (PAGE_NOACCESS | PAGE_GUARD)) && (info.Protect & 0xEE);
+    const bool readable = info.readable;
     if (!readable) {
       g_race.name_cursor = region_end;
       continue;
@@ -2435,7 +2453,7 @@ void TickRace(uint8_t* base, double step_seconds, const GuestCall& call) {
     g_race.craft.Reset(g_race.cars.size());
     {
       SteeringOptions steering;
-      steering.max_offset = float(std::clamp(REXCVAR_GET(fm4_ai_steering_max), 0.0, 6.0));
+      steering.max_offset = float(std::clamp(REXCVAR_GET(fm4_ai_steering_max), 0.0, 8.0));
       g_race.steering = Steering(steering);
       g_race.steering.Reset(g_race.cars.size());
     }

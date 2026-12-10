@@ -66,7 +66,7 @@ public static class Mods
                     "fm4_ai_steering"),
                 new("steering_max", "HOW FAR A BLOCKER MOVES",
                     "How far across the bravest blocking driver moves; rivals of the player move half as far again.",
-                    "fm4_ai_steering_max", 3, Low: 0, High: 6, Step: 0.5, Unit: " m", Format: "0.0"),
+                    "fm4_ai_steering_max", 4.5, Low: 0, High: 8, Step: 0.5, Unit: " m", Format: "0.0"),
                 ModSetting.Toggle("overhead", "SPEECH BUBBLES OVER THE CARS",
                     "Each reply also shows in a bubble over the car that said it.", "fm4_ai_reactions_overhead"),
                 ModSetting.Toggle("field", "MOMENTS BETWEEN AI DRIVERS",
@@ -109,6 +109,16 @@ public static class Mods
         new("head_motion", "HEAD MOTION",
             "The cockpit camera's motion as tuned in its section of the debug overlay (F3, a tab per view, saved).",
             "fm4_head_motion"),
+        new("look_around", "LOOK AROUND",
+            "The right stick turns the camera about its own pivot, as far as you push it, and never jumps to " +
+            "another view. In the cockpit the interior stays: stick down looks back through the car.",
+            "fm4_look_around",
+            [
+                new("lean", "LEAN WHEN LOOKING BACK",
+                    "In the cockpit the head leans toward the side you look over: none looking to the side, " +
+                    "all of this looking straight back, so you see past the seat.",
+                    "fm4_look_around_lean", 0.3, Low: 0, High: 0.6, Step: 0.05, Unit: " m", Format: "0.00"),
+            ]),
         new("hud_toggle", "HUD TOGGLE",
             "Lap time and position starts hidden while driving; the right stick's click (or F8) shows and hides it.",
             "fm4_hud_timers_toggle"),

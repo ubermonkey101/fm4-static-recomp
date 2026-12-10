@@ -7,10 +7,11 @@ namespace Fm4StaticRecomp.Launcher;
 /// <summary>The launcher's buttons a pad can press.</summary>
 public enum PadButton { A, B, Start, Up, Down, Left, Right }
 
-/// <summary>Polls XInput pads (any of the four slots) on the UI thread and reports presses, so the
-/// launcher can be driven from the sofa. Only a press that starts after the previous poll counts:
-/// A still held from the game's own Quit does not press PLAY again. The D-pad and the left stick
-/// repeat while held. Windows only; elsewhere it never reports anything.</summary>
+/// <summary>Polls pads on the UI thread and reports presses, so the launcher can be driven from the
+/// sofa: XInput (any of the four slots) on Windows, the kernel's gamepads (evdev, such as Steam
+/// Input's virtual pad on a Steam Deck) on Linux. Only a press that starts after the previous poll
+/// counts: A still held from the game's own Quit does not press PLAY again. The D-pad and the left
+/// stick repeat while held. Elsewhere it never reports anything.</summary>
 public sealed class Gamepad : IDisposable
 {
     private static readonly TimeSpan Interval = TimeSpan.FromMilliseconds(33);
@@ -28,13 +29,16 @@ public sealed class Gamepad : IDisposable
     private readonly DateTime[] _emptyUntil = new DateTime[4];
     private PadButton? _repeating;
     private DateTime _repeatAt;
-    private bool _available = OperatingSystem.IsWindows();
+    private bool _available = OperatingSystem.IsWindows() || OperatingSystem.IsLinux();
+    private readonly LinuxPads? _linux;
 
     public event Action<PadButton>? Pressed;
 
-    public Gamepad()
+    /// <param name="log">Where the Linux reader says which pads it found (the launcher's log).</param>
+    public Gamepad(Action<string>? log = null)
     {
         if (!_available) return;
+        if (OperatingSystem.IsLinux()) _linux = new LinuxPads(log);
         // The first poll only learns what is held now; nothing counts as pressed yet.
         _down.UnionWith(Poll());
         _timer = new DispatcherTimer(Interval, DispatcherPriority.Input, (_, _) => Tick());
@@ -74,6 +78,7 @@ public sealed class Gamepad : IDisposable
     // What is held on any connected pad.
     private HashSet<PadButton> Poll()
     {
+        if (_linux is not null) return _linux.Poll();
         var down = new HashSet<PadButton>();
         var now = DateTime.UtcNow;
         for (uint slot = 0; slot < 4; slot++)
@@ -151,5 +156,6 @@ public sealed class Gamepad : IDisposable
     {
         _available = false;
         _timer?.Stop();
+        _linux?.Dispose();
     }
 }

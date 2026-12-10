@@ -29,6 +29,8 @@ endif()
 
 # The AI drivers mod (reactions, driving changes, blocking): its code, lines, emoji and notes.
 set(FM4_AI_DRIVERS "${CMAKE_CURRENT_SOURCE_DIR}/mods/ai-drivers")
+# The look around mod (the right stick turns the current camera; the cockpit stays drawn).
+set(FM4_LOOK_AROUND "${CMAKE_CURRENT_SOURCE_DIR}/mods/look-around")
 # The car radar mod: a radar of the cars near the player.
 set(FM4_CAR_RADAR "${CMAKE_CURRENT_SOURCE_DIR}/mods/car-radar")
 
@@ -60,6 +62,8 @@ set(FM4_HOST_SOURCES
     src/tonemap_adjust.cpp
     src/head_motion.cpp
     src/head_motion_debug.cpp
+    ${FM4_LOOK_AROUND}/src/look_around.cpp
+    ${FM4_LOOK_AROUND}/src/look_around_game.cpp
     src/mod_debug_menu.cpp
     src/hud_toggle.cpp
     src/hud_mod_events.cpp
@@ -159,14 +163,14 @@ if(WIN32)
         src/fm4_static_recomp.rc
     )
     fm4_static_recomp_attach_rexglue(fm4_static_recomp)
-    target_include_directories(fm4_static_recomp PRIVATE "${FM4_GENERATED_INCLUDE}" "${FM4_AI_DRIVERS}/src" "${FM4_CAR_RADAR}/src")
+    target_include_directories(fm4_static_recomp PRIVATE "${FM4_GENERATED_INCLUDE}" "${FM4_AI_DRIVERS}/src" "${FM4_LOOK_AROUND}/src" "${FM4_CAR_RADAR}/src")
     target_link_libraries(fm4_static_recomp PRIVATE bcrypt d3d12 dxgi rex::gpu-fh1 renderdoc)
 else()
     add_executable(fm4_static_recomp
         ${FM4_HOST_SOURCES}
     )
     fm4_static_recomp_attach_rexglue(fm4_static_recomp)
-    target_include_directories(fm4_static_recomp PRIVATE "${FM4_GENERATED_INCLUDE}" "${FM4_AI_DRIVERS}/src" "${FM4_CAR_RADAR}/src")
+    target_include_directories(fm4_static_recomp PRIVATE "${FM4_GENERATED_INCLUDE}" "${FM4_AI_DRIVERS}/src" "${FM4_LOOK_AROUND}/src" "${FM4_CAR_RADAR}/src")
     target_link_libraries(fm4_static_recomp PRIVATE rex::gpu-fh1)
 endif()
 target_compile_definitions(fm4_static_recomp PRIVATE FM4_TONEMAP_DEBUG=$<BOOL:${FM4_TONEMAP_DEBUG}>)
@@ -218,6 +222,8 @@ if(FM4_BUILD_TESTS)
         tests/hud_mod_events_test.cpp
         tests/hud_toggle_test.cpp
         tests/head_motion_test.cpp
+        ${FM4_LOOK_AROUND}/tests/look_around_test.cpp
+        ${FM4_LOOK_AROUND}/src/look_around.cpp
         src/head_motion.cpp
         src/hud_toggle.cpp
         src/hud_mod_events.cpp
@@ -253,7 +259,7 @@ if(FM4_BUILD_TESTS)
     # run with rexglue-artifacts on PATH.
     set_target_properties(fm4_unit_tests PROPERTIES
         RUNTIME_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/fm4-tests")
-    target_include_directories(fm4_unit_tests PRIVATE src "${FM4_AI_DRIVERS}/src" "${FM4_CAR_RADAR}/src")
+    target_include_directories(fm4_unit_tests PRIVATE src "${FM4_AI_DRIVERS}/src" "${FM4_LOOK_AROUND}/src" "${FM4_CAR_RADAR}/src")
     target_compile_definitions(fm4_unit_tests PRIVATE
         FM4_TEST_GAME_ROOT="${CMAKE_CURRENT_SOURCE_DIR}/../extracted/fm4"
         FM4_TEST_STRINGS="${CMAKE_CURRENT_SOURCE_DIR}/../frontend-settings/data/raw/strings/EN.tsv")

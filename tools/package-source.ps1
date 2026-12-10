@@ -63,7 +63,11 @@ $include = @(
     'tools/prepare-sdk.ps1', 'tools/codegen.ps1', 'tools/build.ps1', 'tools/setup.ps1',
     'tools/release_analysis.py', 'tools/code_images.py',
     'tools/run.ps1', 'tools/warm-up.ps1', 'tools/warm-up-common.ps1',
-    'tools/toolchain.py', 'tools/toolchain', 'tools/microsoft-licences.ps1', 'tools/create-crash-report.ps1'
+    'tools/toolchain.py', 'tools/toolchain', 'tools/microsoft-licences.ps1', 'tools/create-crash-report.ps1',
+    # The mods CMakeLists.txt compiles into the game (linux/package-launcher-linux.py's MOD_SOURCES).
+    'mods/ai-drivers/src', 'mods/ai-drivers/assets', 'mods/ai-drivers/tests',
+    'mods/look-around/src', 'mods/look-around/tests',
+    'mods/car-radar/src', 'mods/car-radar/tests'
 )
 foreach ($relative in $include) {
     $source = Join-Path $root $relative

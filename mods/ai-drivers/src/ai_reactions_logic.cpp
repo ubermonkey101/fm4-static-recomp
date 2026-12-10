@@ -1193,16 +1193,26 @@ std::optional<ScreenPoint> Project(const Camera& camera, const Vec3& p) {
 
 std::optional<Placement> PlaceOverCar(const Camera& camera, const Vec3& car,
                                       const PlaceOptions& options) {
-  const auto point = Project(camera, Vec3{car.x, car.y + options.lift, car.z});
-  if (!point || point->depth < options.min_depth || point->depth > options.max_depth ||
-      point->x < -options.margin || point->x > 1.0f + options.margin ||
-      point->y < -options.margin || point->y > 1.0f + options.margin) {
+  const auto seen = [&](const std::optional<ScreenPoint>& point) {
+    return point && point->depth >= options.min_depth && point->depth <= options.max_depth &&
+           point->x >= -options.margin && point->x <= 1.0f + options.margin &&
+           point->y >= -options.margin && point->y <= 1.0f + options.margin;
+  };
+  // The car is in view if its middle or the point over it is on screen. A car close by can have
+  // the point over its roof above the top of the screen (or its middle below the bottom): the
+  // emote still goes over it, held on screen.
+  const auto body = Project(camera, car);
+  const auto over = Project(camera, Vec3{car.x, car.y + options.lift, car.z});
+  if (!seen(body) && !seen(over)) {
     return std::nullopt;
   }
+  ScreenPoint point = over ? *over : *body;
+  point.x = std::clamp(point.x, options.edge, 1.0f - options.edge);
+  point.y = std::clamp(point.y, options.top_room, 1.0f - options.edge);
   const float tangent = std::tan(camera.fov_y_degrees * 0.5f * 3.14159265f / 180.0f);
-  const float size = options.world_size / (2.0f * point->depth * tangent);
-  return Placement{point->x, point->y, std::clamp(size, options.min_size, options.max_size),
-                   point->depth};
+  const float size = options.world_size / (2.0f * std::max(point.depth, 0.1f) * tangent);
+  return Placement{point.x, point.y, std::clamp(size, options.min_size, options.max_size),
+                   point.depth};
 }
 
 void Bubbles::Add(double now, const Reaction& reaction) {
