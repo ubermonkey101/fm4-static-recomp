@@ -58,6 +58,7 @@
 #endif
 #include "head_motion_debug.h"
 #include "mod_debug_menu.h"
+#include "car_radar_game.h"
 #include "tool_mode.h"
 #include "ui/controls_page.h"
 #include "ui/gameplay_page.h"
@@ -334,6 +335,20 @@ class Fm4App final : public rex::ReXApp {
         });
       }
     });
+    // The car radar: on screen only while it shows, as for the AI reactions feed.
+    fm4_static_recomp::carradar::SetGuestFrameCounter(
+        [] { return guest_frame_count_.load(std::memory_order_relaxed); });
+    fm4_static_recomp::carradar::SetOverlayHost([this](bool show) {
+      if (rex::ui::Window* const window = this->window()) {
+        window->app_context().CallInUIThreadDeferred([this, show] {
+          if (!show) {
+            radar_overlay_.reset();
+          } else if (!radar_overlay_ && imgui_drawer()) {
+            radar_overlay_ = fm4_static_recomp::carradar::CreateOverlay(imgui_drawer());
+          }
+        });
+      }
+    });
     fm4_static_recomp::SetGraphicsPageOpener([this] {
       if (rex::ui::Window* const window = this->window()) {
         window->app_context().CallInUIThreadDeferred([this] { OpenGraphicsPage(); });
@@ -400,6 +415,8 @@ class Fm4App final : public rex::ReXApp {
     namespace moddebug = fm4_static_recomp::moddebug;
     moddebug::AddSection("AI reactions", [] { return fm4_static_recomp::aireactions::Enabled(); },
                          [] { fm4_static_recomp::aireactions::DrawDebugSection(); });
+    moddebug::AddSection("Car radar", [] { return fm4_static_recomp::carradar::Enabled(); },
+                         [] { fm4_static_recomp::carradar::DrawDebugSection(); });
     moddebug::AddSection("Head motion", [] { return REXCVAR_GET(fm4_head_motion); },
                          [] { fm4_static_recomp::headmotion::DrawDebugSection(); },
                          [] { fm4_static_recomp::headmotion::ReloadDebugSection(); });
@@ -422,6 +439,8 @@ class Fm4App final : public rex::ReXApp {
   void OnShutdown() override {
     fm4_static_recomp::aireactions::SetOverlayHost(nullptr);
     reactions_overlay_.reset();
+    fm4_static_recomp::carradar::SetOverlayHost(nullptr);
+    radar_overlay_.reset();
     rex::ui::UnregisterBind("bind_toggle_fullscreen");
     rex::ui::UnregisterBind("bind_game_menu");
 #if FM4_TONEMAP_DEBUG
@@ -747,6 +766,7 @@ class Fm4App final : public rex::ReXApp {
   std::unique_ptr<FullscreenToggle> fullscreen_toggle_;
   std::unique_ptr<AiDebugToggle> ai_debug_toggle_;
   std::unique_ptr<rex::ui::ImGuiDialog> reactions_overlay_;
+  std::unique_ptr<rex::ui::ImGuiDialog> radar_overlay_;
 #if FM4_TONEMAP_DEBUG
   std::unique_ptr<rex::ui::ImGuiDialog> tonemap_dialog_;
 #endif
