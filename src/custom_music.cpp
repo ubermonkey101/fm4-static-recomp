@@ -20,7 +20,7 @@ REXCVAR_DEFINE_STRING(fm4_race_music_folder, "", "Forza Motorsport 4",
                       "Shuffled race MP3/WAV folder; empty uses the original soundtrack (restart required)");
 REXCVAR_DEFINE_BOOL(fm4_custom_race_music, true, "Forza Motorsport 4",
                     "Play the race music folder; false keeps the original race soundtrack (restart required)");
-REXCVAR_DEFINE_BOOL(fm4_custom_music_add, false, "Forza Motorsport 4",
+REXCVAR_DEFINE_BOOL(fm4_custom_music_add, true, "Forza Motorsport 4",
                     "false: races play only the race music folder; true: each race song comes from the folder "
                     "or the original soundtrack, half and half (restart required)");
 

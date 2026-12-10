@@ -408,7 +408,7 @@ const char* ViewKey(View view) { return kViewKeys[size_t(view)]; }
 const char* ViewLabel(View view) { return kViewLabels[size_t(view)]; }
 
 Settings CockpitDefaults() {
-  Settings s;  // the launcher install's cockpit as tuned (head_motion.ini, 2026-12-07)
+  Settings s;  // the launcher install's cockpit as tuned (head_motion.ini, 2026-12-09)
   s.source[size_t(Source::kAcceleration)] = 0.52f;
   s.source[size_t(Source::kBraking)] = 0.54f;
   s.source[size_t(Source::kCornering)] = 1.0f;
@@ -419,7 +419,7 @@ Settings CockpitDefaults() {
   s.source[size_t(Source::kSlip)] = 2.56f;
   s.source[size_t(Source::kCollisions)] = 3.01f;
   GroupSettings& muscle = s.group[size_t(Group::kMuscle)];
-  muscle = {1.04f, 1.48f, {-0.5f, 1.65f, 5.0f, 5.0f}, {3.0f, 2.01f, 1.04f}};
+  muscle = {1.04f, 1.48f, {-0.49f, 1.65f, 1.5f, 5.0f}, {3.0f, 2.01f, 1.04f}};
   GroupSettings& brain = s.group[size_t(Group::kBrain)];
   brain = {1.82f, 0.51f, {3.0f, 0.58f, 1.99f, 1.99f}, {0.13f, 0.24f, 0.57f}};
   s.horizon = 0.65f;
@@ -435,9 +435,17 @@ Settings NeutralSettings() {
   return s;
 }
 
+Settings OutsideViewDefaults() {
+  Settings s = CockpitDefaults();  // as the cockpit, with the head swaying further
+  GroupSettings& muscle = s.group[size_t(Group::kMuscle)];
+  muscle.translation = {-1.75f, 1.65f, 5.0f, 5.0f};
+  return s;
+}
+
 ViewSettings DefaultViewSettings() {
   ViewSettings views;
-  views.fill(CockpitDefaults());  // every view starts as the cockpit is tuned
+  views.fill(OutsideViewDefaults());  // the chase, hood and bumper views as tuned
+  views[size_t(View::kCockpit)] = CockpitDefaults();
   return views;
 }
 

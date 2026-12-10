@@ -85,7 +85,8 @@ under a switch for the whole mod. Changes save themselves a second later to `hea
 (`global.enabled`, then `<view>.<setting>` lines; a file from before views is the cockpit's).
 Off (a view's own switch or the mod's) is the game's own camera: the mod reads the game's file the
 installer kept (`CameraPhysics.xml.head-motion-original`), writes its values back and disables the
-layers the tuned file added. Every view starts as the cockpit was tuned on the test PC (`CockpitDefaults()`); "Copy the
+layers the tuned file added. Every view starts as tuned on the test PC (`CockpitDefaults()` for the cockpit,
+`OutsideViewDefaults()` for the chase, hood and bumper views, which sway further); "Copy the
 cockpit's settings" copies the cockpit's current settings into another view.
 
 - **Muscle** (large-scale corrections, the head's mass held by the neck: acceleration, braking,
