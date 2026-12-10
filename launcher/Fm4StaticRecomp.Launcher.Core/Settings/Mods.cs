@@ -60,6 +60,18 @@ public static class Mods
                     "Moods, nerves, stress, defending, giving places back, blue flags, the pack and rivals " +
                     "change the AI's pace, aggression, room and torque. Off: reactions only.",
                     "fm4_ai_reactions_behaviour"),
+                new("skill_floor", "AI SKILL FLOOR",
+                    "With driving changes on: no AI driver brakes or corners below this share of its car's grip. " +
+                    "The game alone rolls each driver 0.69 to 0.99, and re-rolls it in traffic.",
+                    "fm4_ai_skill_floor", 0.8, Low: 0.6, High: 1, Step: 0.05, Format: "0.00"),
+                new("skill_scale", "AI SKILL",
+                    "With driving changes on: every AI driver's braking and cornering skill times this. " +
+                    "Higher brakes later and carries more speed through corners.",
+                    "fm4_ai_skill_scale", 1, Low: 0.8, High: 1.3, Step: 0.05, Unit: " x", Format: "0.00"),
+                ModSetting.Toggle("slow_field", "EASE OFF WHEN YOU'RE FAR BACK",
+                    "With driving changes on: when you are outside the top 3 and 3 s or more behind a car, " +
+                    "that car eases off a little so you can catch up.",
+                    "fm4_ai_band_slow_field"),
                 ModSetting.Toggle("steering", "BLOCKING AND LETTING BY",
                     "With driving changes on: a defending driver moves across to block the car behind, and one " +
                     "backing down or being lapped moves to the other side to let it by.",

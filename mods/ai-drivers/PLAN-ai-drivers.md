@@ -434,3 +434,48 @@ Done in a110e98:
 Not done: the car's real paint colour. Nothing known links a car to its paint; until that is found, each driver gets a stable colour from their name (`FallbackColor`).
 
 Frame rate: the 47 fps seen with the overlay was a 60 Hz display (`fm4_frame_rate lowered to 60`), not the overlay. The mod's update costs ~0.02 ms a tick; the perf lines now include the overlay's draw time.
+
+## Harder AI: skill and torque held in the car (2026-12-10)
+
+Why the AI braked early and never caught up (from the disassembly, then measured):
+
+- The braking planner (`sub_82AA27E8` -> `sub_82A9F8F0`) scales the car's grip by the follower's
+  cornering skill (`+132`) and its brakes by the braking skill (`+140`). Quick Race drivers rolled
+  0.69 to 0.99, so most braked as if their car had 70 to 90% of its grip.
+- `sub_82A94F78` re-rolls that skill at random between the config's Min and Max whenever a driver
+  changes driving state: in the hold test the game changed it about 30 times a minute across 6 cars.
+  The mod wrote its pace into the config, which only reached the car at the next re-roll and could
+  linger after the mood ended.
+- The game calls the torque setter almost every tick (about 250 times a second across the field), so
+  the mod's one-off torque boosts were wiped within a frame. Its own catch-up is off in Quick Race
+  (FarBehindTorqueBoost 1).
+
+Measured (scripted 70 s Quick Races, half the field changed, then the other half; `--fm4_ai_spike_hold_skill`,
+`--fm4_ai_spike_hold_torque`):
+
+| Held every tick | Pace against the control half |
+|---|---:|
+| Skill 1.0 | about +2% |
+| Skill 1.2 | about +2.5% |
+| Torque x2.0 | about +5% |
+| Torque x2.5 | about +1.5% (run-to-run noise is about ±3%) |
+
+No AI car spun (yaw above 1.5 rad/s at speed) at either torque.
+
+What changed:
+
+- `HoldDrivers` writes skill and torque into the car every tick. Skill: the middle of the game's range
+  (its max when far behind the player, as the game does), never below the **AI skill floor** (0.8),
+  times **AI skill** (x1) and the moods and boosts (`HeldSkill`). Torque is only re-set when boosted.
+  The config keeps the game's values.
+- Torque cap x2.5 (`fm4_ai_torque_cap`).
+- Rubber band: every car behind the player, from 0.3 s back, full at 4 s: torque up to x2.5, pace
+  up to x1.08. The cars ahead ease off only with the player outside the top 3 and 3 s or more back
+  (`fm4_ai_band_slow_field`, on).
+- Slow-downs trimmed: an early-brake mistake is x0.85 for 0.8 s (was x0.72 for 1.3 s); fear and
+  backing down cost pace only when the player is the one pressing; a rival's slow-downs are no longer
+  magnified, only its boosts.
+- Debug view: `skl` (held braking skill), `car trq` (the car's torque factor) and `held` (times the
+  game changed them back).
+- MODS page: AI SKILL FLOOR, AI SKILL, EASE OFF WHEN YOU'RE FAR BACK.
+- 71 unit test cases pass. A race with the mod on: the update costs 0.05 ms a tick.

@@ -1265,21 +1265,37 @@ TEST_CASE("A driver with clear road behind the player may come for them", "[ai_r
 }
 
 TEST_CASE("The rubber band pulls the field to the player", "[ai_reactions]") {
-  // Player in the top 3: cars behind get torque and pace by their gap, in steps.
-  REQUIRE(RubberBand(1, 0.5, false) == DriveSettings{});
-  REQUIRE(std::abs(RubberBand(2, 10.0, false).torque - 2.2f) < 1e-5f);
-  REQUIRE(std::abs(RubberBand(2, 10.0, false).pace - 1.06f) < 1e-5f);
-  REQUIRE(std::abs(RubberBand(3, 5.5, false).torque - 1.8f) < 1e-5f);
-  REQUIRE(std::abs(RubberBand(3, 5.5, false).pace - 1.04f) < 1e-5f);
-  REQUIRE(RubberBand(2, -5.0, false) == DriveSettings{});  // ahead of the player: nothing
-  // Player further back: the cars ahead ease off, rivals do not.
+  // Any car behind the player gets torque and pace by its gap, in steps, wherever the player is.
+  REQUIRE(RubberBand(1, 0.3, false) == DriveSettings{});
+  REQUIRE(std::abs(RubberBand(2, 10.0, false).torque - 2.5f) < 1e-5f);
+  REQUIRE(std::abs(RubberBand(2, 10.0, false).pace - 1.08f) < 1e-5f);
+  REQUIRE(std::abs(RubberBand(3, 2.52, false).torque - 1.9f) < 1e-5f);
+  REQUIRE(std::abs(RubberBand(3, 2.52, false).pace - 1.05f) < 1e-5f);
+  REQUIRE(std::abs(RubberBand(8, 4.0, false).torque - 2.5f) < 1e-5f);  // player far down the order
+  REQUIRE(RubberBand(2, -5.0, false) == DriveSettings{});  // ahead of a top-3 player: nothing
+  // Player outside the top 3 and far back: the cars ahead ease off, rivals do not.
   REQUIRE(std::abs(RubberBand(6, -10.0, false).pace - 0.85f) < 1e-5f);
+  REQUIRE(RubberBand(6, -2.5, false) == DriveSettings{});  // not far back yet
   REQUIRE(RubberBand(6, -10.0, true) == DriveSettings{});
-  REQUIRE(RubberBand(6, 4.0, false) == DriveSettings{});  // behind the player: nothing
+  REQUIRE(RubberBand(6, -10.0, false, false) == DriveSettings{});  // switched off
   // Combined with a lock-in, the cap is 2.5.
   DriveSettings lock;
   lock.torque = 2.0f;
   REQUIRE(Combine(RubberBand(1, 10.0, false), lock).torque == 2.5f);
+}
+
+TEST_CASE("The held skill: the game's range, a floor, the setting and the pace", "[ai_reactions]") {
+  // The middle of the range, or the max when far behind the player.
+  REQUIRE(std::abs(HeldSkill(0.8f, 0.9f, false, 0.0f, 1.0f, 1.0f) - 0.85f) < 1e-5f);
+  REQUIRE(std::abs(HeldSkill(0.8f, 0.9f, true, 0.0f, 1.0f, 1.0f) - 0.9f) < 1e-5f);
+  // Never below the floor, before the setting and pace.
+  REQUIRE(std::abs(HeldSkill(0.69f, 0.77f, false, 0.8f, 1.0f, 1.0f) - 0.8f) < 1e-5f);
+  REQUIRE(std::abs(HeldSkill(0.69f, 0.77f, false, 0.8f, 1.1f, 1.05f) - 0.924f) < 1e-4f);
+  // A slow-down still slows a car below the floor.
+  REQUIRE(HeldSkill(0.69f, 0.77f, false, 0.8f, 1.0f, 0.85f) < 0.8f);
+  // Nonsense from the game falls back to 1; the result stays in 0.3..1.5.
+  REQUIRE(HeldSkill(std::nanf(""), 0.9f, false, 0.0f, 1.0f, 1.0f) == 1.0f);
+  REQUIRE(HeldSkill(1.0f, 1.0f, false, 0.0f, 1.3f, 1.2f) == 1.5f);
 }
 
 TEST_CASE("At most two rivals a race, and their changes are stronger", "[ai_reactions]") {
@@ -1295,8 +1311,11 @@ TEST_CASE("At most two rivals a race, and their changes are stronger", "[ai_reac
   fear.pace = 0.92f;
   fear.clearance = 1.5f;
   const DriveSettings big = Magnify(fear, 1.5f);
-  REQUIRE(std::abs(big.pace - 0.88f) < 1e-5f);
+  REQUIRE(big.pace == 0.92f);  // a rival's slow-downs do not grow
   REQUIRE(*big.clearance == 2.25f);
+  DriveSettings charge;
+  charge.pace = 1.08f;
+  REQUIRE(std::abs(Magnify(charge, 1.5f).pace - 1.12f) < 1e-5f);
   DriveSettings lock;
   lock.torque = 2.0f;
   REQUIRE(Magnify(lock, 1.5f).torque == 2.5f);

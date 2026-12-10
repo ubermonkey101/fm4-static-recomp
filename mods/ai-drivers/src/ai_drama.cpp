@@ -308,17 +308,19 @@ DriveSettings ChargeSettings(bool rival) {
 
 // --- Rubber band ---
 
-DriveSettings RubberBand(int player_position, double gap, bool rival) {
+DriveSettings RubberBand(int player_position, double gap, bool rival, bool slow_field) {
   DriveSettings settings;
-  const auto share = [](double seconds) { return std::clamp((seconds - 0.5) / 7.5, 0.0, 1.0); };
-  if (player_position >= 1 && player_position <= 3 && gap > 0) {
-    // Steps of 0.1 torque and 0.01 pace.
-    const float k = float(share(gap));
-    settings.torque = 1.0f + std::round(k * 12.0f) / 10.0f;
-    settings.pace = 1.0f + std::round(k * 6.0f) / 100.0f;
-  } else if (player_position > 3 && gap < 0 && !rival) {
-    // Steps of 0.03.
-    settings.pace = 1.0f - std::round(float(share(-gap)) * 5.0f) * 0.03f;
+  if (gap > 0) {
+    // Any car behind the player: from 0.3 s back, full at 4 s. Steps of 0.1 torque and 0.01 pace,
+    // so the settings do not change every frame.
+    const float k = float(std::clamp((gap - 0.3) / 3.7, 0.0, 1.0));
+    settings.torque = 1.0f + std::round(k * 15.0f) / 10.0f;
+    settings.pace = 1.0f + std::round(k * 8.0f) / 100.0f;
+  } else if (slow_field && player_position > 3 && !rival) {
+    // The player far back (3 s or more behind this car): the cars ahead ease off, up to x0.85 at
+    // 10 s. Steps of 0.03.
+    const float k = float(std::clamp((-gap - 3.0) / 7.0, 0.0, 1.0));
+    settings.pace = 1.0f - std::round(k * 5.0f) * 0.03f;
   }
   return settings;
 }
@@ -437,8 +439,10 @@ bool RaceFriends::Is(int car) const {
 
 DriveSettings Magnify(const DriveSettings& settings, float k) {
   DriveSettings out = settings;
-  out.pace = std::clamp(1.0f + (settings.pace - 1.0f) * k, 0.5f, 1.2f);
-  out.torque = std::clamp(1.0f + (settings.torque - 1.0f) * k, 0.5f, 2.5f);
+  // Only boosts grow: a rival's slow-downs (sorry, yielding, a mistake) stay as they are.
+  out.pace = settings.pace > 1.0f ? std::min(1.0f + (settings.pace - 1.0f) * k, 1.2f) : settings.pace;
+  out.torque =
+      settings.torque > 1.0f ? std::min(1.0f + (settings.torque - 1.0f) * k, 2.5f) : settings.torque;
   if (settings.clearance && *settings.clearance > 1.0f) {
     out.clearance = *settings.clearance * k;
   }

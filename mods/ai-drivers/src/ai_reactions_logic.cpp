@@ -1022,6 +1022,10 @@ std::string DebugRow(const DebugCar& car) {
                      car.aggression ? std::format("{:.2f}", *car.aggression) : "-",
                      car.clearance ? std::format("{:.1f}", *car.clearance) : "-", car.torque,
                      car.pack ? " pack" : "");
+  if (car.skill > 0) {
+    row += std::format(" | skl {:.2f} car trq {:.2f} held {}", car.skill, car.live_torque,
+                       car.resets);
+  }
   if (car.pressed_by >= 0) {
     row += std::format(" | pressed by #{}{} {:.1f}s", car.pressed_by,
                        car.alongside ? " beside" : "", car.pressed_seconds);
@@ -1277,6 +1281,14 @@ DriveSettings Combine(const DriveSettings& base, const DriveSettings& mood) {
   }
   out.torque = std::min(2.5f, base.torque * mood.torque);
   return out;
+}
+
+float HeldSkill(float min, float max, bool far_behind, float floor, float scale, float pace) {
+  if (!std::isfinite(min) || !std::isfinite(max) || max <= 0.0f) {
+    min = max = 1.0f;
+  }
+  const float base = std::max(far_behind ? std::max(min, max) : 0.5f * (min + max), floor);
+  return std::clamp(base * scale * pace, 0.3f, 1.5f);
 }
 
 DriveSettings SettingsFor(Mood mood) {

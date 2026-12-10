@@ -78,6 +78,18 @@ REXCVAR_DEFINE_DOUBLE(fm4_ai_reactions_repeat_chance, 0.35, "Forza Motorsport 4"
                       "fm4_ai_reactions_quiet_seconds; with two, this squared, and so on. The "
                       "replies that matter most (hard hits, dirty passes, a third strike) are "
                       "always shown. 1 shows every reply");
+REXCVAR_DEFINE_DOUBLE(fm4_ai_skill_floor, 0.8, "Forza Motorsport 4",
+                      "AI drivers (driving changes): no AI driver brakes or corners below this "
+                      "share of its car's grip (the game rolls 0.69 to 0.99 in Quick Race)");
+REXCVAR_DEFINE_DOUBLE(fm4_ai_skill_scale, 1.0, "Forza Motorsport 4",
+                      "AI drivers (driving changes): every AI driver's braking and cornering skill "
+                      "times this (0.8 to 1.3)");
+REXCVAR_DEFINE_BOOL(fm4_ai_band_slow_field, true, "Forza Motorsport 4",
+                    "AI drivers (driving changes): with the player outside the top 3 and 3 s or "
+                    "more behind, the cars ahead ease off a little");
+REXCVAR_DEFINE_DOUBLE(fm4_ai_torque_cap, 2.5, "Forza Motorsport 4",
+                      "AI drivers (driving changes): the most the mod multiplies an AI car's "
+                      "torque by (1 to 3)");
 REXCVAR_DEFINE_BOOL(fm4_ai_reactions_debug_view, false, "Forza Motorsport 4",
                     "AI reactions (testing): the debug view (]) is on from the start of a race");
 REXCVAR_DEFINE_BOOL(fm4_ai_reactions_markers, false, "Forza Motorsport 4",
@@ -111,6 +123,12 @@ constexpr uint32_t kDrivatarFollower = 68;
 constexpr uint32_t kFollowerCar = 788;
 constexpr uint32_t kFollowerSteer = 288;
 constexpr uint32_t kFollowerBrake = 296;
+// The braking and cornering skill the braking planner reads (sub_82AA27E8: target speed from
+// grip x cornering skill and brakes x braking skill); the game sets them through
+// sub_82AA0608/0618 and re-rolls them whenever the driver changes driving state (sub_82A94F78).
+constexpr uint32_t kFollowerCornering = 132;
+constexpr uint32_t kFollowerBraking = 140;
+constexpr uint32_t kMaxPerfDistance = 52;  // DistBehindForMaxPerf in the AISkills block
 constexpr uint32_t kAggressionBlend = 0x82A91C08;  // re-blends the passing values
 constexpr uint32_t kSkill = 280;                   // the AISkills block in the config
 constexpr uint32_t kPaceFields[] = {36, 40, 44, 48};  // braking min/max, cornering min/max
@@ -169,8 +187,12 @@ double g_clock = 0;                         // seconds of main loop steps
 struct Driver {
   uint32_t meta = 0, passing = 0, config = 0;
   uint32_t follower = 0;  // 0: not found, no steering
-  float pace[4] = {};
+  float pace[4] = {};   // the game's braking min/max, cornering min/max
+  float max_perf = 0;   // metres behind the player from which the game gives it max skill
   float torque = 1;  // the car's torque as the game set it (meta+208)
+  float held_braking = 0, held_cornering = 0;  // what the mod holds the follower at
+  uint32_t skill_resets = 0, torque_resets = 0;  // times the game changed them back
+  float live_torque = 1;  // the car's torque factor after the last hold
   float aggression = 0, clearance = 0;
   DriveSettings base;     // the driver's own: an improved rival's
   DriveSettings applied;  // what is in the game now, over the game's values
@@ -627,6 +649,7 @@ void LinkDrivers(const uint8_t* base) {
     for (size_t i = 0; i < 4; ++i) {
       driver.pace[i] = Float(base, driver.config + kSkill + kPaceFields[i]);
     }
+    driver.max_perf = Float(base, driver.config + kSkill + kMaxPerfDistance);
     driver.torque = Float(base, meta + kMetaTorque);
     driver.aggression = Float(base, driver.passing + kPassingAggression);
     driver.clearance = Float(base, driver.passing + kPassingClearance);
@@ -660,15 +683,9 @@ void ApplySettings(uint8_t* base, const GuestCall& call, size_t car,
     return;
   }
   Driver& driver = *slot;
-  for (size_t i = 0; i < 4; ++i) {
-    StoreFloat(base, driver.config + kSkill + kPaceFields[i], driver.pace[i] * settings.pace);
-  }
-  // Torque goes through the game's setter, which writes it into the car.
-  const float nominal = Float(base, driver.config + kSkill + kNominalTorque);
-  const float torque = driver.torque * std::min(2.0f, settings.torque);
-  if (call && nominal > 0.01f && std::fabs(torque - Float(base, driver.meta + kMetaTorque)) > 1e-4f) {
-    call(kSetTorque, driver.meta, double(torque / nominal));
-  }
+  // Pace and torque reach the car through HoldDrivers, every tick. The config keeps the game's
+  // values (an older build scaled the skill there, which only landed at the game's next re-roll
+  // and could linger after the mood had ended).
   const float aggression = settings.aggression.value_or(driver.aggression);
   const bool reblend = aggression != Float(base, driver.passing + kPassingAggression);
   StoreFloat(base, driver.passing + kPassingAggression, aggression);
@@ -678,6 +695,74 @@ void ApplySettings(uint8_t* base, const GuestCall& call, size_t car,
     call(kAggressionBlend, driver.passing, 0.0);
   }
   driver.applied = settings;
+}
+
+float TorqueCap() { return float(std::clamp(REXCVAR_GET(fm4_ai_torque_cap), 1.0, 3.0)); }
+
+// Torque through the game's setter, which writes it into the car; skipped when it is already so.
+// Returns whether it had to be set.
+bool SetTorque(uint8_t* base, const GuestCall& call, const Driver& driver, float factor) {
+  const float nominal = Float(base, driver.config + kSkill + kNominalTorque);
+  const float torque = driver.torque * factor;
+  if (!call || nominal <= 0.01f || std::fabs(torque - Float(base, driver.meta + kMetaTorque)) <= 1e-4f) {
+    return false;
+  }
+  call(kSetTorque, driver.meta, double(torque / nominal));
+  return true;
+}
+
+// Whether the car is behind the player by more than its DistBehindForMaxPerf metres (where the
+// game itself gives a driver its max skill).
+bool FarBehindPlayer(size_t car, float metres) {
+  if (car >= g_race.cars.size() || g_race.order.Position(car) < g_race.order.Position(0)) {
+    return false;
+  }
+  const float dx = g_race.cars[car].position.x - g_race.cars[0].position.x;
+  const float dz = g_race.cars[car].position.z - g_race.cars[0].position.z;
+  return std::sqrt(dx * dx + dz * dz) > metres;
+}
+
+// Every tick: puts each driver's braking and cornering skill and torque back to what the mod
+// wants. The game re-rolls the skill and resets the torque whenever a driver starts following or
+// passing someone (sub_82A94F78), which used to wipe a boost just when the driver was catching up.
+void HoldDrivers(uint8_t* base, const GuestCall& call) {
+  const float floor = float(std::clamp(REXCVAR_GET(fm4_ai_skill_floor), 0.0, 1.2));
+  const float scale = float(std::clamp(REXCVAR_GET(fm4_ai_skill_scale), 0.8, 1.3));
+  const float cap = TorqueCap();
+  for (size_t car = 1; car < g_race.drivers.size(); ++car) {
+    auto& slot = g_race.drivers[car];
+    if (!slot || !DriverValid(base, *slot)) {
+      continue;
+    }
+    Driver& driver = *slot;
+    if (driver.follower && InGuest(driver.follower, 0x400)) {
+      const bool far_back = FarBehindPlayer(car, driver.max_perf);
+      const float pace = driver.applied.pace;
+      driver.held_braking = HeldSkill(driver.pace[0], driver.pace[1], far_back, floor, scale, pace);
+      driver.held_cornering = HeldSkill(driver.pace[2], driver.pace[3], far_back, floor, scale, pace);
+      const float braking = Float(base, driver.follower + kFollowerBraking);
+      const float cornering = Float(base, driver.follower + kFollowerCornering);
+      if (std::fabs(braking - driver.held_braking) > 1e-4f ||
+          std::fabs(cornering - driver.held_cornering) > 1e-4f) {
+        StoreFloat(base, driver.follower + kFollowerBraking, driver.held_braking);
+        StoreFloat(base, driver.follower + kFollowerCornering, driver.held_cornering);
+        ++driver.skill_resets;
+      }
+    }
+    // The game sets the torque itself almost every tick (about 250 times a second across the
+    // field in the hold test), so a boost has to be put back each tick. At no boost the game's
+    // own value (x1, its catch-up being off in Quick Race) is left alone, which saves the call.
+    const float wanted = std::min(cap, driver.applied.torque);
+    const bool boosted = std::fabs(wanted - 1.0f) > 1e-3f ||
+                         std::fabs(Float(base, driver.meta + kMetaTorque) - driver.torque) >
+                             0.02f * driver.torque;
+    if (boosted && SetTorque(base, call, driver, wanted)) {
+      ++driver.torque_resets;
+    }
+    if (driver.torque > 0.01f) {
+      driver.live_torque = Float(base, driver.meta + kMetaTorque) / driver.torque;
+    }
+  }
 }
 
 void UpdateMoods(uint8_t* base, const GuestCall& call) {
@@ -731,7 +816,11 @@ void UpdateMoods(uint8_t* base, const GuestCall& call) {
     if (craft == Craft::kDefend) {
       settings = Combine(settings, SettingsFor(craft));
     }
-    settings = Combine(settings, Scaled(SettingsFor(nerve), k.nerves));
+    DriveSettings nerves = Scaled(SettingsFor(nerve), k.nerves);
+    if (nerves.pace < 1.0f && g_race.proximity.PressedBy(car) != 0) {
+      nerves.pace = 1.0f;  // only the player's pressure costs a driver pace, not another AI's
+    }
+    settings = Combine(settings, nerves);
     if (craft != Craft::kDefend) {
       settings = Combine(settings, SettingsFor(craft));
     }
@@ -780,9 +869,9 @@ void UpdateMoods(uint8_t* base, const GuestCall& call) {
                 settings.torque);
     ApplySettings(base, call, car, settings);
     const Driver& driver = *g_race.drivers[car];
-    REXLOG_INFO("AI reactions:   #{} now: braking max {:.3f} (was {:.3f}), aggression {:.2f}, "
-                "clearance {:.2f}, torque {:.3f} (was {:.3f}){}",
-                car, Float(base, driver.config + kSkill + kPaceFields[1]), driver.pace[1],
+    REXLOG_INFO("AI reactions:   #{} now: braking {:.3f} cornering {:.3f} (held from the next "
+                "tick), aggression {:.2f}, clearance {:.2f}, torque {:.3f} (was {:.3f}){}",
+                car, driver.held_braking, driver.held_cornering,
                 Float(base, driver.passing + kPassingAggression),
                 Float(base, driver.passing + kPassingClearance),
                 Float(base, driver.meta + kMetaTorque), driver.torque,
@@ -809,8 +898,19 @@ void RestoreDrivers(uint8_t* base, const GuestCall& call) {
   ClearShifts();
   size_t restored = 0;
   for (size_t car = 1; car < g_race.drivers.size(); ++car) {
-    if (g_race.drivers[car] && g_race.drivers[car]->applied != DriveSettings{}) {
+    auto& slot = g_race.drivers[car];
+    if (!slot) {
+      continue;
+    }
+    if (slot->skill_resets || slot->torque_resets) {
+      REXLOG_INFO("AI reactions: #{} held: the game changed its skill {} times and its torque {} "
+                  "times this race", car, slot->skill_resets, slot->torque_resets);
+    }
+    if (slot->applied != DriveSettings{}) {
       ApplySettings(base, call, car, DriveSettings{});
+      if (DriverValid(base, *slot)) {
+        SetTorque(base, call, *slot, 1.0f);
+      }
       ++restored;
     }
   }
@@ -1417,6 +1517,10 @@ void UpdateDebug() {
         row.aggression = applied.aggression;
         row.clearance = applied.clearance;
         row.torque = applied.torque;
+        const Driver& driver = *g_race.drivers[car];
+        row.skill = driver.held_braking;
+        row.live_torque = driver.live_torque;
+        row.resets = int(driver.skill_resets + driver.torque_resets);
       }
       const float dx = g_race.cars[car].position.x - g_race.cars[0].position.x;
       const float dz = g_race.cars[car].position.z - g_race.cars[0].position.z;
@@ -1816,7 +1920,8 @@ void UpdateDrama(double step_seconds, const std::vector<double>& progress) {
   for (size_t car = 1; car < progress.size(); ++car) {
     const double gap = g_race.gaps.Gap(progress[0], progress[car]);
     if (behaviour) {
-      g_race.band[car] = RubberBand(player_position, gap, g_race.rivals.Is(int(car)));
+      g_race.band[car] = RubberBand(player_position, gap, g_race.rivals.Is(int(car)),
+                                    REXCVAR_GET(fm4_ai_band_slow_field));
       if (g_race.rivals.Is(int(car))) {
         g_race.rival_settings[car] = RivalSettings(gap, NearPlayer(int(car), 30.0f));
       }
@@ -2555,6 +2660,7 @@ void TickRace(uint8_t* base, double step_seconds, const GuestCall& call) {
       }
     }
     UpdateMoods(base, call);
+    HoldDrivers(base, call);
   }
   if (REXCVAR_GET(fm4_ai_reactions_log) && g_clock >= g_race.next_log) {
     g_race.next_log = g_clock + 1.0;
