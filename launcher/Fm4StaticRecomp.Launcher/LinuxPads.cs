@@ -5,7 +5,7 @@ using System.Runtime.InteropServices;
 namespace Fm4StaticRecomp.Launcher;
 
 /// <summary>The gamepads the Linux kernel knows (evdev, /dev/input/event*), read for
-/// <see cref="Gamepad"/>: any device with a south face button counts, such as Steam Input's
+/// <see cref="Gamepad"/>: any device with a south face button and a stick or D-pad axis counts, such as Steam Input's
 /// virtual "X-Box 360 pad" that Steam gives a game it starts on a Steam Deck. Each poll asks the
 /// kernel what is held now (the key and axis state), so no events are read or queued. Devices are
 /// looked for every two seconds; one that goes away is dropped. A device Steam asks games to leave
@@ -96,13 +96,18 @@ internal sealed class LinuxPads : IDisposable
                 }
                 var abs = new byte[AbsBytes];
                 var hasAbs = ioctl(fd, Ioc(2, 0x20 + EvAbs, AbsBytes), abs) >= 0;
+                var hasStick = hasAbs && Bit(abs, AbsX) && Bit(abs, AbsY);
+                var hasHat = hasAbs && Bit(abs, AbsHat0X) && Bit(abs, AbsHat0Y);
+                // A virtual keyboard can claim every key code, the pad's buttons too: a pad also
+                // has a stick or a D-pad axis.
+                if (!hasStick && !hasHat) continue;
                 _pads[path] = new Pad
                 {
                     Path = path,
                     Fd = fd,
                     Name = name,
-                    HasStick = hasAbs && Bit(abs, AbsX) && Bit(abs, AbsY),
-                    HasHat = hasAbs && Bit(abs, AbsHat0X) && Bit(abs, AbsHat0Y),
+                    HasStick = hasStick,
+                    HasHat = hasHat,
                 };
                 keep = true;
                 _loggedNone = false;
