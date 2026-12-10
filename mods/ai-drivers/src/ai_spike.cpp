@@ -96,6 +96,13 @@ REXCVAR_DEFINE_STRING(fm4_ai_spike_skill, "", "Forza Motorsport 4",
                       "block at +280, e.g. 68 is NominalTorqueScale; b<offset>=<n> writes a byte) after "
                       "fm4_ai_spike_poke_after s; logs the skill "
                       "fields then and when the measurement ends");
+REXCVAR_DEFINE_DOUBLE(fm4_ai_spike_hold_skill, 0.0, "Forza Motorsport 4",
+                      "AI spike: if > 0, from fm4_ai_spike_poke_after s on, write this braking and "
+                      "cornering skill into the chosen AI cars' line followers (+140/+132) every "
+                      "tick, so the game's own re-rolls cannot undo it; logs what it overwrote");
+REXCVAR_DEFINE_DOUBLE(fm4_ai_spike_hold_torque, 0.0, "Forza Motorsport 4",
+                      "AI spike: if > 0, from fm4_ai_spike_poke_after s on, set the chosen AI cars' "
+                      "torque factor to this every tick (through sub_82A91A70) when the game changed it");
 REXCVAR_DEFINE_DOUBLE(fm4_ai_spike_camera_at, 0.0, "Forza Motorsport 4",
                       "Diagnostics (AI reactions spike): this many seconds into a race, search "
                       "guest memory for camera matrices near the player's car (view, world or "
@@ -604,6 +611,8 @@ struct Measure {
   double near_player_seconds = 0;  // summed over AI cars within 8 m of the player
   std::map<int, double> start_odometer;
   bool half_logged = false;
+  // Spinning: an AI car turning faster than 1.5 rad/s about the vertical above 8 m/s, by car.
+  std::map<int, double> spin_seconds;
 };
 Measure g_measure;
 
@@ -1535,6 +1544,82 @@ void CallTorque(uint8_t* base, const GuestCall& call) {
   }
 }
 
+// fm4_ai_spike_hold_skill: braking (+140) and cornering (+132) skill held in the follower that
+// the braking planner (sub_82AA27E8) reads. Also reports the other two objects the game writes
+// skill through: [meta+64]+68 (sub_82AA0608/0618) and meta+80 (sub_82AA0C50).
+struct HoldSkill {
+  double next_log = 0;
+  int overwritten = 0;  // ticks where the game had changed a held value
+  int ticks = 0;
+  int torque_sets = 0;
+};
+HoldSkill g_hold;
+
+void HoldTorque(uint8_t* base, const GuestCall& call) {
+  const double factor = REXCVAR_GET(fm4_ai_spike_hold_torque);
+  if (factor <= 0 || !g_skill_done || !call) {
+    return;
+  }
+  const std::lock_guard lock(g_roster_mutex);
+  for (const Entry& entry : g_roster) {
+    if (entry.human || entry.meta < 0x10000 || !Chosen(entry)) {
+      continue;
+    }
+    const uint32_t config = SkillConfig(base, entry);
+    if (!config) {
+      continue;
+    }
+    const float nominal = Float(base, config + kSkillBlock + 68);
+    if (std::fabs(Float(base, entry.meta + 208) - nominal * float(factor)) > 1e-4f) {
+      call(kSetTorque, entry.meta, factor);
+      ++g_hold.torque_sets;
+    }
+  }
+}
+
+void HoldSkillValues(uint8_t* base) {
+  const double value = REXCVAR_GET(fm4_ai_spike_hold_skill);
+  if (value <= 0 || !g_skill_done) {
+    return;
+  }
+  const bool log = g_clock >= g_hold.next_log;
+  std::string list;
+  const std::lock_guard lock(g_roster_mutex);
+  for (const Entry& entry : g_roster) {
+    if (entry.human || !Chosen(entry)) {
+      continue;
+    }
+    const uint32_t follower = Follower(base, entry);
+    if (!follower) {
+      continue;
+    }
+    const float cornering = Float(base, follower + 132);
+    const float braking = Float(base, follower + 140);
+    if (std::fabs(cornering - float(value)) > 1e-4f || std::fabs(braking - float(value)) > 1e-4f) {
+      ++g_hold.overwritten;
+    }
+    if (log) {
+      const uint32_t via64 = Readable(base, entry.meta + 64, 4) == 4 ? Word(base, entry.meta + 64) : 0;
+      const uint32_t setter = via64 >= 0x10000 && Readable(base, via64 + 68, 4) == 4
+                                  ? Word(base, via64 + 68) : 0;
+      const uint32_t meta80 = Word(base, entry.meta + 80);
+      list += fmt::format(" #{}:{:.3f}/{:.3f}{}{}", entry.index, braking, cornering,
+                          setter == follower ? "" : fmt::format(" setter {:08X}!", setter),
+                          meta80 == follower ? "" : fmt::format(" m80 {:08X}!", meta80));
+    }
+    const uint32_t word = std::byteswap(std::bit_cast<uint32_t>(float(value)));
+    std::memcpy(base + follower + 132, &word, 4);
+    std::memcpy(base + follower + 140, &word, 4);
+  }
+  ++g_hold.ticks;
+  if (log) {
+    REXLOG_INFO("AI spike: HOLD skill {:.3f} t={:.1f}, game changed it on {} of {} ticks; "
+                "braking/cornering before this write:{}",
+                value, g_clock - g_race.started, g_hold.overwritten, g_hold.ticks, list);
+    g_hold.next_log = g_clock + 5.0;
+  }
+}
+
 void TestSkill(uint8_t* base) {
   if (g_skill_done || g_roster.empty() ||
       g_clock - g_race.started < REXCVAR_GET(fm4_ai_spike_poke_after)) {
@@ -1595,6 +1680,12 @@ void MeasureDriving(uint8_t* base) {
     lateral = Length(Vec3{r.x - along * from.heading.x, r.y - along * from.heading.y,
                           r.z - along * from.heading.z});
   };
+  for (const Entry& entry : g_roster) {
+    if (!entry.human && Length(LoadVec3(base, entry.dyn + kDynVelocity)) > 8 &&
+        std::fabs(LoadVec3(base, entry.dyn + 0x60).y) > 1.5f) {
+      m.spin_seconds[entry.index] += dt;
+    }
+  }
   for (const Car& a : cars) {
     if (a.human || !a.moving) {
       continue;
@@ -1699,10 +1790,16 @@ void MeasureDriving(uint8_t* base) {
               m.ai_seconds > 0 ? 100.0 * m.close_follow_seconds / m.ai_seconds : 0.0,
               m.near_player_seconds, ai ? driven / ai : 0.0, least, most, player_driven);
   std::string per_car;
+  std::string spins;
   for (const Entry& entry : g_roster) {
     per_car += fmt::format(" #{}:{:.0f}", entry.index,
                            entry.odometer - m.start_odometer[entry.index]);
+    if (const auto it = m.spin_seconds.find(entry.index); it != m.spin_seconds.end()) {
+      spins += fmt::format(" #{}:{:.2f}", entry.index, it->second);
+    }
   }
+  REXLOG_INFO("AI spike: MEASURE spinning (s above 1.5 rad/s yaw):{}; torque re-set {} times",
+              spins.empty() ? " none" : spins, g_hold.torque_sets);
   REXLOG_INFO("AI spike: MEASURE driven per car:{}", per_car);
   g_roster_mutex.unlock();
   SkillPass(base, "at the end", false);
@@ -1948,6 +2045,7 @@ void Tick(uint8_t* base, double step_seconds, const GuestCall& call) {
       g_measure = Measure{};
     }
     g_skill_done = false;
+    g_hold = HoldSkill{};
     g_lane = LaneTest{};
     g_offset = OffsetTest{};
     {
@@ -1985,6 +2083,8 @@ void Tick(uint8_t* base, double step_seconds, const GuestCall& call) {
                     list);
       }
     }
+    HoldSkillValues(base);
+    HoldTorque(base, call);
     MeasureDriving(base);
     ForceLane(base);
     SteerOffset(base);

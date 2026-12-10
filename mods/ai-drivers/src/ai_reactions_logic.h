@@ -506,6 +506,9 @@ struct DebugCar {
   std::optional<float> aggression;
   std::optional<float> clearance;
   float torque = 1;
+  float skill = 0;          // the braking skill held in the car (0: none)
+  float live_torque = 1;    // the car's torque factor now
+  int resets = 0;           // times the game changed the held skill or torque back
   float distance = 0;       // metres from the player
 };
 // A line of the debug table, and the short tag over the car.
@@ -668,6 +671,13 @@ struct DriveSettings;
 DriveSettings ImprovedRivalSettings();
 // `mood`'s changes over a driver's own `base`.
 DriveSettings Combine(const DriveSettings& base, const DriveSettings& mood);
+
+// The braking or cornering skill the mod holds a driver at, written into its line follower every
+// tick (the game re-rolls it at random between min and max whenever the driver changes driving
+// state, PLAN-ai-drivers.md, hold test). Max when the car is far enough behind the player (as the
+// game does, DistBehindForMaxPerf), otherwise the middle of the range; never below floor; then
+// times scale (the AI skill setting) and pace (the mod's moods and boosts).
+float HeldSkill(float min, float max, bool far_behind, float floor, float scale, float pace);
 
 // The debug view's sliders: a factor on each AI behaviour's strength (1: as designed, 0: off).
 struct Intensity {

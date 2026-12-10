@@ -95,8 +95,8 @@ struct MistakeOptions {
   double wide_delay = 0.3;      // after the braking point, the car starts to run wide
   double wide_seconds = 1.6;
   float wide_offset = 3.0f;     // metres to the outside
-  double early_seconds = 1.3;
-  float early_pace = 0.72f;
+  double early_seconds = 0.8;
+  float early_pace = 0.85f;
 };
 
 enum class MistakeKind : uint8_t { kNone, kLate, kEarly };
@@ -261,12 +261,11 @@ DriveSettings ChargeSettings(bool rival);
 
 // --- Rubber band ----------------------------------------------------------------------------
 
-// With the player in the top 3, the cars behind get torque and pace by their gap (from 0.5 s,
-// up to torque x2.2 and pace x1.06 at 8 s); with the player further back, the cars ahead of
-// them ease off (pace down to x0.85 at 8 s),
-// rivals excepted. Stepped so the settings do not change every frame. `gap`: seconds behind
-// the player (negative: ahead).
-DriveSettings RubberBand(int player_position, double gap, bool rival);
+// Every car behind the player gets torque and pace by its gap (from 0.3 s, up to torque x2.5
+// and pace x1.08 at 4 s). With slow_field and the player outside the top 3 and 3 s or more
+// behind a car, that car eases off (pace down to x0.85 at 10 s), rivals excepted. Stepped so the
+// settings do not change every frame. `gap`: seconds behind the player (negative: ahead).
+DriveSettings RubberBand(int player_position, double gap, bool rival, bool slow_field = true);
 
 // --- Rivals ---------------------------------------------------------------------------------
 
