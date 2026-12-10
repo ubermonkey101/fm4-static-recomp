@@ -19,6 +19,14 @@ Everything the AI drivers do because of the player, as one mod: one switch on th
 - **Driving changes** (`--fm4_ai_reactions_behaviour`): moods, nerves, stress and brake-point
   mistakes, fatigue, defending, giving places back, blue flags, the pack, rivals' boosts, the rubber
   band and corners learned from the player change pace, aggression, room and torque.
+- **Skill held in the car** (driving changes): the game rolls each driver's braking and cornering
+  skill at random (0.69 to 0.99 in Quick Race) and rolls it again in traffic. The mod instead holds
+  every driver at the middle of its range (the top when far behind the player), never below the
+  **AI skill floor** (`--fm4_ai_skill_floor`, 0.8), times **AI skill** (`--fm4_ai_skill_scale`, 1)
+  and the moods and boosts, and puts skill and torque back every tick when the game changes them.
+  Torque is capped at `--fm4_ai_torque_cap` (x2.5). The rubber band pushes every car behind the player
+  (from 0.3 s back, full at 4 s); with the player outside the top 3 and 3 s or more back, the cars
+  ahead ease off (`--fm4_ai_band_slow_field`).
 - **Blocking and letting by** (`--fm4_ai_steering`): defending drivers move across, scared or lapped
   ones move aside; rookies do it sloppily.
 - **Debug view** (`]` in a race): every driver's state, frozen while paused. The debug overlay
