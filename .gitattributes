@@ -1,0 +1,5 @@
+# Files the Linux build runs or applies keep LF line endings, also in a Windows checkout
+# (core.autocrlf), so a launcher packaged on Windows still works on Linux.
+linux/** text eol=lf
+*.sh text eol=lf
+*.patch text eol=lf

@@ -6,8 +6,7 @@
 // --fm4_ai_spike_log; the game is only written to when --fm4_ai_spike_poke asks for it.
 #include "ai_spike.h"
 
-#define WIN32_LEAN_AND_MEAN
-#include <windows.h>
+#include "host_region.h"
 
 #include <algorithm>
 #include <bit>
@@ -170,14 +169,13 @@ const char* ClassName(uint32_t vtable) {
 
 // How much of [address, address + size) is committed, readable host memory.
 uint32_t Readable(const uint8_t* base, uint32_t address, uint32_t size) {
-  MEMORY_BASIC_INFORMATION info;
+  HostRegion info;
   uint32_t done = 0;
   while (done < size) {
-    if (!VirtualQuery(base + address + done, &info, sizeof(info)) || info.State != MEM_COMMIT ||
-        (info.Protect & (PAGE_NOACCESS | PAGE_GUARD)) || !(info.Protect & 0xEE)) {
+    if (!QueryHostRegion(base + address + done, info) || !info.readable) {
       break;
     }
-    const uintptr_t end = reinterpret_cast<uintptr_t>(info.BaseAddress) + info.RegionSize;
+    const uintptr_t end = info.end;
     done = uint32_t(std::min<uintptr_t>(end - reinterpret_cast<uintptr_t>(base + address), size));
   }
   return done;
@@ -378,15 +376,14 @@ void Scan(const uint8_t* base) {
   uint64_t scanned_bytes = 0;
   uint64_t address = 0x10000;
   while (address < 0xC0000000) {
-    MEMORY_BASIC_INFORMATION info;
-    if (!VirtualQuery(base + address, &info, sizeof(info))) {
+    HostRegion info;
+    if (!QueryHostRegion(base + address, info)) {
       break;
     }
     const uint64_t region_end =
-        address + (reinterpret_cast<uintptr_t>(info.BaseAddress) + info.RegionSize -
+        address + (info.end -
                    reinterpret_cast<uintptr_t>(base + address));
-    const bool readable = info.State == MEM_COMMIT &&
-                          !(info.Protect & (PAGE_NOACCESS | PAGE_GUARD)) && (info.Protect & 0xEE);
+    const bool readable = info.readable;
     if (readable) {
       const uint64_t end = std::min<uint64_t>(region_end, 0xC0000000);
       for (uint64_t at = address; at + 4 <= end; at += 4) {
@@ -1035,15 +1032,14 @@ void LogCameraPairs(const uint8_t* base, const Vec3& player) {
   std::map<uint32_t, int> logged;
   uint64_t address = 0x10000;
   while (address < 0xC0000000) {
-    MEMORY_BASIC_INFORMATION info;
-    if (!VirtualQuery(base + address, &info, sizeof(info))) {
+    HostRegion info;
+    if (!QueryHostRegion(base + address, info)) {
       break;
     }
     const uint64_t region_end =
-        address + (reinterpret_cast<uintptr_t>(info.BaseAddress) + info.RegionSize -
+        address + (info.end -
                    reinterpret_cast<uintptr_t>(base + address));
-    if (info.State == MEM_COMMIT && !(info.Protect & (PAGE_NOACCESS | PAGE_GUARD)) &&
-        (info.Protect & 0xEE)) {
+    if (info.readable) {
       const uint64_t end = std::min<uint64_t>(region_end, 0xC0000000);
       for (uint64_t at = (address + 3) & ~uint64_t(3); at + 4 <= end; at += 4) {
         const uint32_t value = Word(base, uint32_t(at));
@@ -1089,16 +1085,14 @@ void FindCamera(const uint8_t* base) {
     uint64_t address = 0x10000;
     size_t total = 0;
     while (address < 0xC0000000) {
-      MEMORY_BASIC_INFORMATION info;
-      if (!VirtualQuery(base + address, &info, sizeof(info))) {
+      HostRegion info;
+      if (!QueryHostRegion(base + address, info)) {
         break;
       }
       const uint64_t region_end =
-          address + (reinterpret_cast<uintptr_t>(info.BaseAddress) + info.RegionSize -
+          address + (info.end -
                      reinterpret_cast<uintptr_t>(base + address));
-      const bool readable = info.State == MEM_COMMIT &&
-                            !(info.Protect & (PAGE_NOACCESS | PAGE_GUARD)) &&
-                            (info.Protect & 0xEE);
+      const bool readable = info.readable;
       if (readable) {
         const uint64_t end = std::min<uint64_t>(region_end, 0xC0000000);
         for (uint64_t at16 = (address + 15) & ~uint64_t(15); at16 + 64 <= end; at16 += 16) {

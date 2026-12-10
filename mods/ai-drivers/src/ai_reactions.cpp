@@ -10,10 +10,7 @@
 #include "ai_racecraft.h"
 #include "ai_steering.h"
 
-#ifndef WIN32_LEAN_AND_MEAN
-#define WIN32_LEAN_AND_MEAN
-#endif
-#include <windows.h>
+#include "host_region.h"
 
 #include <algorithm>
 #include <atomic>
@@ -350,12 +347,11 @@ CameraSearch g_camera;  // the game thread's
 std::atomic<int> g_race_laps{0};
 
 bool Committed(const uint8_t* base, uint64_t address, uint64_t size) {
-  MEMORY_BASIC_INFORMATION info;
-  if (!VirtualQuery(base + address, &info, sizeof(info)) || info.State != MEM_COMMIT ||
-      (info.Protect & (PAGE_NOACCESS | PAGE_GUARD)) || !(info.Protect & 0xEE)) {
+  HostRegion info;
+  if (!QueryHostRegion(base + address, info) || !info.readable) {
     return false;
   }
-  const uint64_t end = reinterpret_cast<uintptr_t>(info.BaseAddress) + info.RegionSize -
+  const uint64_t end = info.end -
                        reinterpret_cast<uintptr_t>(base);
   return address + size <= end;
 }
@@ -390,17 +386,16 @@ void SearchCameras(const uint8_t* base, const Vec3& player) {
       g_camera.cursor = g_camera.wide ? 0x10000 : kSearchStart;
       return;
     }
-    MEMORY_BASIC_INFORMATION info;
-    if (!VirtualQuery(base + g_camera.cursor, &info, sizeof(info))) {
+    HostRegion info;
+    if (!QueryHostRegion(base + g_camera.cursor, info)) {
       g_camera.cursor = limit;
       continue;
     }
     const uint64_t region_end = std::min<uint64_t>(
-        reinterpret_cast<uintptr_t>(info.BaseAddress) + info.RegionSize -
+        info.end -
             reinterpret_cast<uintptr_t>(base),
         limit);
-    const bool readable = info.State == MEM_COMMIT &&
-                          !(info.Protect & (PAGE_NOACCESS | PAGE_GUARD)) && (info.Protect & 0xEE);
+    const bool readable = info.readable;
     if (!readable) {
       g_camera.cursor = region_end;
       continue;
@@ -1033,17 +1028,16 @@ void SearchNames(const uint8_t* base) {
   }
   uint64_t budget = kNameSearchBytesPerTick;
   while (budget > 0 && g_race.name_cursor < kSearchEnd) {
-    MEMORY_BASIC_INFORMATION info;
-    if (!VirtualQuery(base + g_race.name_cursor, &info, sizeof(info))) {
+    HostRegion info;
+    if (!QueryHostRegion(base + g_race.name_cursor, info)) {
       g_race.name_cursor = kSearchEnd;
       break;
     }
     const uint64_t region_end = std::min<uint64_t>(
-        reinterpret_cast<uintptr_t>(info.BaseAddress) + info.RegionSize -
+        info.end -
             reinterpret_cast<uintptr_t>(base),
         kSearchEnd);
-    const bool readable = info.State == MEM_COMMIT &&
-                          !(info.Protect & (PAGE_NOACCESS | PAGE_GUARD)) && (info.Protect & 0xEE);
+    const bool readable = info.readable;
     if (!readable) {
       g_race.name_cursor = region_end;
       continue;
