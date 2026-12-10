@@ -258,7 +258,7 @@ public class LaunchArgumentsTests
             "mod_ai_steering_max = lots\nmod_ai_reactions_quiet_seconds = 99\nmod_ai_reactions_radio = maybe\n");
         settings = LauncherSettings.Load(layout.LauncherToml);
         var reactions = Mods.All.Single(m => m.Key == "ai_reactions");
-        Assert.Equal(3, settings.ModValue(reactions, reactions.Options.Single(s => s.Key == "steering_max")));
+        Assert.Equal(4.5, settings.ModValue(reactions, reactions.Options.Single(s => s.Key == "steering_max")));
         Assert.Equal(30, settings.ModValue(reactions, reactions.Options.Single(s => s.Key == "quiet_seconds")));
         Assert.Equal(1, settings.ModValue(reactions, reactions.Options.Single(s => s.Key == "radio")));
     }

@@ -9,6 +9,7 @@
 #include <cmath>
 #include <cstring>
 #include <optional>
+#include <unordered_map>
 #include <unordered_set>
 
 #include <rex/cvar.h>
@@ -36,6 +37,8 @@ namespace {
 // damping, +16 a byte that sets the angle straight to pi, +20 the target.
 constexpr uint32_t kSpringJumpsPast45 = 0;
 constexpr uint32_t kSpringAngle = 4;
+// The spring's stiffness: each step moves the angle about this many times the gap per second.
+constexpr uint32_t kSpringStiffness = 12;
 constexpr uint32_t kSpringSnapBack = 16;
 constexpr uint32_t kSpringTarget = 20;
 constexpr uint32_t kCockpitSpring = 0xE4;
@@ -124,6 +127,11 @@ thread_local std::unordered_set<uint32_t> t_eased_cameras;
 constexpr uint32_t kDriverVtables[] = {0x82004D0C, 0x82004F44};
 std::atomic<uint32_t> g_kept_drawn_camera{0};
 thread_local float t_logged_lean = 0;
+// The cockpit: the side the cabin is on (from where the eye sits), the lean as eased, and when it
+// was last eased.
+thread_local int t_interior = 1;
+thread_local float t_lean = 0;
+thread_local Clock::time_point t_lean_at{};
 thread_local Clock::time_point t_next_lean_log{};
 
 bool IsDriverCamera(const uint8_t* base, uint32_t camera) {
@@ -147,11 +155,51 @@ void LogState() {
   t_logged_enabled = enabled;
 }
 
+// The look springs the mod has made quicker: the game's stiffness and the one written for it, so
+// a stiffness the game sets afresh is noticed and a spring the mod lets go of gets its own back.
+struct Quickened {
+  float game = 0;
+  float written = 0;
+};
+thread_local std::unordered_map<uint32_t, Quickened> t_quickened;
+
+void Quicken(uint8_t* base, uint32_t spring) {
+  const float stiffness = LoadFloat(base, spring + kSpringStiffness);
+  auto [it, added] = t_quickened.try_emplace(spring);
+  Quickened& quick = it->second;
+  if (added || stiffness != quick.written) {
+    quick.game = stiffness;
+    quick.written = stiffness * kQuickness;
+    if (added) {
+      REXLOG_INFO("Look around: spring {:08X} stiffness {:.2f} -> {:.2f} (smoothing cut by 75%)",
+                  spring, quick.game, quick.written);
+    }
+  }
+  StoreFloat(base, spring + kSpringStiffness, quick.written);
+}
+
+void LetGo(uint8_t* base, uint32_t spring) {
+  if (spring == 0) {
+    return;
+  }
+  const auto it = t_quickened.find(spring);
+  if (it == t_quickened.end()) {
+    return;
+  }
+  if (LoadFloat(base, spring + kSpringStiffness) == it->second.written) {
+    StoreFloat(base, spring + kSpringStiffness, it->second.game);
+  }
+  t_quickened.erase(it);
+}
+
 // The stick's yaw replaces the game's target; with the stick at rest the game's own target is
 // kept (the look-back button, the camera's return ahead), and its snap to 180 becomes a turn.
-void Step(uint8_t* base, uint32_t camera, uint32_t spring, StickLook& look, LookLog& log) {
+// The cockpit's stick takes the window third and the cabin's two thirds (CockpitYaw).
+void Step(uint8_t* base, uint32_t camera, uint32_t spring, StickLook& look, LookLog& log,
+          bool cockpit) {
   const std::optional<Stick> stick = PlayerStick();
-  const std::optional<float> yaw = stick ? look.Yaw(*stick) : std::nullopt;
+  const std::optional<float> yaw =
+      !stick ? std::nullopt : cockpit ? CockpitYaw(*stick, t_interior) : look.Yaw(*stick);
   const float game = LoadFloat(base, spring + kSpringTarget);
   const bool snap_back = base[spring + kSpringSnapBack] != 0;
   float target = game;
@@ -169,8 +217,19 @@ void Step(uint8_t* base, uint32_t camera, uint32_t spring, StickLook& look, Look
   }
   if (yaw) {
     target = *yaw;
+  } else if (cockpit && std::abs(game) < 0.05f) {
+    // Let go while looking back past 170 degrees over the cabin side (or on round toward the
+    // window): turn back ahead the way the look came, across the cabin, not the short way
+    // round past the window.
+    const float angle = LoadFloat(base, spring + kSpringAngle);
+    if (InteriorYaw(angle, t_interior) > kPi * 170 / 180) {
+      target = float(t_interior) * kPi / 2;
+    }
   }
+  // The spring takes its target within a half turn either way; it turns the short way to it.
+  target = WrappedDelta(0.0f, target);
   StoreFloat(base, spring + kSpringTarget, target);
+  Quicken(base, spring);
   log.Note(base, camera, spring, yaw.has_value(), stick.value_or(Stick{}), game, target,
            snap_back, t_last_camera);
 }
@@ -182,11 +241,13 @@ bool Enabled() { return REXCVAR_GET(fm4_look_around); }
 void CockpitLookStep(uint8_t* base, uint32_t camera) {
   LogState();
   if (!Enabled()) {
+    LetGo(base, t_cockpit_spring);
     t_cockpit_spring = 0;
     return;
   }
   t_cockpit_spring = camera + kCockpitSpring;
-  Step(base, camera, t_cockpit_spring, t_cockpit_look, t_cockpit_log);
+  Step(base, camera, t_cockpit_spring, t_cockpit_look, t_cockpit_log,
+       IsDriverCamera(base, camera));
 }
 
 bool SkipFixedLookView(uint8_t* base, uint32_t camera) {
@@ -209,11 +270,12 @@ bool SkipFixedLookView(uint8_t* base, uint32_t camera) {
 void ChaseLookStep(uint8_t* base, uint32_t camera, bool mouse_look) {
   LogState();
   if (!Enabled() || mouse_look) {
+    LetGo(base, t_chase_spring);
     t_chase_spring = 0;
     return;
   }
   t_chase_spring = camera + kChaseSpring;
-  Step(base, camera, t_chase_spring, t_chase_look, t_chase_log);
+  Step(base, camera, t_chase_spring, t_chase_look, t_chase_log, false);
 }
 
 bool KeepCockpitDrawn(const uint8_t* base, uint32_t camera) {
@@ -239,9 +301,26 @@ void LeanEye(uint8_t* base, uint32_t camera, uint32_t eye) {
   }
   const float full = float(std::clamp(REXCVAR_GET(fm4_look_around_lean), 0.0, 0.6));
   const float angle = LoadFloat(base, camera + kCockpitSpring + kSpringAngle);
-  const float lean = LeanOffset(angle, full);
+  const float eye_x = LoadFloat(base, eye);
+  const int interior = InteriorSide(eye_x, t_interior);
+  if (interior != t_interior) {
+    REXLOG_INFO("Look around: the driver's eye sits {:+.2f} m across; the cabin is to the {}",
+                eye_x, interior > 0 ? "right" : "left");
+    t_interior = interior;
+  }
+  // The lean slides (about 60 ms) instead of jumping where the look comes round from the
+  // cabin's side to the window's.
+  const float wanted = CockpitLean(angle, t_interior, full);
+  const auto at = Clock::now();
+  const float dt = std::clamp(std::chrono::duration<float>(at - t_lean_at).count(), 0.0f, 0.1f);
+  t_lean_at = at;
+  t_lean += (wanted - t_lean) * (1.0f - std::exp(-dt / 0.06f));
+  if (std::abs(wanted - t_lean) < 1e-4f) {
+    t_lean = wanted;
+  }
+  const float lean = t_lean;
   if (lean != 0) {
-    StoreFloat(base, eye, LoadFloat(base, eye) + lean);
+    StoreFloat(base, eye, eye_x + lean);
   }
   // The lean as it changes, at most every 0.1 s, and when it returns to none.
   const auto now = Clock::now();
@@ -249,7 +328,8 @@ void LeanEye(uint8_t* base, uint32_t camera, uint32_t eye) {
       (lean == 0 && t_logged_lean != 0)) {
     REXLOG_INFO("Look around: cockpit camera {:08X} at {:+.1f} deg leans {:+.3f} m ({:.0f}% of "
                 "{:.2f} m)",
-                camera, angle * 180 / kPi, lean, LeanAmount(angle) * 100, full);
+                camera, angle * 180 / kPi, lean, std::abs(wanted) / std::max(full, 1e-3f) * 100,
+                full);
     t_logged_lean = lean;
     t_next_lean_log = now + std::chrono::milliseconds(100);
   }

@@ -27,6 +27,43 @@ std::optional<float> StickLook::Yaw(Stick stick) {
   return float(side_) * direction * amount;
 }
 
+std::optional<float> CockpitYaw(Stick stick, int interior) {
+  const float length = std::hypot(stick.x, stick.y);
+  if (length <= kDeadZone) {
+    return std::nullopt;
+  }
+  const float amount = std::min(1.0f, (length - kDeadZone) / (1.0f - kDeadZone));
+  const float side = interior < 0 ? -1.0f : 1.0f;
+  // The stick's direction in the cabin's terms: 0 up, positive round toward the cabin.
+  float direction = std::atan2(stick.x * side, stick.y);
+  if (direction < -kWindowSpan) {
+    direction += 2.0f * kPi;
+  }
+  return side * direction * amount;
+}
+
+float InteriorYaw(float yaw, int interior) {
+  float inward = WrappedDelta(0.0f, yaw * (interior < 0 ? -1.0f : 1.0f));
+  if (inward < -kWindowSpan) {
+    inward += 2.0f * kPi;
+  }
+  return inward;
+}
+
+float CockpitLean(float yaw, int interior, float full_lean) {
+  const float inward = InteriorYaw(yaw, interior);
+  const float amount = std::clamp((std::abs(inward) - kPi / 2) / (kPi / 2), 0.0f, 1.0f);
+  const float toward = inward < 0 ? -1.0f : 1.0f;  // +1 toward the cabin
+  return (interior < 0 ? -1.0f : 1.0f) * toward * amount * full_lean;
+}
+
+int InteriorSide(float eye_x, int last) {
+  if (std::abs(eye_x) < 0.1f) {
+    return last;
+  }
+  return eye_x < 0 ? 1 : -1;
+}
+
 float LeanAmount(float yaw) {
   return std::clamp((std::abs(yaw) - kPi / 2) / (kPi / 2), 0.0f, 1.0f);
 }

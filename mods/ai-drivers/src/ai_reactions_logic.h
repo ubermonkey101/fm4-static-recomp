@@ -592,9 +592,11 @@ struct PlaceOptions {
   float world_size = 1.2f;  // metres across, before the clamps
   float min_size = 0.05f;
   float max_size = 0.12f;
-  float min_depth = 2.5f;  // closer than this it would cover the screen
-  float max_depth = 160.0f;
-  float margin = 0.05f;  // how far off screen its centre may be
+  float min_depth = 0.6f;  // nearer than this the car is beside the camera, not in view
+  float max_depth = 250.0f;
+  float margin = 0.05f;  // how far off screen the car's middle (or the point over it) may be
+  float edge = 0.03f;      // the emote's centre is kept this far inside the sides and bottom
+  float top_room = 0.14f;  // and this far below the top, so the speech box over it fits
 };
 std::optional<Placement> PlaceOverCar(const Camera& camera, const Vec3& car,
                                       const PlaceOptions& options = {});

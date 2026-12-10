@@ -11,14 +11,26 @@ push it. It never jumps to another view.
   way instead of cutting.
 
 How far you push sets how much of the turn you get: full right looks 90 degrees right, half right
-45, full down 180. Pulled straight down, the head turns over the side you last pushed (the right at
-first). Let go and it turns back ahead. The look-back button (RB on the default layout) still looks
-back, as a turn inside the car.
+45. Let go and it turns back ahead. The look-back button (RB on the default layout) still looks
+back, as a turn inside the car. The turn is four times as quick as the game's own look (its
+smoothing cut by 75%).
 
-In the cockpit the head also leans toward the side you push: no lean looking to the side (90
-degrees), rising evenly to the full lean looking straight back (180), so you see past the seat to
-the rear seats and window. Stick down-left leans left, down-right leans right. The full lean is
-**LEAN WHEN LOOKING BACK** on the MODS page (0 to 0.6 m, 0.3 by default; `fm4_look_around_lean`).
+In the cockpit the stick is split between the driver's window and the cabin. The third of the
+stick's circle on the window side (from up round to 120 degrees toward the window) turns the head
+out of the window, up to 120 degrees. The other two thirds turn it toward the cabin, one for one
+with the stick: across the cabin at 90, straight back at full down (180), and on past 180 as the
+stick carries on round toward the window side, until it reaches the window's third at 240 degrees
+and the look comes round to the window side. The cabin's side comes from where the driver sits, so
+a right-hand-drive car is the mirror image. Letting go while looking back past 170 degrees turns
+the head back the way it came, across the cabin.
+
+The head also leans: toward the cabin when looking back over it (none at 90 degrees, the full lean
+from 180 on), toward the window when looking out of it past 90 degrees. The lean slides rather than
+jumps where the look comes round from the cabin's side to the window's. The full lean is **LEAN
+WHEN LOOKING BACK** on the MODS page (0 to 0.6 m, 0.3 by default; `fm4_look_around_lean`).
+
+Bumper, hood and chase cameras keep the even mapping: right 90, left 90, down 180 over the side
+last pushed (the right at first).
 
 Switch it off on the launcher's **MODS** page (**LOOK AROUND**) or with `--fm4_look_around=false`;
 off gives the game's own fixed look directions.

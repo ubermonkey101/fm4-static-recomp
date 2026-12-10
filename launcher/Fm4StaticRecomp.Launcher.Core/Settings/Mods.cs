@@ -66,7 +66,7 @@ public static class Mods
                     "fm4_ai_steering"),
                 new("steering_max", "HOW FAR A BLOCKER MOVES",
                     "How far across the bravest blocking driver moves; rivals of the player move half as far again.",
-                    "fm4_ai_steering_max", 3, Low: 0, High: 6, Step: 0.5, Unit: " m", Format: "0.0"),
+                    "fm4_ai_steering_max", 4.5, Low: 0, High: 8, Step: 0.5, Unit: " m", Format: "0.0"),
                 ModSetting.Toggle("overhead", "SPEECH BUBBLES OVER THE CARS",
                     "Each reply also shows in a bubble over the car that said it.", "fm4_ai_reactions_overhead"),
                 ModSetting.Toggle("field", "MOMENTS BETWEEN AI DRIVERS",

@@ -25,8 +25,8 @@ game build), your own FM4 Disc 1 (folder or .iso), and Disc 2 if you use it.
 5. Gaming Mode: in Desktop Mode open Steam, Games > Add a Non-Steam Game to My Library, tick
    "FM4 Static Recomp". In the shortcut's Properties set Launch Options to:
        --skip-launcher
-   Change mod settings by starting it from the app menu in Desktop Mode (the launcher's gamepad
-   control is Windows-only; touch and the trackpads work).
+   Without --skip-launcher the launcher opens first and the pad drives it (Steam Input's
+   virtual pad: D-pad or left stick to move, A to press, B to back out or quit).
 
 Files for bug reports: install-deck.log and import-mods.log here, and
 ~/.var/app/io.github.waterbiscuit5.FM4StaticRecomp/data/data/logs/ (runtime.log, launcher.log).

@@ -336,8 +336,8 @@ TEST_CASE("An emote sits over its car and shrinks with distance", "[ai_reactions
   REQUIRE(near->size > far->size);
   REQUIRE(far->size >= PlaceOptions{}.min_size);
   REQUIRE(near->size <= PlaceOptions{}.max_size);
-  // Too close, too far, behind or off to the side: none.
-  REQUIRE_FALSE(PlaceOverCar(camera, {1, 0, 0}));
+  // Beside the camera, too far, behind or off to the side: none.
+  REQUIRE_FALSE(PlaceOverCar(camera, {0.3f, 0, 0}));
   REQUIRE_FALSE(PlaceOverCar(camera, {500, 0, 0}));
   REQUIRE_FALSE(PlaceOverCar(camera, {-20, 0, 0}));
   REQUIRE_FALSE(PlaceOverCar(camera, {10, 0, 40}));
@@ -1486,10 +1486,10 @@ TEST_CASE("A defender moves across to the chaser's side, at most its limit", "[a
   REQUIRE(events.size() == 1);
   REQUIRE(events[0].kind == SteerEvent::Kind::kStart);
   REQUIRE(events[0].move == SteerMove::kBlock);
-  REQUIRE(steering.Offset(1) > 0.5f);
-  REQUIRE(steering.Offset(1) < 1.0f);  // 1.5 m/s for half a second
+  REQUIRE(steering.Offset(1) > 1.0f);
+  REQUIRE(steering.Offset(1) < 1.25f);  // 2.25 m/s for half a second
   Run(steering, Chased(-5, -15, SteerMove::kBlock), time, 5);
-  REQUIRE(std::fabs(steering.Offset(1) - 3.0f) < 1e-3f);  // the limit for a brave driver
+  REQUIRE(std::fabs(steering.Offset(1) - 4.5f) < 1e-3f);  // the limit for a brave driver
 }
 
 TEST_CASE("A defender moves faster when the chaser is close, and holds when it is alongside",
@@ -1547,7 +1547,7 @@ TEST_CASE("Hard steering shrinks the offset", "[ai_reactions]") {
   REQUIRE(steering.Offset(1) == 0.0f);
   input.steer = 0.4f;
   Run(steering, input, time, 1);
-  REQUIRE(std::fabs(steering.Offset(1) - 1.5f) < 1e-3f);  // half way between 0.2 and 0.6
+  REQUIRE(std::fabs(steering.Offset(1) - 2.25f) < 1e-3f);  // half way between 0.2 and 0.6
 }
 
 TEST_CASE("A wall hit cancels the move and stops moves for a while", "[ai_reactions]") {
@@ -1584,7 +1584,7 @@ TEST_CASE("Rivals block further", "[ai_reactions]") {
   SteerInput input = Chased(-8, -15, SteerMove::kBlock);
   input.magnify = 1.5f;
   Run(steering, input, time, 6);
-  REQUIRE(std::fabs(steering.Offset(1) - 4.5f) < 1e-3f);
+  REQUIRE(std::fabs(steering.Offset(1) - 6.75f) < 1e-3f);
 }
 
 TEST_CASE("Stressed drivers miss braking points, more often the more stressed", "[ai_reactions]") {
@@ -1743,4 +1743,17 @@ TEST_CASE("Player-facing replies are spaced out; contact and crashes always show
   brush.cause = Cause::kContact;
   brush.to_player = false;
   REQUIRE(!UrgentForPlayer(brush));
+}
+
+TEST_CASE("A car close by in view gets its emote, held on screen", "[ai_reactions]") {
+  const auto camera = *ParseCamera(CameraValues({0, 1, 0}));
+  // Just over a metre ahead: the point over its roof is at the top edge of the screen.
+  const auto close = PlaceOverCar(camera, {1.2f, 0, 0});
+  REQUIRE(close);
+  REQUIRE(close->y >= PlaceOptions{}.top_room - 1e-5f);
+  REQUIRE(close->size <= PlaceOptions{}.max_size);
+  // Just past the side of the screen but its middle still in view: held inside the edge.
+  const auto side = PlaceOverCar(camera, {10, 0, -10});
+  REQUIRE(side);
+  REQUIRE(side->x <= 1.0f - PlaceOptions{}.edge + 1e-5f);
 }

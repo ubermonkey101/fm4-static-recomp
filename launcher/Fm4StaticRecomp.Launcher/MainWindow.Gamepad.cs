@@ -27,7 +27,7 @@ public partial class MainWindow
         AddHandler(KeyDownEvent, PlayShortcut_KeyDown, RoutingStrategies.Bubble);
         AddHandler(PointerPressedEvent, (_, _) => _padNavigated = false, RoutingStrategies.Tunnel);
         Activated += (_, _) => _activatedAt = DateTime.UtcNow;
-        _gamepad = new Gamepad();
+        _gamepad = new Gamepad(line => Avalonia.Threading.Dispatcher.UIThread.Post(() => AppendLog(line)));
         _gamepad.Pressed += OnPadPressed;
         Closed += (_, _) => _gamepad?.Dispose();
     }
@@ -80,10 +80,21 @@ public partial class MainWindow
         }
     }
 
-    private static Window? ActiveWindow() =>
-        Application.Current?.ApplicationLifetime is IClassicDesktopStyleApplicationLifetime desktop
-            ? desktop.Windows.FirstOrDefault(w => w.IsActive)
-            : null;
+    // In a gamescope session (Steam Deck's Gaming Mode) the launcher is the only thing on screen
+    // but its window may never be told it is active: there, while the game is not running, the
+    // newest visible window (a dialog over the main window, else the main window) takes the pad.
+    private static readonly bool InGamescope =
+        OperatingSystem.IsLinux() && (!string.IsNullOrEmpty(Environment.GetEnvironmentVariable("GAMESCOPE_WAYLAND_DISPLAY"))
+                                      || Environment.GetEnvironmentVariable("SteamGamepadUI") == "1"
+                                      || Environment.GetEnvironmentVariable("SteamDeck") == "1");
+
+    private Window? ActiveWindow()
+    {
+        if (Application.Current?.ApplicationLifetime is not IClassicDesktopStyleApplicationLifetime desktop) return null;
+        if (desktop.Windows.FirstOrDefault(w => w.IsActive) is { } active) return active;
+        if (!InGamescope || _host is not { GameRunning: false }) return null;
+        return desktop.Windows.LastOrDefault(w => w.IsVisible && w.WindowState != WindowState.Minimized);
+    }
 
     private void MoveFocus(Window window, IInputElement? focused, bool forward)
     {
