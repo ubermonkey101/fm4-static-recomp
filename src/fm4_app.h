@@ -427,6 +427,8 @@ class Fm4App final : public rex::ReXApp {
     namespace moddebug = fm4_static_recomp::moddebug;
     moddebug::AddSection("AI reactions", [] { return fm4_static_recomp::aireactions::Enabled(); },
                          [] { fm4_static_recomp::aireactions::DrawDebugSection(); });
+    moddebug::AddSection("AI difficulty", [] { return fm4_static_recomp::aireactions::Enabled(); },
+                         [] { fm4_static_recomp::aireactions::DrawDifficultySection(); });
     moddebug::AddSection("Car radar", [] { return fm4_static_recomp::carradar::Enabled(); },
                          [] { fm4_static_recomp::carradar::DrawDebugSection(); });
     moddebug::AddSection("Head motion", [] { return REXCVAR_GET(fm4_head_motion); },

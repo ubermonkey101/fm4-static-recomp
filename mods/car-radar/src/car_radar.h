@@ -42,6 +42,13 @@ std::optional<Blip> Relative(const Pose& player, const Pose& other, float range)
 // 1 inside 70 % of the range, easing to 0 at its edge.
 float DistanceFade(float distance, float range);
 
+// Whether a car is close enough to bring the radar up: one inside 70 % of the range shows it,
+// and it stays up until the nearest is past 80 % (so a car sitting at the edge doesn't flicker
+// it). Cars further out are still drawn while it's up.
+constexpr float kShowFraction = 0.7f;
+constexpr float kKeepFraction = 0.8f;
+bool CarsWantRadar(float nearest, float range, bool shown);
+
 // How strongly a car alongside is on each side: 0 none .. 1 door to door. A car counts once its
 // body overlaps the player's along the car and it is no more than a lane and a half across.
 struct SideWarning {

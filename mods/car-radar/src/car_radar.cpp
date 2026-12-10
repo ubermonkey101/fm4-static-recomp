@@ -50,6 +50,10 @@ float DistanceFade(float distance, float range) {
   return 1 - SmoothStep(range * 0.7f, range, distance);
 }
 
+bool CarsWantRadar(float nearest, float range, bool shown) {
+  return nearest < range * (shown ? kKeepFraction : kShowFraction);  // also false for NaN
+}
+
 SideWarning SideWarnings(const std::vector<Blip>& cars) {
   SideWarning warning;
   for (const Blip& car : cars) {

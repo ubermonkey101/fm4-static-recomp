@@ -308,21 +308,30 @@ DriveSettings ChargeSettings(bool rival) {
 
 // --- Rubber band ---
 
-DriveSettings RubberBand(int player_position, double gap, bool rival, bool slow_field) {
+DriveSettings RubberBand(int player_position, double gap, bool rival, const BandOptions& o) {
   DriveSettings settings;
   if (gap > 0) {
-    // Any car behind the player: from 0.3 s back, full at 4 s. Steps of 0.1 torque and 0.01 pace,
-    // so the settings do not change every frame.
-    const float k = float(std::clamp((gap - 0.3) / 3.7, 0.0, 1.0));
-    settings.torque = 1.0f + std::round(k * 15.0f) / 10.0f;
-    settings.pace = 1.0f + std::round(k * 8.0f) / 100.0f;
-  } else if (slow_field && player_position > 3 && !rival) {
-    // The player far back (3 s or more behind this car): the cars ahead ease off, up to x0.85 at
-    // 10 s. Steps of 0.03.
-    const float k = float(std::clamp((-gap - 3.0) / 7.0, 0.0, 1.0));
-    settings.pace = 1.0f - std::round(k * 5.0f) * 0.03f;
+    // Any car behind the player: from start_gap back, full at full_gap. Steps of 0.1 torque and
+    // 0.01 pace, so the settings do not change every frame.
+    const double span = std::max(o.full_gap - o.start_gap, 0.1);
+    const float k = float(std::clamp((gap - o.start_gap) / span, 0.0, 1.0));
+    settings.torque = 1.0f + std::round(k * std::max(o.max_torque - 1.0f, 0.0f) * 10.0f) / 10.0f;
+    settings.pace = 1.0f + std::round(k * std::max(o.max_pace - 1.0f, 0.0f) * 100.0f) / 100.0f;
+  } else if (o.slow_field && player_position > 3 && !rival) {
+    // The player far back (slow_from s or more behind this car): the cars ahead ease off, down to
+    // slow_pace at slow_full s. Steps of 0.03.
+    const double span = std::max(o.slow_full - o.slow_from, 0.1);
+    const float k = float(std::clamp((-gap - o.slow_from) / span, 0.0, 1.0));
+    const float drop = std::clamp(1.0f - o.slow_pace, 0.0f, 0.5f);
+    settings.pace = std::max(1.0f - drop, 1.0f - std::round(k * drop / 0.03f) * 0.03f);
   }
   return settings;
+}
+
+DriveSettings RubberBand(int player_position, double gap, bool rival, bool slow_field) {
+  BandOptions options;
+  options.slow_field = slow_field;
+  return RubberBand(player_position, gap, rival, options);
 }
 
 // --- Rivals ---

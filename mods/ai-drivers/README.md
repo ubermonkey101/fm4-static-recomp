@@ -32,6 +32,11 @@ Everything the AI drivers do because of the player, as one mod: one switch on th
 - **Debug view** (`]` in a race): every driver's state, frozen while paused. The debug overlay
   (F3) has the AI section's sliders that multiply each behaviour (x0 to x3); **All boosts** scales
   every artificial boost at once (corner learning, rubber band, shaking off stress, charging, rivals).
+- **AI difficulty** (its own F3 section): every difficulty number as a slider for the session
+  (skill floor and x, torque cap, the rubber band's gaps and strengths, easing off, braking
+  mistakes; `--fm4_ai_band_*`, `--fm4_ai_mistake_*`), and a table of each driver now: its gap, the
+  rubber band's and the mod's settings, the braking and cornering skill held in the car against
+  the game's roll, its torque, and how often the game changed them back.
 
 ## Files
 
