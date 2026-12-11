@@ -64,6 +64,7 @@
 #include "head_motion_debug.h"
 #include "mod_debug_menu.h"
 #include "car_radar_game.h"
+#include "lens_effects.h"
 #include "tool_mode.h"
 #include "ui/controls_page.h"
 #include "ui/gameplay_page.h"
@@ -347,6 +348,8 @@ class Fm4App final : public rex::ReXApp {
         });
       }
     });
+    // The lens effects mod: its options onto the SDK presenter's lens settings.
+    fm4_static_recomp::lens::Apply();
     // The car radar: on screen only while it shows, as for the AI reactions feed.
     fm4_static_recomp::carradar::SetGuestFrameCounter(
         [] { return guest_frame_count_.load(std::memory_order_relaxed); });
@@ -431,6 +434,8 @@ class Fm4App final : public rex::ReXApp {
                          [] { fm4_static_recomp::aireactions::DrawDifficultySection(); });
     moddebug::AddSection("Car radar", [] { return fm4_static_recomp::carradar::Enabled(); },
                          [] { fm4_static_recomp::carradar::DrawDebugSection(); });
+    moddebug::AddSection("Lens effects", [] { return fm4_static_recomp::lens::Enabled(); },
+                         [] { fm4_static_recomp::lens::DrawDebugSection(); });
     moddebug::AddSection("Head motion", [] { return REXCVAR_GET(fm4_head_motion); },
                          [] { fm4_static_recomp::headmotion::DrawDebugSection(); },
                          [] { fm4_static_recomp::headmotion::ReloadDebugSection(); });

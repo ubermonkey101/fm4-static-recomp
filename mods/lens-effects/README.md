@@ -1,0 +1,60 @@
+# Lens effects mod
+
+A camera lens over the race picture: **barrel distortion** that bends the picture towards its
+edges, and **horizontal streaks** from every bright pixel on screen (the sun, glints on cars and
+glass, bright sky through trees), in the style of Forza Horizon 5. One switch on the launcher's
+MODS page (**LENS EFFECTS**, game option `--fm4_lens_effects`), with these settings:
+
+| Setting | Option | Default |
+|---|---|---|
+| Distortion | `fm4_lens_distortion` | 30 % (0 to 100; 100 magnifies the centre 1.25x on 16:9) |
+| Colour fringe | `fm4_lens_fringe` | 0 % |
+| Sharp distortion | `fm4_lens_sharp` | on: DLSS or FSR 2/3/4 upscale up to 1.25x larger than the screen while distorting |
+| Streaks | `fm4_lens_streaks` | 100 % (0 to 200) |
+| Streak length | `fm4_lens_streak_length` | 60 % of the screen width |
+| Streak threshold | `fm4_lens_streak_threshold` | 90 % (the brightest channel) |
+| Ghosts | `fm4_lens_ghosts` | 0 % |
+
+The debug overlay (F3) has a **Lens effects** section with the settings as sliders for the
+session and a view of only what streaks, to tune the threshold.
+
+## Where it runs
+
+The effects are drawn by the ShiftGlue SDK's Vulkan presenter
+(`linux/patches/sdk-0001-lens-effects.patch`), on the scene without the HUD, so they show only
+where the game draws a HUD over a scene (races and replays), never in menus.
+
+- **With DLSS, FSR 2, 3 or 4** (and Neural Rendering, if any): after the upscaler, before the HUD
+  is put back and before RCAS sharpening. While distorting, the upscaler writes an image larger
+  than the screen by the centre's magnification (at most 1.25x), so the middle of the picture keeps
+  full detail; the warp uses a Catmull-Rom filter.
+- **Without one** (Off or FSR 1, the Steam Deck): at the render size, the HUD put back undistorted
+  in the same pass, before the usual upscale and sharpening.
+
+While distorting, `present_upscaler_mirrors` is turned off so the rear-view mirrors bend with the
+cabin instead of being pasted back straight.
+
+The streaks: a bright pass at half the width and a quarter of the height, then a horizontal-only
+pyramid (halvings, then doublings that add each wider level back), up to 10 levels, tinted
+blue-white and added to the scene.
+
+## Building
+
+The SDK must be built with the patch:
+
+- **Steam Deck / Linux:** `linux/setup-linux.py` applies `linux/patches/sdk-*.patch` to the
+  managed SDK checkout.
+- **Windows:** the launcher's build uses the prebuilt SDK bundle, which has no lens effects. Build
+  against a patched SDK source tree or a patched bundle (`tools/package-sdk.ps1`) instead.
+
+A build with an unpatched SDK still runs: the options do nothing, the log says so once, and the F3
+section says the SDK lacks the effects.
+
+## Files
+
+| File | What |
+|---|---|
+| `src/lens_effects.cpp` | The game options, their mapping onto the SDK's `present_lens_*`, the F3 section |
+| `src/lens_options.cpp` | The mapping alone (unit-tested) |
+| `tests/` | Unit tests (`fm4_unit_tests`, tag `[lens_effects]`) |
+| `../../linux/patches/sdk-0001-lens-effects.patch` | The SDK side: the passes and shaders |
