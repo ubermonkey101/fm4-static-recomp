@@ -2,17 +2,19 @@
 
 A camera lens over the race picture: **barrel distortion** that bends the picture towards its
 edges, and **horizontal streaks** from every bright pixel on screen (the sun, glints on cars and
-glass, bright sky through trees), in the style of Forza Horizon 5. One switch on the launcher's
+glass, bright sky through trees), in the style of Forza Horizon 5, and a **soft glow** around
+them. One switch on the launcher's
 MODS page (**LENS EFFECTS**, game option `--fm4_lens_effects`), with these settings:
 
 | Setting | Option | Default |
 |---|---|---|
-| Distortion | `fm4_lens_distortion` | 30 % (0 to 100; 100 magnifies the centre 1.25x on 16:9) |
+| Distortion | `fm4_lens_distortion` | 30 % (0 to 100; an r^2 and an r^4 term, so straight lines bend harder towards the edges, as an action camera; 100 magnifies the centre 1.45x on 16:9) |
 | Colour fringe | `fm4_lens_fringe` | 0 % |
 | Sharp distortion | `fm4_lens_sharp` | on: DLSS or FSR 2/3/4 upscale up to 1.25x larger than the screen while distorting |
 | Streaks | `fm4_lens_streaks` | 100 % (0 to 200) |
 | Streak length | `fm4_lens_streak_length` | 60 % of the screen width |
-| Streak threshold | `fm4_lens_streak_threshold` | 95 % (the brightest channel) |
+| Streak threshold | `fm4_lens_streak_threshold` | 85 % (the brightest channel; the brightest streak furthest) |
+| Glow | `fm4_lens_glow` | 50 % (0 to 200) |
 | Ghosts | `fm4_lens_ghosts` | 0 % |
 
 The debug overlay (F3) has a **Lens effects** section with the settings as sliders for the
@@ -61,3 +63,16 @@ section says the SDK lacks the effects.
 | `src/lens_options.cpp` | The mapping alone (unit-tested) |
 | `tests/` | Unit tests (`fm4_unit_tests`, tag `[lens_effects]`) |
 | `../../linux/patches/sdk-0001-lens-effects.patch` | The SDK side: the passes and shaders |
+
+## Streak length, glow and roll-off (2026-12-11)
+
+- **Brighter streaks are longer.** The bright pass also stores the excess to the sixth power in
+  alpha. Going back up the pyramid, each level blends from its colour (every highlight) to that
+  alpha in the highlights' hue (only the brightest), smoothly from the second level to the widest:
+  the far part of a streak comes only from the brightest highlights, so dimmer ones stay short.
+- **Glow:** the bright pass shrunk to an eighth of the scene and blurred with a 9-tap Gaussian
+  across and then up and down (three small passes), added with the streaks.
+- **Roll-off to white:** the streaks, glow and ghosts are added per channel as
+  `1 - headroom * exp(-light / headroom)`: a little light adds as it is, more brings the channel
+  ever closer to 1 without clipping, so strong light turns the colour smoothly to white instead of
+  clipping each channel (and shifting the hue).

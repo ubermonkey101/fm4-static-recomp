@@ -24,6 +24,7 @@ SdkValues ToSdk(const Options& options) {
   values.fringe = Percent(options.fringe_percent, 0.0, 100.0) / 100.0;
   values.streaks = Percent(options.streaks_percent, 0.0, 200.0) / 100.0;
   values.ghosts = Percent(options.ghosts_percent, 0.0, 100.0) / 100.0;
+  values.glow = Percent(options.glow_percent, 0.0, 200.0) / 100.0;
   return values;
 }
 

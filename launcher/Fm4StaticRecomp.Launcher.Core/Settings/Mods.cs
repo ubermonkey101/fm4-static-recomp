@@ -120,7 +120,7 @@ public static class Mods
             ]),
         new("lens_effects", "LENS EFFECTS",
             "A camera lens in races and replays: barrel distortion that bends the picture towards its edges, " +
-            "and horizontal streaks from bright pixels (the sun, glints on cars and glass), as in Forza Horizon 5. " +
+            "horizontal streaks from bright pixels (the sun, glints on cars and glass), as in Forza Horizon 5, and a soft glow. " +
             "Drawn under the HUD; the debug overlay (F3) has the settings as sliders. Off: the picture as the game draws it.",
             "fm4_lens_effects",
             [
@@ -141,8 +141,12 @@ public static class Mods
                     "How far the streaks reach, as a share of the screen's width.",
                     "fm4_lens_streak_length", 60, Low: 10, High: 100, Step: 5, Unit: " %", Format: "0"),
                 new("streak_threshold", "STREAK THRESHOLD",
-                    "How bright a pixel must be to streak. Lower: more things streak.",
-                    "fm4_lens_streak_threshold", 95, Low: 50, High: 100, Step: 1, Unit: " %", Format: "0"),
+                    "How bright a pixel must be to streak. The brightest streak furthest, dimmer ones stay short. " +
+                    "Lower: more things streak.",
+                    "fm4_lens_streak_threshold", 85, Low: 50, High: 100, Step: 1, Unit: " %", Format: "0"),
+                new("glow", "GLOW",
+                    "A soft glow around bright pixels, with the streaks. 0 turns it off.",
+                    "fm4_lens_glow", 50, Low: 0, High: 200, Step: 10, Unit: " %", Format: "0"),
                 new("ghosts", "GHOSTS",
                     "Faint reflections of the bright pixels mirrored through the middle of the screen.",
                     "fm4_lens_ghosts", 0, Low: 0, High: 100, Step: 5, Unit: " %", Format: "0"),

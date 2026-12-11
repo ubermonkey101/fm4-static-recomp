@@ -15,6 +15,8 @@ TEST_CASE("Lens effects: the defaults distort and streak", "[lens_effects]") {
   CHECK_THAT(values.streaks, WithinAbs(1.0, 1e-9));
   CHECK_THAT(values.overscan, WithinAbs(1.25, 1e-9));
   CHECK_THAT(values.ghosts, WithinAbs(0.0, 1e-9));
+  CHECK_THAT(values.glow, WithinAbs(0.5, 1e-9));
+  CHECK_THAT(values.streak_threshold, WithinAbs(0.85, 1e-9));
 }
 
 TEST_CASE("Lens effects: off draws nothing", "[lens_effects]") {
@@ -25,6 +27,7 @@ TEST_CASE("Lens effects: off draws nothing", "[lens_effects]") {
   CHECK(values.streaks == 0.0);
   CHECK(values.fringe == 0.0);
   CHECK(values.ghosts == 0.0);
+  CHECK(values.glow == 0.0);
 }
 
 TEST_CASE("Lens effects: options are clamped to their ranges", "[lens_effects]") {
@@ -33,6 +36,7 @@ TEST_CASE("Lens effects: options are clamped to their ranges", "[lens_effects]")
   options.streaks_percent = -5.0;
   options.streak_length_percent = 1.0;
   options.streak_threshold_percent = 120.0;
+  options.glow_percent = 500.0;
   options.sharp = false;
   const auto values = ToSdk(options);
   CHECK_THAT(values.distortion, WithinAbs(1.0, 1e-9));
@@ -40,4 +44,5 @@ TEST_CASE("Lens effects: options are clamped to their ranges", "[lens_effects]")
   CHECK_THAT(values.streak_length, WithinAbs(0.1, 1e-9));
   CHECK_THAT(values.streak_threshold, WithinAbs(1.0, 1e-9));
   CHECK_THAT(values.overscan, WithinAbs(1.0, 1e-9));
+  CHECK_THAT(values.glow, WithinAbs(2.0, 1e-9));
 }

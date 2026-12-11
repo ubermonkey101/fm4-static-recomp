@@ -27,8 +27,10 @@ REXCVAR_DEFINE_DOUBLE(fm4_lens_streaks, 100.0, "Forza Motorsport 4",
                       "(off) to 200 %");
 REXCVAR_DEFINE_DOUBLE(fm4_lens_streak_length, 60.0, "Forza Motorsport 4",
                       "Lens effects mod: how far the streaks reach, 10 to 100 % of the screen width");
-REXCVAR_DEFINE_DOUBLE(fm4_lens_streak_threshold, 95.0, "Forza Motorsport 4",
+REXCVAR_DEFINE_DOUBLE(fm4_lens_streak_threshold, 85.0, "Forza Motorsport 4",
                       "Lens effects mod: how bright a pixel must be to streak, 50 to 100 %");
+REXCVAR_DEFINE_DOUBLE(fm4_lens_glow, 50.0, "Forza Motorsport 4",
+                      "Lens effects mod: a soft glow around the bright pixels, 0 (off) to 200 %");
 REXCVAR_DEFINE_DOUBLE(fm4_lens_ghosts, 0.0, "Forza Motorsport 4",
                       "Lens effects mod: ghosts of the bright pixels mirrored through the centre, 0 "
                       "(off) to 100 %");
@@ -62,6 +64,7 @@ Options CurrentOptions() {
   options.streak_length_percent = REXCVAR_GET(fm4_lens_streak_length);
   options.streak_threshold_percent = REXCVAR_GET(fm4_lens_streak_threshold);
   options.ghosts_percent = REXCVAR_GET(fm4_lens_ghosts);
+  options.glow_percent = REXCVAR_GET(fm4_lens_glow);
   return options;
 }
 
@@ -90,6 +93,7 @@ void Apply() {
   rex::cvar::SetFlagByName("present_lens_streak_length", Number(values.streak_length));
   rex::cvar::SetFlagByName("present_lens_streak_threshold", Number(values.streak_threshold));
   rex::cvar::SetFlagByName("present_lens_ghosts", Number(values.ghosts));
+  rex::cvar::SetFlagByName("present_lens_glow", Number(values.glow));
   // The upscalers paste the mirrors back undistorted, like the HUD: off while distorting.
   if (!state.mirrors_saved) {
     state.mirrors = rex::cvar::GetFlagByName(kMirrors);
@@ -103,9 +107,9 @@ void Apply() {
   if (!state.logged) {
     state.logged = true;
     REXLOG_INFO("Lens effects: distortion {:.2f}, fringe {:.2f}, overscan up to {:.2f}, streaks "
-                "{:.2f} (length {:.2f}, threshold {:.2f}), ghosts {:.2f}",
+                "{:.2f} (length {:.2f}, threshold {:.2f}), glow {:.2f}, ghosts {:.2f}",
                 values.distortion, values.fringe, values.overscan, values.streaks,
-                values.streak_length, values.streak_threshold, values.ghosts);
+                values.streak_length, values.streak_threshold, values.glow, values.ghosts);
   }
 }
 
@@ -131,6 +135,7 @@ void DrawDebugSection() {
       {"Streaks", "fm4_lens_streaks", 0, 200, "%.0f %%"},
       {"Streak length", "fm4_lens_streak_length", 10, 100, "%.0f %%"},
       {"Streak threshold", "fm4_lens_streak_threshold", 50, 100, "%.0f %%"},
+      {"Glow", "fm4_lens_glow", 0, 200, "%.0f %%"},
       {"Ghosts", "fm4_lens_ghosts", 0, 100, "%.0f %%"},
   };
   for (const Slider& slider : kSliders) {

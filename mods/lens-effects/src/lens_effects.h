@@ -32,8 +32,9 @@ struct SdkValues {
   double overscan = 1.0;
   double streaks = 0.0;
   double streak_length = 0.6;
-  double streak_threshold = 0.95;
+  double streak_threshold = 0.85;
   double ghosts = 0.0;
+  double glow = 0.0;
 };
 struct Options {
   bool enabled = true;
@@ -42,8 +43,9 @@ struct Options {
   bool sharp = true;
   double streaks_percent = 100.0;
   double streak_length_percent = 60.0;
-  double streak_threshold_percent = 95.0;
+  double streak_threshold_percent = 85.0;
   double ghosts_percent = 0.0;
+  double glow_percent = 50.0;
 };
 SdkValues ToSdk(const Options& options);
 
