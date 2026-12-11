@@ -34,6 +34,7 @@
 #include "ui/hostui/ui_archive.h"
 #include "ui/hostui/ui_fonts.h"
 #include "ui/hostui/vector_font.h"
+#include "ui/overlay_pacing.h"
 
 REXCVAR_DEFINE_BOOL(fm4_ai_overlay_pacing, true, "Forza Motorsport 4",
                     "AI reactions: while the reactions or the debug view are on screen, present "
@@ -95,10 +96,7 @@ class ReactionsOverlay final : public rex::ui::ImGuiDialog {
       : ImGuiDialog(imgui_drawer), drawer_(immediate_drawer) {
     pacing_ = REXCVAR_GET(fm4_ai_overlay_pacing);
     if (pacing_) {
-      saved_presentation_ = rex::cvar::GetFlagByName(kSourcePresentation);
-      if (!rex::cvar::SetFlagByName(kSourcePresentation, "true")) {
-        REXLOG_WARN("AI reactions: cannot set {}", kSourcePresentation);
-      }
+      saved_presentation_ = overlaypacing::Hold("AI reactions");
     }
     last_frames_ = GuestFrames();
     window_start_ = std::chrono::steady_clock::now();
@@ -117,8 +115,7 @@ class ReactionsOverlay final : public rex::ui::ImGuiDialog {
   ~ReactionsOverlay() override {
     LogPaints(true);
     if (pacing_) {
-      rex::cvar::SetFlagByName(kSourcePresentation,
-                               saved_presentation_.empty() ? "false" : saved_presentation_);
+      overlaypacing::Release();
     }
     REXLOG_INFO("AI reactions: overlay hidden");
   }
