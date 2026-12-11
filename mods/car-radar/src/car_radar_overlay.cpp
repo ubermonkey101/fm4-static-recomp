@@ -19,6 +19,7 @@
 #include <rex/ui/imgui_dialog.h>
 
 #include "car_radar_game.h"
+#include "ui/overlay_pacing.h"
 
 REXCVAR_DEFINE_DOUBLE(fm4_car_radar_x, 0.5, "Forza Motorsport 4",
                       "Car radar mod: where the radar's centre sits across the screen, 0 left "
@@ -96,10 +97,16 @@ void DrawSideBar(ImDrawList* draw, ImVec2 center, float radius, float angle, flo
 class RadarOverlay final : public rex::ui::ImGuiDialog {
  public:
   explicit RadarOverlay(rex::ui::ImGuiDrawer* imgui_drawer) : ImGuiDialog(imgui_drawer) {
+    // Painted once per game frame (Pace), with the game presenting each frame once while the
+    // radar is up: otherwise the UI thread presents at the display's rate and the race stutters.
+    overlaypacing::Hold("Car radar");
     last_frames_ = GuestFrames();
     REXLOG_INFO("Car radar: overlay shown");
   }
-  ~RadarOverlay() override { REXLOG_INFO("Car radar: overlay hidden"); }
+  ~RadarOverlay() override {
+    overlaypacing::Release();
+    REXLOG_INFO("Car radar: overlay hidden");
+  }
 
  protected:
   void OnDraw(ImGuiIO& io) override {
