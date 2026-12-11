@@ -27,7 +27,8 @@ LINUX_SOURCES = ('linux/setup-linux.py', 'linux/check-system.py', 'linux/sha256.
 # The mods CMakeLists.txt compiles into the game from mods/ (src/ is in upstream's list already).
 MOD_SOURCES = ('mods/ai-drivers/src', 'mods/ai-drivers/assets', 'mods/ai-drivers/tests',
                'mods/look-around/src', 'mods/look-around/tests',
-               'mods/car-radar/src', 'mods/car-radar/tests')
+               'mods/car-radar/src', 'mods/car-radar/tests',
+               'mods/lens-effects/src', 'mods/lens-effects/tests')
 # Files that must stay executable in the tarball. Packing on Windows records no permissions, so
 # they are set here, not taken from the disk.
 EXECUTABLES = ('FM4StaticRecompLauncher', 'createdump', 'add-to-app-menu.sh', 'check-system.py')
