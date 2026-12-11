@@ -27,7 +27,7 @@ REXCVAR_DEFINE_DOUBLE(fm4_lens_streaks, 100.0, "Forza Motorsport 4",
                       "(off) to 200 %");
 REXCVAR_DEFINE_DOUBLE(fm4_lens_streak_length, 60.0, "Forza Motorsport 4",
                       "Lens effects mod: how far the streaks reach, 10 to 100 % of the screen width");
-REXCVAR_DEFINE_DOUBLE(fm4_lens_streak_threshold, 90.0, "Forza Motorsport 4",
+REXCVAR_DEFINE_DOUBLE(fm4_lens_streak_threshold, 95.0, "Forza Motorsport 4",
                       "Lens effects mod: how bright a pixel must be to streak, 50 to 100 %");
 REXCVAR_DEFINE_DOUBLE(fm4_lens_ghosts, 0.0, "Forza Motorsport 4",
                       "Lens effects mod: ghosts of the bright pixels mirrored through the centre, 0 "

@@ -142,7 +142,7 @@ public static class Mods
                     "fm4_lens_streak_length", 60, Low: 10, High: 100, Step: 5, Unit: " %", Format: "0"),
                 new("streak_threshold", "STREAK THRESHOLD",
                     "How bright a pixel must be to streak. Lower: more things streak.",
-                    "fm4_lens_streak_threshold", 90, Low: 50, High: 100, Step: 1, Unit: " %", Format: "0"),
+                    "fm4_lens_streak_threshold", 95, Low: 50, High: 100, Step: 1, Unit: " %", Format: "0"),
                 new("ghosts", "GHOSTS",
                     "Faint reflections of the bright pixels mirrored through the middle of the screen.",
                     "fm4_lens_ghosts", 0, Low: 0, High: 100, Step: 5, Unit: " %", Format: "0"),

@@ -12,7 +12,7 @@ MODS page (**LENS EFFECTS**, game option `--fm4_lens_effects`), with these setti
 | Sharp distortion | `fm4_lens_sharp` | on: DLSS or FSR 2/3/4 upscale up to 1.25x larger than the screen while distorting |
 | Streaks | `fm4_lens_streaks` | 100 % (0 to 200) |
 | Streak length | `fm4_lens_streak_length` | 60 % of the screen width |
-| Streak threshold | `fm4_lens_streak_threshold` | 90 % (the brightest channel) |
+| Streak threshold | `fm4_lens_streak_threshold` | 95 % (the brightest channel) |
 | Ghosts | `fm4_lens_ghosts` | 0 % |
 
 The debug overlay (F3) has a **Lens effects** section with the settings as sliders for the
@@ -34,9 +34,12 @@ where the game draws a HUD over a scene (races and replays), never in menus.
 While distorting, `present_upscaler_mirrors` is turned off so the rear-view mirrors bend with the
 cabin instead of being pasted back straight.
 
-The streaks: a bright pass at half the width and a quarter of the height, then a horizontal-only
-pyramid (halvings, then doublings that add each wider level back), up to 10 levels, tinted
-blue-white and added to the scene.
+The streaks: a bright pass at half the width and height that keeps only the squared excess over
+the threshold, and cuts a pixel to a fifth when a ring around it is as bright (an area, not a
+highlight); then a horizontal-only pyramid, up to 10 levels: halvings, then doublings that add
+each wider level back at 1.7 times, so a small highlight's light is carried out along a long tail
+instead of staying a glow. The bright pass itself is not added back, so a highlight gets no extra
+glow of its own. The result is limited softly to 1, tinted blue-white and added to the scene.
 
 ## Building
 
