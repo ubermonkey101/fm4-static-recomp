@@ -173,22 +173,47 @@ SDK_PATCHES = sorted((ROOT / 'linux/patches').glob('sdk-*.patch'))
 def linux_sdk():
     """upstream's prepare_sdk, then our linux/patches/sdk-*.patch on top (linux/PORTING.md, bug 4).
     prepare_sdk refuses a managed SDK with local edits, so take the patches off first and put
-    them back after its checks. FM4_SDK_ROOT (your own SDK checkout) is used as is, unpatched."""
+    them back after its checks. FM4_SDK_ROOT (your own SDK checkout) is used as is, unpatched.
+    The patches applied last time are kept in the SDK's .git folder, because an update can change
+    a patch and the new copy no longer reverses what is in the checkout."""
     override = os.environ.get('FM4_SDK_ROOT')
     if override:
         return prepare_sdk(ROOT, override)
     managed = ROOT / '.local/shiftglue-sdk-macos'
-    for sdk_dir in managed.glob('*/.git'):
-        for patch in reversed(SDK_PATCHES):
-            applied = subprocess.run(['git', '-C', sdk_dir.parent, 'apply', '-R', '--check', patch],
-                                     capture_output=True).returncode == 0
-            if applied:
-                subprocess.run(['git', '-C', sdk_dir.parent, 'apply', '-R', patch], check=True)
+    for git_dir in managed.glob('*/.git'):
+        unpatch_sdk(git_dir.parent)
     sdk, identity = prepare_sdk(ROOT, None)
+    record = Path(sdk) / '.git' / APPLIED_DIR
+    shutil.rmtree(record, ignore_errors=True)
+    record.mkdir(parents=True)
     for patch in SDK_PATCHES:
         subprocess.run(['git', '-C', sdk, 'apply', patch], check=True)
+        shutil.copy2(patch, record / patch.name)
     identity['linux_patches'] = [p.name for p in SDK_PATCHES]
     return sdk, identity
+
+
+APPLIED_DIR = 'fm4-applied-patches'
+
+
+def unpatch_sdk(sdk):
+    """Take our patches off a managed SDK checkout: the recorded copies first, then the current
+    ones (checkouts patched before the record existed). If edits are still left, the checkout is
+    ours to manage, so put its tracked files back and remove the untracked ones (ignored files,
+    such as downloads, stay)."""
+    record = sdk / '.git' / APPLIED_DIR
+    candidates = sorted(record.glob('*.patch'), reverse=True) + list(reversed(SDK_PATCHES))
+    for patch in candidates:
+        if subprocess.run(['git', '-C', sdk, 'apply', '-R', '--check', patch],
+                          capture_output=True).returncode == 0:
+            subprocess.run(['git', '-C', sdk, 'apply', '-R', patch], check=True)
+    shutil.rmtree(record, ignore_errors=True)
+    dirty = subprocess.run(['git', '-C', sdk, 'status', '--porcelain', '--untracked-files=normal'],
+                           capture_output=True, text=True).stdout.strip()
+    if dirty:
+        say('The SDK checkout still had edits from an older patch; resetting it to the pinned version.')
+        subprocess.run(['git', '-C', sdk, 'checkout', '--', '.'], check=True)
+        subprocess.run(['git', '-C', sdk, 'clean', '-fd'], check=True)
 
 
 def forget_stale_build(build, setting, expected):
