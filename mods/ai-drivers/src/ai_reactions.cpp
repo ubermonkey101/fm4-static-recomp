@@ -271,6 +271,10 @@ struct Race {
   std::vector<float> tone;              // by car: clean racing with the player (+) or dirty (-)
   std::vector<char> friend_lost;        // by car: a friend wronged too much this race
   std::vector<double> next_compliment;  // by car: a friend's next compliment
+  std::vector<std::string> news;        // by car: what it has to say about earlier races
+  std::string player_news;              // and anyone about the player's run
+  double next_news = 0;
+  int news_left = 0;
   std::vector<double> yield_until;      // by car: a friend's let-by decision holds until then
   std::vector<char> yielding;           // by car: a friend letting the player by now
   std::mt19937 bond_rng{std::random_device{}()};
@@ -1142,6 +1146,27 @@ void TakePlan(size_t car) {
   }
 }
 
+// What the drivers can bring up about earlier races (a career race only).
+void TakeNews() {
+  g_race.next_news = g_clock + 12.0;
+  g_race.news_left = 5;
+  if (g_race.quick) {
+    return;
+  }
+  std::string list;
+  for (size_t i = 1; i < g_race.news.size() && i < g_race.names.size(); ++i) {
+    if (!g_race.names[i].empty() && g_race.career[i]) {
+      g_race.news[i] = aicareer::NewsFor(OriginalName(g_race.names[i]));
+      if (!g_race.news[i].empty()) {
+        list += std::format(" #{} {} ({})", i, g_race.names[i], g_race.news[i]);
+      }
+    }
+  }
+  g_race.player_news = aicareer::NewsFor("");
+  REXLOG_INFO("AI news: from earlier races:{}{}", list.empty() ? " nothing" : list,
+              g_race.player_news.empty() ? "" : "; the player is " + g_race.player_news);
+}
+
 // The player's conduct into their reputation.
 void UpdateReputation() {
   for (const ConductEvent& event : g_race.director.TakeConduct()) {
@@ -1384,6 +1409,8 @@ void StartRace(std::vector<uint32_t> ai_cars, std::vector<uint32_t> dynamics) {
   g_race.friend_lost.assign(g_race.ai_cars.size(), 0);
   g_race.contest.assign(g_race.ai_cars.size(), 0.0f);
   g_race.next_compliment.assign(g_race.ai_cars.size(), 0.0);
+  g_race.news.assign(g_race.ai_cars.size(), {});
+  g_race.player_news.clear();
   g_race.yield_until.assign(g_race.ai_cars.size(), 0.0);
   g_race.yielding.assign(g_race.ai_cars.size(), 0);
   g_race.mistakes.Reset(g_race.ai_cars.size());
@@ -2074,6 +2101,33 @@ void UpdateFriends() {
   }
 }
 
+// A driver near the player brings up what an earlier race changed: the drivers it happened to,
+// rivals and friends first; one now and then, a few a race, when nothing else is being said.
+void UpdateNews() {
+  if (g_race.news_left <= 0 || g_clock < g_race.next_news || g_gate.Chance(g_clock, false) < 0.99f) {
+    return;
+  }
+  int speaker = -1;
+  for (size_t car = 1; car < g_race.news.size(); ++car) {
+    const bool bonded = RivalOfPlayer(int(car)) || FriendOfPlayer(int(car));
+    if ((!g_race.news[car].empty() || (bonded && !g_race.player_news.empty())) &&
+        NearPlayer(int(car), 60.0f) && (speaker < 0 || bonded)) {
+      speaker = int(car);
+    }
+  }
+  if (speaker < 0) {
+    return;
+  }
+  std::string& own = g_race.news[size_t(speaker)];
+  const std::string kind = std::exchange(own.empty() ? g_race.player_news : own, {});
+  --g_race.news_left;
+  g_race.next_news =
+      g_clock + std::uniform_real_distribution<double>(15.0, 35.0)(g_race.bond_rng);
+  React(g_race.director.Speak(g_clock, speaker, g_race.order, Cause::kSeasonNews, Emoji::kCool,
+                              "I remember last time.", "news from an earlier race: " + kind, false,
+                              "news." + kind));
+}
+
 // Stress and shaking it off, the charge from clear road behind the player, the rubber band and
 // new rivals, each frame after the start (PLAN-ai-drivers.md, phase E).
 void UpdateDrama(double step_seconds, const std::vector<double>& progress) {
@@ -2140,6 +2194,7 @@ void UpdateDrama(double step_seconds, const std::vector<double>& progress) {
   g_race.rival_settings.assign(progress.size(), DriveSettings{});
   if (behaviour) {
     UpdateFriends();
+    UpdateNews();
   }
   const BandOptions band = aicareer::AdjustBand(CurrentBand());
   g_race.mistakes.SetOptions(CurrentMistakes());
@@ -2822,6 +2877,7 @@ void TickRace(uint8_t* base, double step_seconds, const GuestCall& call) {
     for (size_t i = 1; i < g_race.career.size() && i < g_race.names.size(); ++i) {
       TakePlan(i);
     }
+    TakeNews();
     aicareer::SetOff(WallSeconds());
     ShowOverlay(true);
     React(g_race.director.OnStart(g_clock, g_race.order));

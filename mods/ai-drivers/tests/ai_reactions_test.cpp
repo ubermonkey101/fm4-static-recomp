@@ -1455,7 +1455,9 @@ TEST_CASE("The lines file reads cleanly and covers every voice", "[ai_reactions]
       "radio.catching", "radio.hounded", "radio.tired", "radio.good", "radio.team", "radio.car",
       "radio.fans", "radio.banter", "radio.strategy", "radio.leading", "radio.last",
       "radio.stressed", "radio.rival", "friend.new", "friend.pass", "friend.compliment",
-      "friend.letby"};
+      "friend.letby", "news.grudge", "news.cooled", "news.studied", "news.upgrade", "news.rival",
+      "news.friend", "news.over", "news.unfriend", "news.beaten", "news.survived", "news.hot",
+      "news.cold"};
   for (const char* situation : kSituations) {
     const std::string name = situation;
     REQUIRE(book.Find(name, Voice::kAny) != nullptr);

@@ -49,20 +49,6 @@
 [briefing.feud sulker]
 1f612 {name} still brings up the last race. Every time. To everyone.
 
-# Where the player starts.
-[grid.back any]
-1f451 Championship leaders start from the back. Earn it again.
-1f3c3 The stewards turned the points table upside down. You're looking at a lot of taillights.
-1f62b Good results come with a long walk down the grid.
-[grid.front any]
-1f680 Clear road ahead of you. Everybody behind you has more points.
-1f3af The stewards put the hungry ones at the front. That's you today.
-1f440 You start up front. The fast ones will be in your mirrors by turn one.
-[grid.middle any]
-1f9f1 You start in the thick of it. Elbows in.
-1f697 Cars ahead, cars behind, and one narrow first corner.
-1f3b2 Middle of the grid. Turn one sorts it out.
-
 # About the driver picked in the list: expected ahead of the player, level, or behind.
 [target.ahead any]
 1f4b8 {name} is favored to finish well ahead. {name}'s sponsor is offering a purse to anyone who beats them.
@@ -231,6 +217,10 @@
 1f451 Your name is at the top of the board. Everyone checks it on the way in.
 1f3c6 You lead the season. Heavy thing to carry.
 1f947 Top of the table. The only way is down, so don't look.
+[standings.far any]
+1f4ca You have to scroll down to find your name. It's there, though.
+1f3c1 Nobody is doing the championship maths for you yet.
+231b A long way to the front. Good thing it's a long season.
 [standings.chase any]
 1f3c3 There are names above yours on the board. Go and get them.
 1f4cb Somebody else is leading the season. For now.

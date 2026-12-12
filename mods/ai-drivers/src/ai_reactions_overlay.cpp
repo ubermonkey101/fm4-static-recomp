@@ -471,7 +471,7 @@ class ReactionsOverlay final : public rex::ui::ImGuiDialog {
       const int alpha = int(255.0f * emote.alpha);
       const ImU32 color = emote.friend_marker  ? IM_COL32(150, 240, 170, alpha)
                           : emote.rival_marker ? IM_COL32(255, 140, 120, alpha)
-                                               : IM_COL32(250, 200, 30, alpha);
+                                               : IM_COL32(255, 255, 255, alpha);
       draw->AddRectFilled(spot, {spot.x + w, spot.y + h}, IM_COL32(10, 12, 16, alpha * 3 / 4), pad);
       if (text) {
         DrawGameText(draw, *text, emote.name, spot.x + pad,
@@ -486,7 +486,7 @@ class ReactionsOverlay final : public rex::ui::ImGuiDialog {
   void DrawCareerIcons(ImDrawList* draw, const FloatingEmote& emote, float x, float y, float r,
                        int alpha) {
     if (emote.target) {
-      const ImU32 color = IM_COL32(250, 200, 30, alpha);
+      const ImU32 color = IM_COL32(255, 255, 255, alpha);
       const float ring = r * 1.45f;
       draw->AddCircle({x, y}, ring, IM_COL32(0, 0, 0, alpha / 2), 28, r * 0.42f);
       draw->AddCircle({x, y}, ring, color, 28, r * 0.22f);
@@ -525,12 +525,13 @@ class ReactionsOverlay final : public rex::ui::ImGuiDialog {
       };
       const auto style = [](Kind kind) -> Style {
         switch (kind) {
-          case Kind::kTitle: return {Face::kCondensed, 34, 46};
-          case Kind::kFlavor: return {Face::kMedium, 25, 34};
-          case Kind::kHeader: return {Face::kCondensed, 18, 26};
-          case Kind::kTable: return {Face::kCondensed, 24, 32};
-          case Kind::kGap: return {Face::kMedium, 10, 12};
-          case Kind::kHint: return {Face::kMedium, 19, 30};
+          case Kind::kTitle: return {Face::kCondensed, 40, 56};
+          case Kind::kFlavor: return {Face::kMedium, 25, 36};
+          case Kind::kHeader: return {Face::kCondensed, 20, 36};
+          case Kind::kTable: return {Face::kCondensed, 25, 34};
+          case Kind::kStats: return {Face::kCondensed, 36, 72};
+          case Kind::kGap: return {Face::kMedium, 10, 14};
+          case Kind::kPrompts: return {Face::kMedium, 19, 46};
           default: return {Face::kMedium, 21, 29};
         }
       };
@@ -557,11 +558,15 @@ class ReactionsOverlay final : public rex::ui::ImGuiDialog {
           const float px = std::round(s.size * scale);
           Text* const text = TextFor(s.face, px);
           const bool wraps = row.cells.size() == 1 && row.kind != Kind::kTable &&
-                             row.kind != Kind::kHeader && row.kind != Kind::kTitle;
+                             row.kind != Kind::kHeader && row.kind != Kind::kTitle &&
+                             row.kind != Kind::kStats && row.kind != Kind::kPrompts;
           if (!wraps) {
             for (const CardCell& cell : row.cells) {
               if (text) {
                 Prepare(*text, cell.text);
+              }
+              if (Text* const label = cell.label.empty() ? nullptr : LabelText(scale)) {
+                Prepare(*label, cell.label);
               }
             }
             lines.push_back({&row, {}, true});
@@ -598,10 +603,15 @@ class ReactionsOverlay final : public rex::ui::ImGuiDialog {
       const auto alpha = [&](float a) { return int(255.0f * a * card.alpha); };
       const float x = card.x * io.DisplaySize.x;
       float y = card.y * io.DisplaySize.y;
-      draw->AddRectFilled({x, y}, {x + width, y + height}, IM_COL32(10, 12, 16, alpha(0.88f)),
-                          8.0f * scale);
-      draw->AddRectFilled({x, y}, {x + 5.0f * scale, y + height}, IM_COL32(250, 200, 30, alpha(1.0f)),
-                          8.0f * scale, ImDrawFlags_RoundCornersLeft);
+      // The game's menu panels: square, near black, a red line along the top.
+      const ImU32 red = IM_COL32(214, 48, 24, alpha(1.0f)), rule = IM_COL32(120, 120, 120, alpha(0.55f));
+      const float hair = std::max(1.0f, std::round(1.5f * scale));
+      if (card.backdrop) {
+        draw->AddRectFilled({0, 0}, io.DisplaySize, IM_COL32(0, 0, 0, alpha(0.92f)));
+      }
+      draw->AddRectFilled({x, y}, {x + width, y + height}, IM_COL32(9, 9, 10, alpha(0.9f)));
+      draw->AddRectFilled({x, y}, {x + width, y + hair * 1.5f}, red);
+      std::vector<float> columns;  // of the table's header, marked down its rows
       const float left = x + pad, inner = width - 2 * pad;
       y += pad;
       for (size_t i = 0; i < lines.size(); ++i) {
@@ -611,22 +621,78 @@ class ReactionsOverlay final : public rex::ui::ImGuiDialog {
         const bool more = i + 1 < lines.size() && lines[i + 1].row == line.row;
         const float lead = s.lead * scale * (more ? 0.92f : 1.0f);
         Text* const text = TextFor(s.face, px);
+        const float row_left = left - pad * 0.5f, row_right = left + inner + pad * 0.5f;
         if (line.row->tint) {
-          draw->AddRectFilled({left - pad * 0.5f, y}, {left + inner + pad * 0.5f, y + lead},
-                              Rgb(line.row->tint, alpha(0.16f)), 4.0f * scale);
-          draw->AddRectFilled({left - pad * 0.5f, y}, {left - pad * 0.5f + 4.0f * scale, y + lead},
-                              Rgb(line.row->tint, alpha(1.0f)));
+          draw->AddRectFilled({row_left, y}, {row_right, y + lead}, Rgb(line.row->tint, alpha(0.16f)));
         }
         if (line.row->selected) {
-          draw->AddRectFilled({left - pad * 0.5f, y}, {left + inner + pad * 0.5f, y + lead},
-                              IM_COL32(250, 200, 30, alpha(0.22f)), 4.0f * scale);
-          draw->AddRect({left - pad * 0.5f, y}, {left + inner + pad * 0.5f, y + lead},
-                        IM_COL32(250, 200, 30, alpha(0.9f)), 4.0f * scale, 0, 1.5f * scale);
+          // As the game's menus mark an entry: black between two red lines.
+          draw->AddRectFilled({row_left, y}, {row_right, y + lead}, IM_COL32(0, 0, 0, alpha(1.0f)));
+          draw->AddRectFilled({row_left, y}, {row_right, y + hair}, red);
+          draw->AddRectFilled({row_left, y + lead - hair}, {row_right, y + lead}, red);
+        }
+        if (line.row->kind == Kind::kHeader) {
+          columns.clear();
+          for (const CardCell& cell : line.row->cells) {
+            if (cell.x > 0 && !cell.right) {
+              columns.push_back(left + cell.x * inner - 12.0f * scale);
+              draw->AddRectFilled({columns.back(), y + lead * 0.1f}, {columns.back() + hair, y + lead}, rule);
+            }
+          }
+          draw->AddRectFilled({row_left, y + lead - hair}, {row_right, y + lead}, rule);
+        } else if (line.row->kind == Kind::kTable) {
+          for (const float column : columns) {
+            for (float dot = y; dot < y + lead; dot += 5.0f * scale) {
+              draw->AddRectFilled({column, dot}, {column + hair, dot + 2.0f * scale}, rule);
+            }
+          }
+          if (line.row->tint && !columns.empty()) {
+            // Where the game's grid has the car's colour.
+            draw->AddRectFilled({columns.front(), y + hair}, {columns.front() + 6.0f * scale, y + lead - hair},
+                                Rgb(line.row->tint, alpha(1.0f)));
+          }
+        } else if (line.row->kind != Kind::kGap) {
+          columns.clear();
+        }
+        if (line.row->kind == Kind::kPrompts) {
+          // The bar of buttons under the game's screens, from the right.
+          if (card.rows.size() > 1) {
+            draw->AddRectFilled({row_left, y + lead * 0.16f}, {row_right, y + lead * 0.16f + hair}, rule);
+            draw->AddRectFilled({row_right - 60.0f * scale, y + lead * 0.16f},
+                                {row_right, y + lead * 0.16f + hair * 1.5f}, red);
+          }
+          float bx = left + inner;
+          const float middle = y + lead * 0.62f, radius = px * 0.62f;
+          for (auto cell = line.row->cells.rbegin(); cell != line.row->cells.rend(); ++cell) {
+            bx -= measure(text, px, cell->text);
+            const ImU32 gray = Rgb(cell->color, alpha(1.0f));
+            if (text) {
+              DrawGameText(draw, *text, cell->text, bx, middle + text->atlas->ascent() * 0.36f, gray);
+            } else {
+              draw->AddText(font, px, {bx, middle - px * 0.5f}, gray, cell->text.c_str());
+            }
+            bx -= radius * 1.6f;
+            DrawButton(draw, cell->button, {bx, middle}, radius, scale, alpha(1.0f));
+            bx -= radius + 26.0f * scale;
+          }
+          y += lead;
+          continue;
         }
         const bool wrapped = !line.words.empty();
         for (const CardCell& cell : line.row->cells) {
           const std::string& words = wrapped ? line.words : cell.text;
           float cx = left + cell.x * inner;
+          if (!cell.label.empty()) {
+            // A small label over its value, as on the game's track and event panels.
+            Text* const label = LabelText(scale);
+            const ImU32 khaki = IM_COL32(158, 146, 108, alpha(1.0f));
+            if (label) {
+              DrawGameText(draw, *label, cell.label, cx, y + lead * 0.28f, khaki);
+            } else {
+              draw->AddText(font, 18.0f * scale, {cx, y}, khaki, cell.label.c_str());
+            }
+          }
+          const float text_y = cell.label.empty() ? y : y + lead * 0.16f;
           const float icon = px * 1.1f;
           const float icons = float(cell.icons.size()) * px * 1.35f;
           if (cell.right) {
@@ -636,13 +702,13 @@ class ReactionsOverlay final : public rex::ui::ImGuiDialog {
             const float edge = px * 0.3f;
             draw->AddRectFilled({cx, y + lead * 0.08f},
                                 {cx + icons + measure(text, px, words) + 2 * edge, y + lead * 0.92f},
-                                Rgb(cell.color, alpha(1.0f)), 5.0f * scale);
+                                Rgb(cell.color, alpha(1.0f)));
             cx += edge;
           }
           if (line.first) {
             float ix = cx;
             for (const std::string& code : cell.icons) {
-              const float iy = y + (lead - icon) * 0.5f;
+              const float iy = text_y + (lead - icon) * 0.5f;
               DrawImage(draw, code, false, {ix, iy}, {ix + icon, iy + icon}, alpha(1.0f));
               ix += px * 1.35f;
             }
@@ -650,14 +716,51 @@ class ReactionsOverlay final : public rex::ui::ImGuiDialog {
           cx += icons;
           const ImU32 color = Rgb(cell.pill ? 0x0A0C10 : cell.color, alpha(1.0f));
           if (text) {
-            DrawGameText(draw, *text, words, cx, y + (lead + text->atlas->ascent() * 0.72f) * 0.5f,
-                         color);
+            DrawGameText(draw, *text, words, cx,
+                         text_y + (lead + text->atlas->ascent() * 0.72f) * 0.5f, color);
           } else {
-            draw->AddText(font, px, {cx, y + (lead - px) * 0.5f}, color, words.c_str());
+            draw->AddText(font, px, {cx, text_y + (lead - px) * 0.5f}, color, words.c_str());
           }
         }
         y += lead;
       }
+    }
+  }
+
+  Text* LabelText(float scale) { return TextFor(Face::kMedium, std::round(18.0f * scale)); }
+
+  // The game's button prompts: a face button's letter on its colour, or a D-pad direction.
+  void DrawButton(ImDrawList* draw, const std::string& button, ImVec2 at, float radius, float scale,
+                  int alpha) {
+    const char which = button.empty() ? ' ' : button[0];
+    const ImU32 fill = which == 'A'   ? IM_COL32(112, 124, 40, alpha)
+                       : which == 'B' ? IM_COL32(150, 42, 38, alpha)
+                                      : IM_COL32(105, 105, 105, alpha);
+    draw->AddCircleFilled(at, radius, fill, 24);
+    draw->AddCircle(at, radius, IM_COL32(0, 0, 0, alpha / 2), 24, 1.5f * scale);
+    const ImU32 white = IM_COL32(240, 240, 240, alpha);
+    const auto arrow = [&](float dx, float dy, float shift) {
+      const float s = radius * 0.42f;
+      const ImVec2 c{at.x + dx * shift, at.y + dy * shift};
+      draw->AddTriangleFilled({c.x + dx * s, c.y + dy * s}, {c.x - dx * s * 0.6f - dy * s, c.y - dy * s * 0.6f + dx * s},
+                              {c.x - dx * s * 0.6f + dy * s, c.y - dy * s * 0.6f - dx * s}, white);
+    };
+    if (which == 'A' || which == 'B') {
+      const float px = std::round(radius * 1.35f);
+      Text* const text = TextFor(Face::kCondensed, px);
+      const std::string letter(1, which);
+      if (text) {
+        Prepare(*text, letter);
+        DrawGameText(draw, *text, letter, at.x - text->atlas->Measure(hostui::DecodeUtf8(letter)) * 0.5f,
+                     at.y + text->atlas->ascent() * 0.36f, white);
+      }
+    } else if (which == 'U') {
+      arrow(0, -1, radius * 0.42f);
+      arrow(0, 1, radius * 0.42f);
+    } else if (which == 'L') {
+      arrow(-1, 0, 0);
+    } else if (which == 'R') {
+      arrow(1, 0, 0);
     }
   }
 

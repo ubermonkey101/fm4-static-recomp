@@ -79,6 +79,9 @@ struct BondNotice {
   aireactions::SpokenLine line;
 };
 void TellBonds(std::vector<BondNotice> notices, double wall_seconds);
+// What an earlier race gave a driver to talk about (by the game's name; "": of the player's run):
+// the rest of an ai-lines.txt situation news.<kind>, or "".
+std::string NewsFor(std::string_view name);
 // A driver's name as the player sees it, by the game's.
 std::string Label(std::string_view name);
 
@@ -90,18 +93,21 @@ struct CardCell {
   std::vector<std::string> icons;  // Twemoji, before the text: a rival's or a friend's, no others
   bool right = false;              // the text ends at x
   bool pill = false;               // a filled tag in the color, the text dark
+  std::string label;               // kStats: small, over the text
+  std::string button;              // kPrompts: A, B, U (D-pad up and down), L or R
 };
 struct CardRow {
-  enum class Kind { kTitle, kFlavor, kHeader, kText, kTable, kGap, kHint };
+  enum class Kind { kTitle, kFlavor, kHeader, kText, kTable, kStats, kGap, kPrompts };
   Kind kind = Kind::kText;
   std::vector<CardCell> cells;
   bool selected = false;
-  uint32_t tint = 0;  // a band behind the row, and a bar at its left; 0: none
+  uint32_t tint = 0;  // a band behind the row, and a bar by the driver; 0: none
 };
 struct Card {
   // Shares of the screen; the card is as tall as its rows, at most `h`.
   float x = 0, y = 0, w = 0, h = 0;
   float alpha = 1;
+  bool backdrop = false;  // the screen behind goes dark
   std::vector<CardRow> rows;
 };
 bool Showing(double wall_seconds);
