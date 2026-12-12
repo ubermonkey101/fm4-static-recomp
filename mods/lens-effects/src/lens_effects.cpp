@@ -3,6 +3,7 @@
 #include "lens_effects.h"
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <cstdlib>
 #include <format>
@@ -11,6 +12,7 @@
 #include <imgui.h>
 
 #include "car_radar_game.h"
+#include "config/host_config.h"
 #include <rex/cvar.h>
 #include <rex/logging.h>
 
@@ -66,6 +68,54 @@ struct State {
   std::string mirrors;
   bool logged = false;
 };
+
+// The F3 section's changes on their way to launcher.toml: made on the UI thread, written on the
+// game's.
+struct Unsaved {
+  std::mutex mutex;
+  std::filesystem::path file;
+  std::map<std::string, std::string> options;
+  std::chrono::steady_clock::time_point changed;
+  int failures = 0;
+};
+
+Unsaved& GetUnsaved() {
+  static Unsaved unsaved;
+  return unsaved;
+}
+
+// Sets an option from the F3 section, to be saved.
+void Change(const char* option, const std::string& value) {
+  rex::cvar::SetFlagByName(option, value);
+  Unsaved& unsaved = GetUnsaved();
+  const std::lock_guard lock(unsaved.mutex);
+  unsaved.options[option] = value;
+  unsaved.changed = std::chrono::steady_clock::now();
+  unsaved.failures = 0;
+}
+
+// Read anew each time: the launcher writes the file too. One never made is not made here, as the
+// launcher takes a data folder with one for an install.
+void SaveLocked(Unsaved& unsaved) {
+  if (unsaved.options.empty()) {
+    return;
+  }
+  const auto text = unsaved.file.empty() ? std::nullopt : config::ReadFile(unsaved.file);
+  if (text && !text->empty() &&
+      config::WriteAtomically(unsaved.file, WithOptions(*text, unsaved.options))) {
+    for (const auto& [option, value] : unsaved.options) {
+      REXLOG_INFO("Lens effects: saved {} = {}", LauncherKey(option), value);
+    }
+    unsaved.options.clear();
+    return;
+  }
+  // The launcher may hold the file for a moment.
+  unsaved.changed = std::chrono::steady_clock::now();
+  if (++unsaved.failures == 5) {
+    REXLOG_WARN("Lens effects: cannot save to {}; the changes last until the game closes",
+                unsaved.file.string());
+  }
+}
 
 State& GetState() {
   static State state;
@@ -157,7 +207,27 @@ void Apply() {
   }
 }
 
+void SetLauncherFile(const std::filesystem::path& path) {
+  Unsaved& unsaved = GetUnsaved();
+  const std::lock_guard lock(unsaved.mutex);
+  unsaved.file = path;
+}
+
+void SaveChanges() {
+  Unsaved& unsaved = GetUnsaved();
+  const std::lock_guard lock(unsaved.mutex);
+  SaveLocked(unsaved);
+}
+
 void Tick(const uint8_t* base, double step_seconds, bool driving) {
+  {
+    Unsaved& unsaved = GetUnsaved();
+    const std::lock_guard lock(unsaved.mutex);
+    if (!unsaved.options.empty() && unsaved.failures < 5 &&
+        std::chrono::steady_clock::now() - unsaved.changed > std::chrono::milliseconds(500)) {
+      SaveLocked(unsaved);
+    }
+  }
   static ShakeState shake;
   static float sent = 0;
   static bool logged = false;
@@ -191,7 +261,7 @@ void DrawDebugSection() {
   }
   ImGui::TextWrapped("Drawn on the scene without the HUD, in races and replays; after the upscaler "
                      "with DLSS or FSR 2, 3 or 4.");
-  ImGui::SeparatorText("Settings (this session; the MODS page keeps them)");
+  ImGui::SeparatorText("Settings (saved, as on the launcher's MODS page)");
   bool changed = false;
   struct Slider {
     const char* label;
@@ -225,7 +295,8 @@ void DrawDebugSection() {
     float value = std::strtof(rex::cvar::GetFlagByName(slider.name).c_str(), nullptr);
     ImGui::SetNextItemWidth(200.0f);
     if (ImGui::SliderFloat(slider.label, &value, slider.low, slider.high, slider.format)) {
-      rex::cvar::SetFlagByName(slider.name, std::format("{:.1f}", value));
+      // Whole percents, as shown.
+      Change(slider.name, std::format("{:.0f}", std::clamp(value, slider.low, slider.high)));
       changed = true;
     }
   };
@@ -234,7 +305,7 @@ void DrawDebugSection() {
   }
   bool sharp = REXCVAR_GET(fm4_lens_sharp);
   if (ImGui::Checkbox("Sharp distortion (upscale larger than the screen)", &sharp)) {
-    rex::cvar::SetFlagByName("fm4_lens_sharp", sharp ? "true" : "false");
+    Change("fm4_lens_sharp", sharp ? "true" : "false");
     changed = true;
   }
   bool bright = rex::cvar::GetFlagByName("present_lens_view") == "bright";
@@ -251,6 +322,13 @@ void DrawDebugSection() {
   }
   if (changed) {
     Apply();
+  }
+  {
+    Unsaved& unsaved = GetUnsaved();
+    const std::lock_guard lock(unsaved.mutex);
+    ImGui::TextDisabled(unsaved.options.empty() ? "Saved."
+                        : unsaved.failures < 5  ? "Saving..."
+                                                : "Not saved: these last until the game closes.");
   }
 }
 

@@ -31,6 +31,9 @@ public sealed record ModSetting(string Key, string Title, string Summary, string
         return Math.Round(Math.Clamp(snapped, Low, High), 6);
     }
 
+    // A value from the file, kept between steps: the debug overlay's sliders (F3) save finer ones.
+    public double Clamp(double value) => double.IsNaN(value) ? Default : Math.Round(Math.Clamp(value, Low, High), 6);
+
     public bool IsDefault(double value) => Math.Abs(value - Default) < Step / 1000;
 
     // As the game reads it: true/false, or the number with a dot.
@@ -134,7 +137,7 @@ public static class Mods
         new("lens_effects", "LENS EFFECTS",
             "A camera lens in races and replays: an action camera's fisheye, shake and look, " +
             "horizontal streaks from bright pixels (the sun, glints on cars and glass), as in Forza Horizon 5, a soft glow and a dirty lens. " +
-            "Drawn under the HUD; the debug overlay (F3) has the settings as sliders. Off: the picture as the game draws it.",
+            "Drawn under the HUD; the debug overlay (F3) has the same settings as sliders, saved here. Off: the picture as the game draws it.",
             "fm4_lens_effects",
             [
                 new("distortion", "DISTORTION",

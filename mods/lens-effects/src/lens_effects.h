@@ -3,7 +3,10 @@
 #pragma once
 
 #include <cstdint>
+#include <filesystem>
+#include <map>
 #include <string>
+#include <string_view>
 
 // The lens effects mod (mods/lens-effects): barrel distortion, horizontal streaks from bright
 // pixels, a glow and a dirty lens, drawn by the ShiftGlue SDK's presenter on the scene without the HUD
@@ -27,8 +30,21 @@ void Apply();
 // car. `driving`: on track under the player's control (no shake otherwise).
 void Tick(const uint8_t* base, double step_seconds, bool driving);
 
-// The F3 section: the settings as sliders for the session, and a view of what streaks.
+// The F3 section: the settings as sliders, saved as the MODS page saves them, and a view of what
+// streaks.
 void DrawDebugSection();
+
+// The launcher's settings file (launcher.toml in the config folder), where the F3 section's changes
+// are kept. Without one (a game started without the launcher) they last for the session.
+void SetLauncherFile(const std::filesystem::path& path);
+
+// Writes changes not saved yet; Tick does so half a second after the last one. Call at shutdown.
+void SaveChanges();
+
+// Pure, for tests: the launcher's key for an option ("fm4_lens_glow": "mod_lens_effects_glow"), and
+// launcher.toml's text with these options' values (as the game writes them), all else as it was.
+std::string LauncherKey(std::string_view option);
+std::string WithOptions(std::string launcher_toml, const std::map<std::string, std::string>& options);
 
 // Pure mapping, for tests: the SDK's value for an option's percent.
 struct SdkValues {

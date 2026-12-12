@@ -249,6 +249,47 @@ public class LaunchArgumentsTests
     }
 
     [Fact]
+    public void A_lens_change_the_game_saved_is_shown_passed_and_kept()
+    {
+        var (layout, profile, settings, temp) = Setup();
+        using var _ = temp;
+        Directory.CreateDirectory(Path.GetDirectoryName(layout.LauncherToml)!);
+        var lens = Mods.All.Single(m => m.Key == "lens_effects");
+        ModSetting Lens(string key) => lens.Options.Single(s => s.Key == key);
+        settings.SetModValue(lens, Lens("dirt"), 70);
+        settings.SetModValue(lens, Lens("shake"), 20);
+        settings.Save();
+
+        // The game (F3) changes two while this launcher runs, one of them between the page's steps.
+        File.WriteAllText(layout.LauncherToml, File.ReadAllText(layout.LauncherToml)
+            .Replace("mod_lens_effects_dirt = 70", "mod_lens_effects_dirt = 120") + "mod_lens_effects_distortion = 63\n");
+        // A change made here meanwhile and the game's are both kept.
+        settings.SetModValue(lens, Lens("glow"), 80);
+        settings.Save();
+        Assert.Equal(120, settings.ModValue(lens, Lens("dirt")));
+        Assert.Equal(63, settings.ModValue(lens, Lens("distortion")));
+        Assert.Equal(20, settings.ModValue(lens, Lens("shake")));
+        var args = LaunchArguments.ForPlay(layout, "0.3.3", profile, LauncherSettings.Load(layout.LauncherToml), new WindowsPlatform());
+        Assert.Contains("--fm4_lens_dirt=120", args);
+        Assert.Contains("--fm4_lens_distortion=63", args);
+        Assert.Contains("--fm4_lens_glow=80", args);
+        Assert.Contains("--fm4_lens_shake=20", args);
+
+        // One the game puts back to its default.
+        File.WriteAllText(layout.LauncherToml, File.ReadAllText(layout.LauncherToml)
+            .Replace("mod_lens_effects_dirt = 120", "mod_lens_effects_dirt = 50"));
+        settings.ReloadModValues();
+        Assert.Equal(50, settings.ModValue(lens, Lens("dirt")));
+        settings.Save();
+        Assert.DoesNotContain("mod_lens_effects_dirt =", File.ReadAllText(layout.LauncherToml));
+    }
+
+    // The game finds a lens setting's line by its option's name (LauncherKey in mods/lens-effects).
+    [Fact]
+    public void Lens_settings_are_keyed_as_the_game_saves_them() =>
+        Assert.All(Mods.All.Single(m => m.Key == "lens_effects").Options, s => Assert.Equal($"fm4_lens_{s.Key}", s.Option));
+
+    [Fact]
     public void A_bad_mod_setting_in_the_file_is_the_default()
     {
         var (layout, profile, settings, temp) = Setup();

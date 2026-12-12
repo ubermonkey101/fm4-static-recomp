@@ -61,6 +61,22 @@ TEST_CASE("Lens effects: options are clamped to their ranges", "[lens_effects]")
   CHECK_THAT(values.dirt_size, WithinAbs(0.5, 1e-9));
 }
 
+TEST_CASE("Lens effects: F3 changes go to the MODS page's lines of launcher.toml", "[lens_effects]") {
+  using fm4_static_recomp::lens::LauncherKey;
+  using fm4_static_recomp::lens::WithOptions;
+  CHECK(LauncherKey("fm4_lens_streak_length") == "mod_lens_effects_streak_length");
+  const std::string before =
+      "skip_intro = true\nmod_lens_effects = true\nmod_lens_effects_dirt_amount = 80\n"
+      "race_music_folder = \"D:\\\\music\"\n";
+  const std::string after = WithOptions(
+      before, {{"fm4_lens_dirt", "70"}, {"fm4_lens_dirt_amount", "47"}, {"fm4_lens_sharp", "false"}});
+  CHECK(after ==
+        "skip_intro = true\nmod_lens_effects = true\nmod_lens_effects_dirt_amount = 47\n"
+        "race_music_folder = \"D:\\\\music\"\nmod_lens_effects_dirt = 70\n"
+        "mod_lens_effects_sharp = false\n");
+  CHECK(WithOptions(before, {}) == before);
+}
+
 TEST_CASE("Lens effects: the shake grows with speed and kicks over a kerb", "[lens_effects]") {
   using fm4_static_recomp::lens::ShakeLevel;
   using fm4_static_recomp::lens::ShakeState;

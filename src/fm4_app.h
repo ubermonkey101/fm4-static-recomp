@@ -186,6 +186,7 @@ class Fm4App final : public rex::ReXApp {
     fm4_static_recomp::aicareer::SetSeasonFile(paths.user_data_root.parent_path() /
                                                "career-season.txt");
     fm4_static_recomp::headmotion::SetSettingsPath(config_root / "head_motion.ini");
+    fm4_static_recomp::lens::SetLauncherFile(config_root / "launcher.toml");
   }
 
   void OnPreSetup(rex::RuntimeConfig& config) override {
@@ -462,6 +463,7 @@ class Fm4App final : public rex::ReXApp {
   }
 
   void OnShutdown() override {
+    fm4_static_recomp::lens::SaveChanges();
     fm4_static_recomp::aireactions::SetOverlayHost(nullptr);
     reactions_overlay_.reset();
     fm4_static_recomp::carradar::SetOverlayHost(nullptr);

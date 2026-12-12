@@ -1,9 +1,11 @@
 // Copyright (c) 2026, i2kiselev
 // BSD 3-Clause License: see LICENSE in the repository root.
-// The fm4_lens_* options (percent) as the SDK's present_lens_* values; no game or SDK code.
+// The fm4_lens_* options (percent) as the SDK's present_lens_* values and as launcher.toml lines; no
+// game or SDK code.
 #include <algorithm>
 #include <cmath>
 
+#include "config/host_config.h"
 #include "lens_effects.h"
 
 namespace fm4_static_recomp::lens {
@@ -36,6 +38,18 @@ SdkValues ToSdk(const Options& options) {
   values.vignette = Percent(options.vignette_percent, 0.0, 100.0) / 100.0;
   values.shake = Percent(options.shake_percent, 0.0, 100.0) / 100.0;
   return values;
+}
+
+std::string LauncherKey(std::string_view option) {
+  constexpr std::string_view kPrefix = "fm4_lens_";
+  return "mod_lens_effects_" + std::string(option.substr(kPrefix.size()));
+}
+
+std::string WithOptions(std::string launcher_toml, const std::map<std::string, std::string>& options) {
+  for (const auto& [option, value] : options) {
+    launcher_toml = config::SetValue(launcher_toml, LauncherKey(option), value);
+  }
+  return launcher_toml;
 }
 
 float ShakeLevel(ShakeState& state, float speed, float vertical_speed, float seconds) {

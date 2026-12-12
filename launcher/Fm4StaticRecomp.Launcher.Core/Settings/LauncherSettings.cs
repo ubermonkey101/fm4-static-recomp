@@ -8,7 +8,9 @@ public sealed class LauncherSettings
     public const int GameVibrationStrength = 100;
     public const int MaximumVibrationStrength = 200;
     private readonly string _path;
-    private readonly TomlFile _file;
+    private TomlFile _file;
+    // The mod settings changed here and not saved yet, by key.
+    private readonly HashSet<string> _changedModValues = new();
 
     private LauncherSettings(string path)
     {
@@ -57,7 +59,7 @@ public sealed class LauncherSettings
         if (setting.IsToggle) return text switch { "true" => 1, "false" => 0, _ => null };
         return double.TryParse(text, System.Globalization.NumberStyles.Float,
                                 System.Globalization.CultureInfo.InvariantCulture, out var n)
-            ? setting.Snap(n) : null;
+            ? setting.Clamp(n) : null;
     }
 
     // Every mod in Mods.All, by key: on unless switched off.
@@ -74,9 +76,26 @@ public sealed class LauncherSettings
 
     public void SetModValue(ModInfo mod, ModSetting setting, double value)
     {
+        _changedModValues.Add(Mods.SettingKey(mod, setting));
         value = setting.Snap(value);
         if (setting.IsDefault(value)) ModValues.Remove(Mods.SettingKey(mod, setting));
         else ModValues[Mods.SettingKey(mod, setting)] = value;
+    }
+
+    // Takes the mod settings the game saved while it ran (the debug overlay's lens sliders) from the
+    // file; one changed here and not saved yet stays.
+    public void ReloadModValues()
+    {
+        if (!File.Exists(_path)) return;
+        _file = TomlFile.Load(_path);
+        foreach (var mod in Mods.All)
+            foreach (var setting in mod.Options)
+            {
+                var key = Mods.SettingKey(mod, setting);
+                if (_changedModValues.Contains(key)) continue;
+                if (ReadModSetting(setting, _file.Get(key)) is { } value) ModValues[key] = value;
+                else ModValues.Remove(key);
+            }
     }
 
     public string? ActiveProfile { get; set; }
@@ -110,6 +129,7 @@ public sealed class LauncherSettings
 
     public void Save()
     {
+        ReloadModValues();
         void Text(string key, string? value)
         {
             if (value is null) _file.Remove(key);
@@ -153,5 +173,6 @@ public sealed class LauncherSettings
             }
         }
         _file.Save(_path);
+        _changedModValues.Clear();
     }
 }

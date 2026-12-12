@@ -30,6 +30,7 @@ public partial class MainWindow
         if (!await AcceptModeAsync(host, profile)) return;
         StatusText.Text = "";
         ShowMode(Mode.Playing);
+        ReloadModValues(host);
         var session = new GameSession(host);
         int exitCode;
         try
@@ -49,6 +50,7 @@ public partial class MainWindow
             return;
         }
         AppendLog($"The game exited with code 0x{exitCode:X8}.");
+        if (ModsBody.Children.Count > 0) LoadModsPanel();
         ReloadProfiles();
         if (NormalExitCodes.Contains(exitCode))
         {

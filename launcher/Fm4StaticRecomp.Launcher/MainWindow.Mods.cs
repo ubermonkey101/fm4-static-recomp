@@ -22,6 +22,7 @@ public partial class MainWindow
     private void LoadModsPanel()
     {
         if (_host is not { } host) return;
+        ReloadModValues(host);
         ModsBody.Children.Clear();
         ModsBody.Children.Add(new VectorHeading { Text = "MODS", FontSize = 24, Foreground = Brush("LabelBrush") });
         ModsBody.Children.Add(Help("Built into this game and on by default. A change is saved at once and applies the next time you play."));
@@ -55,6 +56,13 @@ public partial class MainWindow
             ModsBody.Children.Add(ModWithSettings(host, mod, Save));
         }
         ModsBody.Children.Add(status);
+    }
+
+    // What the game saved since (F3). Unreadable for a moment: the values stay as they were.
+    private static void ReloadModValues(LauncherHost host)
+    {
+        try { host.Settings.ReloadModValues(); }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException) { }
     }
 
     // The mod's checkbox as for any mod, SETTINGS at its right, and its settings under it while

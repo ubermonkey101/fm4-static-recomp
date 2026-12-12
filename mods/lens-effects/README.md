@@ -26,8 +26,10 @@ MODS page (**LENS EFFECTS**, game option `--fm4_lens_effects`), with these setti
 | Contrast | `fm4_lens_contrast` | 25 % |
 | Ghosts | `fm4_lens_ghosts` | 0 % |
 
-The debug overlay (F3) has a **Lens effects** section with the settings as sliders for the
-session and a view of only what streaks, to tune the threshold.
+The debug overlay (F3) has a **Lens effects** section with the settings as sliders and a view of
+only what streaks, to tune the threshold. A change there is saved half a second after the last one,
+in whole percents, to the lines of `launcher.toml` (`mod_lens_effects_*`) the MODS page keeps; the
+launcher reads them again before it plays, saves or shows the page. The view is not saved.
 
 ## Where it runs
 
