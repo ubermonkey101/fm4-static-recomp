@@ -60,6 +60,10 @@ public static class Mods
                     "Moods, nerves, stress, defending, giving places back, blue flags, the pack and rivals " +
                     "change the AI's pace, aggression, room and torque. Off: reactions only.",
                     "fm4_ai_reactions_behaviour"),
+                ModSetting.Toggle("custom_names", "ONE-WORD DRIVER NAMES",
+                    "Every AI driver goes by a short name that tells you who they are: Fury is a hothead, " +
+                    "Sprout a rookie, Duke a gentleman, Sage a veteran, Gloom a sulker. Off: the game's names.",
+                    "fm4_ai_custom_names"),
                 new("skill_floor", "AI SKILL FLOOR",
                     "With driving changes on: no AI driver brakes or corners below this share of its car's grip. " +
                     "The game alone rolls each driver 0.69 to 0.99, and re-rolls it in traffic.",

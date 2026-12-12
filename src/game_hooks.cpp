@@ -42,6 +42,9 @@
 #include <rex/ui/upscaler.h>
 
 #include "audio_gain.h"
+#include "ai_autopilot.h"
+#include "ai_career_spike.h"
+#include "ai_names.h"
 #include "ai_reactions.h"
 #include "ai_spike.h"
 #include "custom_music.h"
@@ -1009,6 +1012,7 @@ void Fm4MainLoopStep(PPCContext& ctx, uint8_t* base, PPCRegister& r1, PPCRegiste
       base, f31.f64,
       fm4_static_recomp::input::CurrentInputContext() ==
           fm4_static_recomp::input::InputContext::kDriving);
+  fm4_static_recomp::aiautopilot::Tick(f31.f64);
   g_showroom_pending_ms.fetch_add(r30.u32, std::memory_order_relaxed);
   g_ui_pending_ms.fetch_add(r30.u32, std::memory_order_relaxed);
   if (!g_car_stepped.exchange(false, std::memory_order_relaxed) &&
@@ -1883,19 +1887,58 @@ void MaskToggleButton(uint32_t state, uint32_t result) {
   buttons[1] &= uint8_t(~rex::input::X_INPUT_GAMEPAD_RIGHT_THUMB);
 }
 
+// The AI drivers' career spike S5 (ai_career_spike.h): the D-pad to a test panel in the menus.
+static void SpikePadRead(uint32_t state, uint32_t result) {
+  uint8_t* const base = rex::system::kernel_state()->memory()->virtual_membase();
+  const bool driving = fm4_static_recomp::input::CurrentInputContext() ==
+                       fm4_static_recomp::input::InputContext::kDriving;
+  fm4_static_recomp::aicareerspike::NotePadRead(base, state, result, !driving);
+  // The career spikes' test autopilot: X_INPUT_STATE's triggers at +6/+7, the left stick's x
+  // (big-endian) at +8.
+  fm4_static_recomp::aiautopilot::PadInput pad;
+  if (result == 0 && driving && fm4_static_recomp::aiautopilot::Input(pad)) {
+    base[state + 6] = pad.left_trigger;
+    base[state + 7] = pad.right_trigger;
+    base[state + 8] = uint8_t(uint16_t(pad.left_x) >> 8);
+    base[state + 9] = uint8_t(uint16_t(pad.left_x));
+  }
+}
+
 void Fm4PadReadA(PPCRegister& r1, PPCRegister& r3) {
   FM4_HOOK_CENSUS();
   MaskToggleButton(r1.u32 + 80, r3.u32);
+  SpikePadRead(r1.u32 + 80, r3.u32);
 }
 
 void Fm4PadReadB(PPCRegister& r1, PPCRegister& r3) {
   FM4_HOOK_CENSUS();
   MaskToggleButton(r1.u32 + 144, r3.u32);
+  SpikePadRead(r1.u32 + 144, r3.u32);
 }
 
 void Fm4PadReadC(PPCRegister& r1, PPCRegister& r3) {
   FM4_HOOK_CENSUS();
   MaskToggleButton(r1.u32 + 80, r3.u32);
+  SpikePadRead(r1.u32 + 80, r3.u32);
+}
+
+// The AI drivers' career spikes (Rev 1; ai_career_spike.h): every SQL statement prepared (S1),
+// the start grid once ordered (S2/S4), the profile's credit adds (S3).
+void Fm4SqlParse(PPCRegister& r4) {
+  FM4_HOOK_CENSUS();
+  fm4_static_recomp::aicareerspike::NoteSql(
+      rex::system::kernel_state()->memory()->virtual_membase(), r4.u32);
+}
+
+void Fm4GridSlotsAssigned(PPCRegister& r30, PPCRegister& r31) {
+  FM4_HOOK_CENSUS();
+  fm4_static_recomp::aicareerspike::NoteGrid(
+      rex::system::kernel_state()->memory()->virtual_membase(), r31.u32, r30.u32);
+}
+
+void Fm4RacePayout(PPCRegister& r11) {
+  FM4_HOOK_CENSUS();
+  r11.u64 = fm4_static_recomp::aicareerspike::NoteRacePayout(r11.u32);
 }
 
 namespace {
@@ -2255,8 +2298,8 @@ void Fm4AddGraphicsOption(PPCContext& ctx, uint8_t* base, PPCRegister& r1, PPCRe
   }
 }
 
-// The string table lookup (table, key): PC OPTIONS for the entry's key, and the
-// strings that name pad buttons as the prompt text source rewrites them.
+// The string table lookup (table, key): PC OPTIONS for the entry's key, the AI drivers'
+// one-word names, and the strings that name pad buttons as the prompt text source rewrites them.
 bool Fm4GraphicsOptionText(PPCContext& ctx, uint8_t* base, PPCRegister& r1, PPCRegister& r3,
                            PPCRegister& r4) {
   FM4_HOOK_CENSUS();
@@ -2277,7 +2320,9 @@ bool Fm4GraphicsOptionText(PPCContext& ctx, uint8_t* base, PPCRegister& r1, PPCR
     const std::lock_guard lock(g_prompt_text_mutex);
     source = g_prompt_text_source;
   }
-  if (!source && !log) {
+  const bool driver_name = fm4_static_recomp::aireactions::IsDriverNameKey(key) &&
+                           fm4_static_recomp::aireactions::CustomNames();
+  if (!source && !log && !driver_name) {
     return false;
   }
   nested = true;
@@ -2295,6 +2340,21 @@ bool Fm4GraphicsOptionText(PPCContext& ctx, uint8_t* base, PPCRegister& r1, PPCR
     const std::lock_guard lock(g_string_log_mutex);
     if (g_string_log.Shown(found, now)) {
       REXLOG_INFO("{}", fm4_static_recomp::StringLogLine(found));
+    }
+  }
+  if (driver_name) {
+    if (const auto alias = fm4_static_recomp::aireactions::AliasForText(key, found)) {
+      static std::mutex mutex;
+      static std::unordered_map<uint16_t, uint32_t> texts;
+      const std::lock_guard lock(mutex);
+      uint32_t& address = texts[key];
+      if (!address) {
+        address = GuestText(std::u16string(*alias));
+        REXLOG_INFO("AI driver {} is now {}", std::string(found.begin(), found.end()),
+                    std::string(alias->begin(), alias->end()));
+      }
+      r3.u64 = address;
+      return true;
     }
   }
   if (!source) {

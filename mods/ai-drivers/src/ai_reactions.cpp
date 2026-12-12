@@ -2,9 +2,11 @@
 // BSD 3-Clause License: see LICENSE in the repository root.
 #include "ai_reactions.h"
 
+#include "ai_career_spike.h"
 #include "ai_drama.h"
 #include "ai_field.h"
 #include "ai_lines.h"
+#include "ai_names.h"
 #include "ai_paddock.h"
 #include "ai_pressure.h"
 #include "ai_racecraft.h"
@@ -53,6 +55,9 @@ REXCVAR_DEFINE_BOOL(fm4_ai_reactions_behaviour, true, "Forza Motorsport 4",
                     "AI reactions: drivers also drive differently (moods after a reply, nerves "
                     "under pressure, lock-in bursts, defending, blue flags, the pack); on by "
                     "default with the mod");
+REXCVAR_DEFINE_BOOL(fm4_ai_custom_names, true, "Forza Motorsport 4",
+                    "AI drivers go by one-word names that tell their personality (Fury, Sprout, "
+                    "Duke); off: the game's names. From the next race on");
 REXCVAR_DEFINE_BOOL(fm4_ai_steering, true, "Forza Motorsport 4",
                     "AI reactions: with the driving changes on, a defending driver moves across "
                     "to block the car behind, and one backing down or being lapped moves to the "
@@ -1041,7 +1046,7 @@ void RememberDriver(size_t car, const std::string& name) {
     return;  // a Quick Race starts neutral: no one remembers anything
   }
   LoadMemory();
-  const DriverRecord* record = g_paddock.Find(name);
+  const DriverRecord* record = g_paddock.Find(std::string(OriginalName(name)));
   if (!record) {
     return;
   }
@@ -1116,7 +1121,7 @@ void RecordRace() {
       if (g_race.names[i].empty()) {
         continue;
       }
-      results.push_back({g_race.names[i], g_race.director.GrudgeValue(i, g_clock),
+      results.push_back({std::string(OriginalName(g_race.names[i])), g_race.director.GrudgeValue(i, g_clock),
                          g_race.director.Respect(i), g_race.director.Wrongs(i),
                          g_race.order.Position(0) < g_race.order.Position(i),
                          g_race.rivals.Is(int(i)), g_race.friends.Is(int(i))});
@@ -1159,7 +1164,7 @@ void ReadPlayer(const uint8_t* base, uint32_t at) {
       const std::string name = DriverName(raw);
       if (!name.empty() && g_race.names[i].empty()) {
         g_race.names[i] = name;
-        const Personality personality = PersonalityFor(name);
+        const Personality personality = PersonalityFor(OriginalName(name));
         if (i > 0) {
           g_race.director.SetPersonality(i, personality);
           g_race.moods.SetPersonality(i, personality);
@@ -2378,6 +2383,8 @@ void CancelSteering(const Contact& contact) {
 
 bool Enabled() { return REXCVAR_GET(fm4_ai_reactions); }
 
+bool CustomNames() { return Enabled() && REXCVAR_GET(fm4_ai_custom_names); }
+
 
 void SetRaceLaps(int laps) {
   g_race_laps.store(laps, std::memory_order_relaxed);
@@ -2582,7 +2589,7 @@ void TickRace(uint8_t* base, double step_seconds, const GuestCall& call) {
     const std::lock_guard lock(g_feed_mutex);
     overlay_needed = g_feed.Active(WallSeconds()) || g_bubbles.Active(WallSeconds()) ||
                      !g_floating.empty() || g_meter.Visible(WallSeconds()).has_value() ||
-                     g_debug_view.has_value();
+                     g_debug_view.has_value() || !aicareerspike::Panel().empty();
   }
   if (overlay_needed) {
     ShowOverlay(true);

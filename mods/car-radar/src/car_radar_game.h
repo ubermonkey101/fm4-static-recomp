@@ -5,6 +5,7 @@
 #include <cstdint>
 #include <functional>
 #include <memory>
+#include <optional>
 #include <vector>
 
 #include "car_radar.h"
@@ -64,6 +65,19 @@ RadarDebug DebugNow();
 // F3's "show now": the radar shows in any view, with or without cars near.
 void SetForceShow(bool on);
 bool ForceShow();
+
+// The cars as the last tick saw them (game thread), for the AI drivers' test autopilot
+// (mods/ai-drivers/src/ai_autopilot.h): nothing while no race car is found.
+struct PilotCar {
+  Vec3 position, velocity;
+};
+struct PilotView {
+  Pose player;
+  Vec3 velocity;
+  std::vector<PilotCar> others;
+  bool driving = false;
+};
+std::optional<PilotView> Pilot();
 
 std::unique_ptr<rex::ui::ImGuiDialog> CreateOverlay(rex::ui::ImGuiDrawer* imgui_drawer);
 // The radar's section of the F3 overlay (mod_debug_menu.h), UI thread.

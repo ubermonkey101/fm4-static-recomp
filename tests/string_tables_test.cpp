@@ -1,5 +1,6 @@
 #include <catch2/catch_test_macros.hpp>
 
+#include <algorithm>
 #include <cstdint>
 #include <filesystem>
 #include <map>
@@ -9,6 +10,7 @@
 #include <string_view>
 #include <vector>
 
+#include "ai_names.h"
 #include "input/controls.h"
 #include "input/prompt_strings.h"
 #include "ui/hostui/ui_archive.h"
@@ -120,6 +122,30 @@ TEST_CASE("No string table on the disc holds the PC OPTIONS entry's key", "[stri
   }
   // 18 languages, not all with every table: 3,288 on the 1.0 disc.
   CHECK(tables > 3000);
+}
+
+TEST_CASE("The AI drivers' one-word names replace the disc's own names", "[string_tables]") {
+  using namespace fm4_static_recomp::aireactions;
+  const auto path = TestGameRoot() / "Media/StringTables/EN.zip";
+  if (!std::filesystem::exists(path)) {
+    SKIP(path.string() << " not found");
+  }
+  const auto archive = UiArchive::Open(path);
+  REQUIRE(archive);
+  const auto data = archive->Read("AIPlayers.str");
+  REQUIRE(data);
+  const auto table = ParseStringTable(*data);
+  REQUIRE(table);
+  for (const DriverAlias& alias : DriverAliases()) {
+    INFO(alias.original);
+    const auto entry = table->find(alias.key);
+    REQUIRE(entry != table->end());
+    std::u16string text = entry->second.text;
+    text.erase(text.find_last_not_of(u' ') + 1);  // one ends in a space, as DriverName drops
+    INFO(std::string(text.begin(), text.end()));
+    CHECK(std::ranges::equal(text, alias.original));
+    CHECK(AliasForText(alias.key, entry->second.text).has_value());
+  }
 }
 
 TEST_CASE("The prompt strings' keys name the same English entries, which name buttons",

@@ -24,6 +24,8 @@ class ImmediateDrawer;
 namespace fm4_static_recomp::aireactions {
 
 bool Enabled();
+// The AI drivers go by their one-word names (ai_names.h): the string lookup swaps them in.
+bool CustomNames();
 // The lap count race setup gave the next race (game thread); 0: unknown.
 void SetRaceLaps(int laps);
 

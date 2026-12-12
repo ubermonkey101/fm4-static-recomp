@@ -788,3 +788,28 @@ registers = ["r31"]
 address = 0x8268CFBC
 name = "Fm4InCarCameraUpdate"
 registers = ["r30"]
+
+# AI drivers career meta spikes (Rev 1 only; mods/ai-drivers/src/ai_career_spike.cpp,
+# SPIKE-ai-emotes.md "Career meta spikes"). Diagnostics behind --fm4_ai_spike_* cvars.
+
+# S1: sqlite3RunParser's entry (sub_82C25478; it holds "unrecognized token" and is called by
+# sqlite3Prepare and the nested parse): r4 = the SQL text of every statement the game prepares.
+[[midasm_hook]]
+address = 0x82C25478
+name = "Fm4SqlParse"
+registers = ["r4"]
+
+# S2: the grid ordering component's slot assignment (sub_824903B0, CGridOrderingComponent vtable
+# 0x82003094 slot 2) after it stored every player's start slot (stb at CPlayer +0x30C8), before it
+# frees its sorted vector: r31 = begin, r30 = end of the 12-byte entries {CPlayer, key, settings}.
+[[midasm_hook]]
+address = 0x82490828
+name = "Fm4GridSlotsAssigned"
+registers = ["r30", "r31"]
+
+# S3: where a finished race's winnings go into the profile (sub_8249CE20: the results object's
+# +0x54, read into r11, is added to the credits and set by sub_82405FC0), before the add.
+[[midasm_hook]]
+address = 0x8249CE60
+name = "Fm4RacePayout"
+registers = ["r11"]

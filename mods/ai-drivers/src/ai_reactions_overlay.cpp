@@ -27,6 +27,7 @@
 #include <rex/ui/imgui_dialog.h>
 #include <rex/ui/immediate_drawer.h>
 
+#include "ai_career_spike.h"
 #include "ai_paddock.h"
 #include "ai_reactions.h"
 #include "twemoji_images.h"
@@ -186,6 +187,22 @@ class ReactionsOverlay final : public rex::ui::ImGuiDialog {
     DrawFeed(io, font, draw);
     DrawReputation(io, font, draw);
     DrawDebug(io, font, draw);
+    DrawSpikePanel(io, font, draw);
+  }
+
+  // Career spike S5 (ai_career_spike.h): a test panel the D-pad moves while the game ignores it.
+  void DrawSpikePanel(ImGuiIO& io, ImFont* font, ImDrawList* draw) {
+    const std::string panel = aicareerspike::Panel();
+    if (panel.empty()) {
+      return;
+    }
+    const float size = 26.0f * io.DisplaySize.y / 1080.0f;
+    const ImVec2 extent = font->CalcTextSizeA(size, 1e9f, 0.0f, panel.c_str());
+    const float x = (io.DisplaySize.x - extent.x) * 0.5f;
+    const float y = io.DisplaySize.y * 0.06f;
+    draw->AddRectFilled({x - 12, y - 8}, {x + extent.x + 12, y + extent.y + 8},
+                        IM_COL32(120, 20, 20, 220), 6.0f);
+    draw->AddText(font, size, {x, y}, IM_COL32(255, 255, 255, 255), panel.c_str());
   }
 
  private:
