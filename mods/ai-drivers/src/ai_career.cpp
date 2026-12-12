@@ -207,7 +207,6 @@ int g_next_race = 0;
 std::vector<int> g_next_ids;       // AIPlayers.Id in the order the game marked them used
 int g_parts = 0;                   // parts bought since the car's row was last written
 std::set<int> g_new_cars;          // garage rows made this session: their parts came with them
-std::map<int, double> g_garage_pi;  // the last known PI of each garage row
 
 Phase g_phase = Phase::kNone;
 std::atomic<bool> g_active{false};
@@ -722,21 +721,24 @@ void NoteSql(const uint8_t* base, uint32_t sql) {
     const double pi = std::strtod(pi_at, nullptr);
     const size_t digit = whole.find_first_of("0123456789", where);
     const int garage = digit == std::string_view::npos ? 0 : number(text + digit);
-    const auto known = g_garage_pi.find(garage);
-    const double gain = known == g_garage_pi.end() ? 0.0 : pi - known->second;
-    const bool better = known == g_garage_pi.end() || gain > 0.0005;
-    g_garage_pi[garage] = pi;
+    Load();
+    // A car seen for the first time counts as one step: how far it came is unknown.
+    const auto known = g_season.car_pi.find(garage);
+    const bool first = known == g_season.car_pi.end();
+    const double gain = first ? 0.0 : pi - known->second;
+    const bool better = first || gain > 0.0005;
+    g_season.car_pi[garage] = pi;
     if (parts <= 0) {
+      Save();
       return;
     }
     const int steps = better ? std::clamp(int(std::lround(gain / 0.03)), 1, 3) : 0;
     REXLOG_INFO("AI career: {} parts went on car {} (PI {:.3f}, {:+.3f}): {} upgrade steps", parts,
                 garage, pi, gain, steps);
     if (steps > 0) {
-      Load();
       g_season.PlayerUpgraded(steps);
-      Save();
     }
+    Save();
   }
 }
 
