@@ -59,6 +59,7 @@
 #include "input/controller_layout.h"
 #include "input/input_context.h"
 #include "input/prompt_strings.h"
+#include "other_cars_audio.h"
 #include "quick_race_laps.h"
 #include "tonemap_adjust.h"
 #if FM4_TONEMAP_DEBUG
@@ -2472,6 +2473,13 @@ void Fm4RaceResults(PPCRegister& r30) {
 bool Fm4GraphicsOptionText(PPCContext& ctx, uint8_t* base, PPCRegister& r1, PPCRegister& r3,
                            PPCRegister& r4) {
   FM4_HOOK_CENSUS();
+  if (uint32_t(ctx.lr) == kTextSetupGetTextReturn) {
+    const uint16_t scene_key = uint16_t(r4.u32);
+    const uint16_t shown_key = fm4_static_recomp::otheraudio::SceneTextKey(base, scene_key);
+    if (shown_key != scene_key) {
+      r4.u64 = shown_key;
+    }
+  }
   const uint16_t key = uint16_t(r4.u32 & 0xFFFF);
   if (key == kGraphicsStringKey) {
     static const uint32_t text = GuestText(u"PC OPTIONS");
@@ -2485,6 +2493,11 @@ bool Fm4GraphicsOptionText(PPCContext& ctx, uint8_t* base, PPCRegister& r1, PPCR
   }
   if (key == kDebriefStringKey) {
     static const uint32_t text = GuestText(u"DEBRIEF");
+    r3.u64 = text;
+    return true;
+  }
+  // The other cars' volume mod's strings.
+  if (const uint32_t text = fm4_static_recomp::otheraudio::OwnText(key)) {
     r3.u64 = text;
     return true;
   }

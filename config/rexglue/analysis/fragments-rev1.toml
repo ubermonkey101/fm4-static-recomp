@@ -918,3 +918,97 @@ registers = ["r3"]
 address = 0x825DE288
 name = "Fm4RaceMenuIdle"
 registers = ["f1"]
+
+# The other cars' volume mod (mods/other-cars-audio). A car's audio update (sub_82336800, r22 = its
+# parameters) sets its master group's volume (r3 = the group's wrapper, f1), which stops at 1.
+[[midasm_hook]]
+address = 0x82337514
+name = "Fm4OtherCarsVolume"
+context = true
+registers = ["r1", "r3", "r22", "f1"]
+jump_address_on_true = 0x82337518
+
+# A software voice (r31) gives its connection (r3) its level (f1), which stops at 1 too.
+[[midasm_hook]]
+address = 0x8233DDFC
+name = "Fm4OtherCarsMix"
+context = true
+registers = ["r1", "r3", "r31", "f1"]
+jump_address_on_true = 0x8233DE00
+
+# The AUDIO options page's second slider. Scenes are made from (sub_824BCE70) and loaded ahead by
+# (sub_824D5448) their file's name.
+[[midasm_hook]]
+address = 0x824BCEB4
+name = "Fm4SceneCreate"
+context = true
+registers = ["r1", "r29"]
+
+[[midasm_hook]]
+address = 0x824D5484
+name = "Fm4ScenePath"
+context = true
+registers = ["r1", "r5"]
+
+# The page's builder (sub_8250F9F8, CAudioOptionsBasic) has made its items; it gives them to its
+# list next.
+[[midasm_hook]]
+address = 0x8250FEAC
+name = "Fm4AudioMenuItems"
+context = true
+registers = ["r1", "r31"]
+
+# The page reads its values from the profile (sub_8250B930).
+[[midasm_hook]]
+address = 0x8250B930
+name = "Fm4AudioMenuRefresh"
+context = true
+registers = ["r3"]
+
+[[midasm_hook]]
+address = 0x8250B9F4
+name = "Fm4AudioMenuRefreshed"
+context = true
+registers = ["r29"]
+
+# Its events (sub_825103B0): a slider moved (r5 = the control, r6 = the value).
+[[midasm_hook]]
+address = 0x825103D8
+name = "Fm4AudioMenuSlider"
+context = true
+registers = ["r5", "r6", "r31"]
+jump_address_on_true = 0x825105AC
+
+# A row was selected (r3); 0 is described as the master volume, with its string's key in r5.
+[[midasm_hook]]
+address = 0x8251047C
+name = "Fm4AudioMenuSelect"
+registers = ["r3", "r4", "r31"]
+jump_address_on_true = 0x825104D8
+
+[[midasm_hook]]
+address = 0x82510498
+name = "Fm4AudioMenuDescription"
+registers = ["r5"]
+
+# A choice changed: its item (r4).
+[[midasm_hook]]
+address = 0x8251055C
+name = "Fm4AudioMenuChoice"
+registers = ["r4", "r31"]
+
+# The changes are discarded (sub_8250FEF8) and the defaults restored (sub_825100A0).
+[[midasm_hook]]
+address = 0x8250FF24
+name = "Fm4AudioMenuDiscard"
+
+[[midasm_hook]]
+address = 0x82510110
+name = "Fm4AudioMenuDefaults"
+
+# The page frees its items (sub_824FB570).
+[[midasm_hook]]
+address = 0x824FB570
+name = "Fm4AudioMenuClose"
+context = true
+registers = ["r1", "r3"]

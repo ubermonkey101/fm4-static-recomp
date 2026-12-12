@@ -68,6 +68,7 @@ $include = @(
     'mods/ai-drivers/src', 'mods/ai-drivers/assets', 'mods/ai-drivers/tests',
     'mods/look-around/src', 'mods/look-around/tests',
     'mods/car-radar/src', 'mods/car-radar/tests',
+    'mods/other-cars-audio/src', 'mods/other-cars-audio/tests',
     'mods/lens-effects/src', 'mods/lens-effects/tests'
 )
 foreach ($relative in $include) {
