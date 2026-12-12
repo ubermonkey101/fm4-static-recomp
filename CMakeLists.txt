@@ -33,7 +33,7 @@ set(FM4_AI_DRIVERS "${CMAKE_CURRENT_SOURCE_DIR}/mods/ai-drivers")
 set(FM4_LOOK_AROUND "${CMAKE_CURRENT_SOURCE_DIR}/mods/look-around")
 # The car radar mod: a radar of the cars near the player.
 set(FM4_CAR_RADAR "${CMAKE_CURRENT_SOURCE_DIR}/mods/car-radar")
-# The lens effects mod: barrel distortion and streaks, drawn by the patched SDK's presenter.
+# The lens effects mod: barrel distortion, glow and a dirty lens, drawn by the patched SDK's presenter.
 set(FM4_LENS_EFFECTS "${CMAKE_CURRENT_SOURCE_DIR}/mods/lens-effects")
 
 set(FM4_HOST_SOURCES

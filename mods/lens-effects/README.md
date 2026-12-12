@@ -1,9 +1,8 @@
 # Lens effects mod
 
 A camera lens over the race picture: **barrel distortion** that bends the picture towards its
-edges, and **horizontal streaks** from every bright pixel on screen (the sun, glints on cars and
-glass, bright sky through trees), in the style of Forza Horizon 5, and a **soft glow** around
-them. One switch on the launcher's
+edges, a **soft glow** around every bright pixel on screen (the sun, glints on cars and glass),
+larger the brighter the pixel, and a **dirty lens** that bright light shows up. One switch on the launcher's
 MODS page (**LENS EFFECTS**, game option `--fm4_lens_effects`), with these settings:
 
 | Setting | Option | Default |
@@ -11,26 +10,25 @@ MODS page (**LENS EFFECTS**, game option `--fm4_lens_effects`), with these setti
 | Distortion | `fm4_lens_distortion` | 25 % (0 to 100; a fisheye, the corners stay filled) |
 | Colour fringe | `fm4_lens_fringe` | 40 % |
 | Sharp distortion | `fm4_lens_sharp` | on: DLSS or FSR 2/3/4 upscale up to 1.25x larger than the screen while distorting |
-| Streaks | `fm4_lens_streaks` | 0 % (0 to 200) |
-| Streak length | `fm4_lens_streak_length` | 10 % of the screen width |
-| Streak threshold | `fm4_lens_streak_threshold` | 85 % (the brightest channel; the brightest streak furthest) |
 | Glow | `fm4_lens_glow` | 111 % (0 to 200) |
-| Glow size | `fm4_lens_glow_size` | 13 % (of a quarter of the screen's height) |
+| Glow threshold | `fm4_lens_glow_threshold` | 85 % (50 to 100; the brightest channel) |
+| Glow size | `fm4_lens_glow_size` | 13 % (100: from an eighth of the screen's height around a pixel just over the threshold to all of it around a white one) |
 | Glow falloff | `fm4_lens_glow_falloff` | 11 % (0: wide and even, 100: tight) |
 | Dirty lens | `fm4_lens_dirt` | 0 % (0 to 200) |
+| Dirt threshold | `fm4_lens_dirt_threshold` | 85 % (0 to 100; the brightest channel) |
 | Dirt amount | `fm4_lens_dirt_amount` | 100 % (0 to 200) |
-| Dirt size | `fm4_lens_dirt_size` | 100 % (50 to 200) |
+| Dirt size | `fm4_lens_dirt_size` | 100 % (50 to 1000) |
 | Camera shake | `fm4_lens_shake` | 50 % |
 | Dark corners | `fm4_lens_vignette` | 29 % |
 | Sharpening | `fm4_lens_sharpen` | 0 % |
 | Contrast | `fm4_lens_contrast` | 0 % |
 | Ghosts | `fm4_lens_ghosts` | 0 % |
 
-The defaults are as tuned in the game on 2026-12-12: streaks and dirt are off, so with them at 0
-the streak and dirt settings do nothing.
+The defaults are as tuned in the game on 2026-12-12: dirt is off, so with it at 0
+its settings do nothing.
 
 The debug overlay (F3) has a **Lens effects** section with the settings as sliders and a view of
-only what streaks, to tune the threshold. A change there is saved half a second after the last one,
+only what glows, to tune the glow threshold. A change there is saved half a second after the last one,
 in whole percents, to the lines of `launcher.toml` (`mod_lens_effects_*`) the MODS page keeps; the
 launcher reads them again before it plays, saves or shows the page. The view is not saved.
 
@@ -50,12 +48,13 @@ where the game draws a HUD over a scene (races and replays), never in menus.
 While distorting, `present_upscaler_mirrors` is turned off so the rear-view mirrors bend with the
 cabin instead of being pasted back straight.
 
-The streaks: a bright pass at half the width and height that keeps only the squared excess over
-the threshold, and cuts a pixel to a fifth when a ring around it is as bright (an area, not a
-highlight); then a horizontal-only pyramid, up to 10 levels: halvings, then doublings that add
-each wider level back at 1.7 times, so a small highlight's light is carried out along a long tail
-instead of staying a glow. The bright pass itself is not added back, so a highlight gets no extra
-glow of its own. The result is limited softly to 1, tinted blue-white and added to the scene.
+The lights: a bright pass at half the width and height keeps the squared excess over the glow
+threshold of highlights (not of broad bright areas), and in alpha its fifth power, which only the
+brightest have. Both go down a pyramid of eight levels from an eighth of the scene and are summed
+back up. The near part (the colour, half the glow size) is around every highlight; the far part (the
+alpha, four times the size) grows with the brightness. So at the defaults on a 720-line picture a
+small light at 91 % has a glow of about 11 pixels, one at 97 % 34 and a white one 63. The dirt has a
+pass and a pyramid of its own, with its own threshold; broad areas such as the sky light it in full.
 
 ## Building
 
@@ -118,3 +117,12 @@ section says the SDK lacks the effects.
 - **Highlights only:** a pixel whose surroundings (12 taps, up to 9 % of the screen's height away)
   are nearly as bright loses its light, down to none, so clouds and white walls no longer glow and
   wash out. Tuned on frames of a real race (Bernese Alps at noon).
+
+## Glow by brightness, dirt threshold and size, no streaks (2026-12-12)
+
+The horizontal streaks and their options (`fm4_lens_streaks`, `_streak_length`, `_streak_threshold`)
+are gone, with their passes; the sections above that describe them are history. Their threshold is
+the **glow threshold** now, at the same default. Lines of `launcher.toml` for the old options are
+ignored. Dirt size goes up to 1000 % (200 before) and grows from the middle of the picture; 100 %
+looks as before. The dirt's light no longer comes from highlights alone, but from everything above
+the dirt threshold.

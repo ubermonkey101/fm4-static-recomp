@@ -8,8 +8,8 @@
 #include <string>
 #include <string_view>
 
-// The lens effects mod (mods/lens-effects): barrel distortion, horizontal streaks from bright
-// pixels, a glow and a dirty lens, drawn by the ShiftGlue SDK's presenter on the scene without the HUD
+// The lens effects mod (mods/lens-effects): barrel distortion, a glow around
+// bright pixels and a dirty lens, drawn by the ShiftGlue SDK's presenter on the scene without the HUD
 // (linux/patches/sdk-0001-lens-effects.patch). The game's fm4_lens_* options, in percent, are
 // mapped onto the SDK's present_lens_* settings here.
 namespace fm4_static_recomp::lens {
@@ -31,7 +31,7 @@ void Apply();
 void Tick(const uint8_t* base, double step_seconds, bool driving);
 
 // The F3 section: the settings as sliders, saved as the MODS page saves them, and a view of what
-// streaks.
+// glows.
 void DrawDebugSection();
 
 // The launcher's settings file (launcher.toml in the config folder), where the F3 section's changes
@@ -51,14 +51,13 @@ struct SdkValues {
   double distortion = 0.0;
   double fringe = 0.0;
   double overscan = 1.0;
-  double streaks = 0.0;
-  double streak_length = 0.6;
-  double streak_threshold = 0.85;
   double ghosts = 0.0;
   double glow = 0.0;
+  double glow_threshold = 0.85;
   double glow_size = 0.3;
   double glow_falloff = 0.5;
   double dirt = 0.0;
+  double dirt_threshold = 0.85;
   double dirt_amount = 1.0;
   double dirt_size = 1.0;
   double sharpen = 0.0;
@@ -71,14 +70,13 @@ struct Options {
   double distortion_percent = 25.0;
   double fringe_percent = 40.0;
   bool sharp = true;
-  double streaks_percent = 0.0;
-  double streak_length_percent = 10.0;
-  double streak_threshold_percent = 85.0;
   double ghosts_percent = 0.0;
   double glow_percent = 111.0;
+  double glow_threshold_percent = 85.0;
   double glow_size_percent = 13.0;
   double glow_falloff_percent = 11.0;
   double dirt_percent = 0.0;
+  double dirt_threshold_percent = 85.0;
   double dirt_amount_percent = 100.0;
   double dirt_size_percent = 100.0;
   double sharpen_percent = 0.0;

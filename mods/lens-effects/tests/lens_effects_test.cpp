@@ -14,14 +14,15 @@ TEST_CASE("Lens effects: the defaults are as tuned in the game", "[lens_effects]
   CHECK_THAT(values.distortion, WithinAbs(0.25, 1e-9));
   CHECK_THAT(values.fringe, WithinAbs(0.4, 1e-9));
   CHECK_THAT(values.vignette, WithinAbs(0.29, 1e-9));
-  CHECK_THAT(values.streaks, WithinAbs(0.0, 1e-9));
   CHECK_THAT(values.overscan, WithinAbs(1.25, 1e-9));
   CHECK_THAT(values.ghosts, WithinAbs(0.0, 1e-9));
   CHECK_THAT(values.glow, WithinAbs(1.11, 1e-9));
   CHECK_THAT(values.glow_size, WithinAbs(0.13, 1e-9));
   CHECK_THAT(values.glow_falloff, WithinAbs(0.11, 1e-9));
   CHECK_THAT(values.dirt, WithinAbs(0.0, 1e-9));
-  CHECK_THAT(values.streak_threshold, WithinAbs(0.85, 1e-9));
+  CHECK_THAT(values.glow_threshold, WithinAbs(0.85, 1e-9));
+  CHECK_THAT(values.dirt_threshold, WithinAbs(0.85, 1e-9));
+  CHECK_THAT(values.dirt_size, WithinAbs(1.0, 1e-9));
 }
 
 TEST_CASE("Lens effects: off draws nothing", "[lens_effects]") {
@@ -29,7 +30,6 @@ TEST_CASE("Lens effects: off draws nothing", "[lens_effects]") {
   options.enabled = false;
   const auto values = ToSdk(options);
   CHECK(values.distortion == 0.0);
-  CHECK(values.streaks == 0.0);
   CHECK(values.fringe == 0.0);
   CHECK(values.ghosts == 0.0);
   CHECK(values.glow == 0.0);
@@ -43,9 +43,9 @@ TEST_CASE("Lens effects: off draws nothing", "[lens_effects]") {
 TEST_CASE("Lens effects: options are clamped to their ranges", "[lens_effects]") {
   Options options;
   options.distortion_percent = 250.0;
-  options.streaks_percent = -5.0;
-  options.streak_length_percent = 1.0;
-  options.streak_threshold_percent = 120.0;
+  options.ghosts_percent = -5.0;
+  options.glow_threshold_percent = 120.0;
+  options.dirt_threshold_percent = -20.0;
   options.glow_percent = 500.0;
   options.glow_size_percent = 500.0;
   options.dirt_percent = 500.0;
@@ -53,20 +53,22 @@ TEST_CASE("Lens effects: options are clamped to their ranges", "[lens_effects]")
   options.sharp = false;
   const auto values = ToSdk(options);
   CHECK_THAT(values.distortion, WithinAbs(1.0, 1e-9));
-  CHECK_THAT(values.streaks, WithinAbs(0.0, 1e-9));
-  CHECK_THAT(values.streak_length, WithinAbs(0.1, 1e-9));
-  CHECK_THAT(values.streak_threshold, WithinAbs(1.0, 1e-9));
+  CHECK_THAT(values.ghosts, WithinAbs(0.0, 1e-9));
+  CHECK_THAT(values.glow_threshold, WithinAbs(1.0, 1e-9));
+  CHECK_THAT(values.dirt_threshold, WithinAbs(0.0, 1e-9));
   CHECK_THAT(values.overscan, WithinAbs(1.0, 1e-9));
   CHECK_THAT(values.glow, WithinAbs(2.0, 1e-9));
   CHECK_THAT(values.glow_size, WithinAbs(1.0, 1e-9));
   CHECK_THAT(values.dirt, WithinAbs(2.0, 1e-9));
   CHECK_THAT(values.dirt_size, WithinAbs(0.5, 1e-9));
+  options.dirt_size_percent = 5000.0;
+  CHECK_THAT(ToSdk(options).dirt_size, WithinAbs(10.0, 1e-9));
 }
 
 TEST_CASE("Lens effects: F3 changes go to the MODS page's lines of launcher.toml", "[lens_effects]") {
   using fm4_static_recomp::lens::LauncherKey;
   using fm4_static_recomp::lens::WithOptions;
-  CHECK(LauncherKey("fm4_lens_streak_length") == "mod_lens_effects_streak_length");
+  CHECK(LauncherKey("fm4_lens_glow_threshold") == "mod_lens_effects_glow_threshold");
   const std::string before =
       "skip_intro = true\nmod_lens_effects = true\nmod_lens_effects_dirt_amount = 80\n"
       "race_music_folder = \"D:\\\\music\"\n";
