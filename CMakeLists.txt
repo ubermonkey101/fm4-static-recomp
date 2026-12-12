@@ -57,6 +57,7 @@ set(FM4_HOST_SOURCES
     ${FM4_AI_DRIVERS}/src/ai_field.cpp
     ${FM4_AI_DRIVERS}/src/ai_drama.cpp
     ${FM4_AI_DRIVERS}/src/ai_lines.cpp
+    ${FM4_AI_DRIVERS}/src/ai_gist.cpp
     ${FM4_AI_DRIVERS}/src/ai_season.cpp
     ${FM4_AI_DRIVERS}/src/ai_career.cpp
     ${FM4_CAR_RADAR}/src/car_radar.cpp
@@ -233,6 +234,7 @@ if(FM4_BUILD_TESTS)
         ${FM4_AI_DRIVERS}/src/ai_lines.cpp
         ${FM4_AI_DRIVERS}/src/ai_names.cpp
         ${FM4_AI_DRIVERS}/tests/ai_season_test.cpp
+        ${FM4_AI_DRIVERS}/src/ai_gist.cpp
         ${FM4_AI_DRIVERS}/src/ai_season.cpp
         ${FM4_CAR_RADAR}/tests/car_radar_test.cpp
         ${FM4_CAR_RADAR}/src/car_radar.cpp

@@ -134,7 +134,7 @@ std::string Credits(int64_t amount) {
   for (int at = int(digits.size()) - 3; at > 0; at -= 3) {
     digits.insert(size_t(at), ",");
   }
-  return std::string(amount < 0 ? "CR -" : "CR ") + digits;
+  return (amount < 0 ? "-" : "") + digits + " CR";
 }
 
 std::string_view MomentumLabel(int momentum) {
@@ -459,6 +459,27 @@ void Season::PlayerUpgraded(int steps) {
   }
 }
 
+// --- The news ---
+
+std::string Season::NewsFor(std::string_view name) const {
+  // The most important first.
+  static constexpr std::string_view kKinds[] = {
+      "rival", "friend", "over", "unfriend", "grudge", "beaten", "survived",
+      "upgrade", "cooled", "studied", "hot", "cold"};
+  for (const std::string_view kind : kKinds) {
+    for (const SeasonNews& item : news) {
+      if (item.kind == kind && item.name == name) {
+        return item.kind;
+      }
+    }
+  }
+  return {};
+}
+
+void Season::AddNews(const std::string& kind, const std::string& name) {
+  news.push_back({kind, name, races});
+}
+
 // --- The finish ---
 
 RaceOutcome Season::Finish(const RacePlan& plan, const std::vector<FinishEntry>& order,
@@ -522,6 +543,13 @@ RaceOutcome Season::Finish(const RacePlan& plan, const std::vector<FinishEntry>&
   }
 
   ++races;
+  // The drivers of this race had their chance to bring the last news up; the others' gets old.
+  std::erase_if(news, [&](const SeasonNews& item) {
+    return places.contains(item.name) || races - item.race > 3;
+  });
+  for (const BountyResult& bounty : out.bounties) {
+    AddNews(bounty.hit ? "beaten" : "survived", bounty.name);
+  }
   // The player's momentum, against what was expected of them.
   const int better = plan.player_expected - out.place;
   const int momentum_before = momentum;
@@ -544,6 +572,9 @@ RaceOutcome Season::Finish(const RacePlan& plan, const std::vector<FinishEntry>&
          std::format("Momentum {:+d} to {:+d} ({}): {}", momentum_before, momentum, why,
                      MomentumEffect(momentum, t)),
          momentum > momentum_before});
+  }
+  if (momentum != 0) {
+    AddNews(momentum > 0 ? "hot" : "cold", "");
   }
 
   // Each driver.
@@ -587,6 +618,7 @@ RaceOutcome Season::Finish(const RacePlan& plan, const std::vector<FinishEntry>&
     driver.heat = std::clamp(heat + std::clamp(change, -1, 1), 0, kMaxHeat);
     driver.untouched = change != 0 ? 0 : driver.untouched + 1;
     if (driver.heat != heat) {
+      AddNews(driver.heat > heat ? "grudge" : "cooled", entry.name);
       out.changes.push_back({driver.heat > heat ? "grudge.up" : "grudge.down", label(entry.name),
                              driver.heat,
                              std::format("{} grudge {} to {} ({}): {}", label(entry.name), heat,
@@ -597,6 +629,7 @@ RaceOutcome Season::Finish(const RacePlan& plan, const std::vector<FinishEntry>&
     if (player_beat && driver.studied < t.studied_cap) {
       const float studied = driver.studied;
       driver.studied = std::min(t.studied_cap, driver.studied + t.studied_step);
+      AddNews("studied", entry.name);
       out.changes.push_back({"studied", label(entry.name), 0,
                              std::format("{} studied you: skill {} to {}", label(entry.name),
                                          Percent(studied), Percent(driver.studied)),
@@ -664,6 +697,7 @@ RaceOutcome Season::Finish(const RacePlan& plan, const std::vector<FinishEntry>&
     }
   }
   for (const auto& [name, steps] : upgraded) {
+    AddNews("upgrade", name);
     const int garage = drivers[name].garage;
     const int gap = std::max(0, garage - player.garage);
     out.changes.push_back(
@@ -733,6 +767,9 @@ std::string Season::Serialize() const {
     out += std::format("driver|name={}|id={}|{}|heat={}|untouched={}|studied={:.4f}\n", name,
                        driver.id, WriteRacer(driver), driver.heat, driver.untouched,
                        driver.studied);
+  }
+  for (const SeasonNews& item : news) {
+    out += std::format("news|kind={}|name={}|race={}\n", item.kind, item.name, item.race);
   }
   for (const RaceLogEntry& race : log) {
     const auto names = [](const std::vector<std::string>& list) {
@@ -832,6 +869,20 @@ Season Season::Parse(std::string_view text) {
       }
       if (!name.empty()) {
         season.drivers[name] = std::move(driver);
+      }
+    } else if (parts[0] == "news") {
+      SeasonNews item;
+      for (const auto& [key, value] : fields) {
+        if (key == "kind") {
+          item.kind = value;
+        } else if (key == "name") {
+          item.name = value;
+        } else if (key == "race") {
+          item.race = Number<int>(value);
+        }
+      }
+      if (!item.kind.empty()) {
+        season.news.push_back(std::move(item));
       }
     } else if (parts[0] == "race") {
       RaceLogEntry race;

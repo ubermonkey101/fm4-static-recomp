@@ -94,12 +94,12 @@ void DrawSideBar(ImDrawList* draw, ImVec2 center, float radius, float angle, flo
   draw->PathStroke(bar, ImDrawFlags_None, 5.0f * scale);
 }
 
-// The race's marks on a car: a green ring round a friend, a red one round a rival, a gold reticle
+// The race's marks on a car: a green ring round a friend, a red one round a rival, a white reticle
 // round the target, an orange dot per grudge level above it, and "+n" for a car n upgrade steps ahead.
 void DrawCareerMarks(ImDrawList* draw, ImVec2 at, const Blip& car, float alpha, float scale) {
   if (car.target) {
     const float ring = (car.friendly || car.rival ? 19.0f : 15.0f) * scale;
-    const ImU32 color = Rgba(250, 200, 30, alpha);
+    const ImU32 color = Rgba(255, 255, 255, alpha);
     draw->AddCircle(at, ring, color, 24, 2.0f * scale);
     for (const auto& [dx, dy] : {std::pair{1.0f, 0.0f}, {-1.0f, 0.0f}, {0.0f, 1.0f}, {0.0f, -1.0f}}) {
       draw->AddLine({at.x + dx * ring * 0.75f, at.y + dy * ring * 0.75f},

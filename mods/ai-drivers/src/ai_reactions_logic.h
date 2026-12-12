@@ -208,6 +208,7 @@ enum class Cause : uint8_t {
   kLearned,          // took a corner faster after seeing the player do it
   kFriendCompliment, // a friend compliments the player
   kFriendLetBy,      // a friend moves over for the player
+  kSeasonNews,       // brings up what an earlier race changed between it and the player
 };
 
 // What the player did, for their reputation: every one, replied to or not.

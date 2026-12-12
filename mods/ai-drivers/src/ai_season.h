@@ -59,7 +59,7 @@ constexpr int kQuickRivals = 3;  // in a Quick Race
 int PointsFor(int place);
 // "1st", "2nd", "11th".
 std::string Ordinal(int n);
-// "CR 4,900"
+// "4,900 CR", as the game writes it
 std::string Credits(int64_t amount);
 
 struct SeasonRacer {
@@ -190,6 +190,14 @@ struct RaceOutcome {
   std::vector<Row> finish;  // in finishing order
 };
 
+// Something a race changed that a driver can bring up in a later one: ai-lines.txt's news.<kind>.
+struct SeasonNews {
+  std::string kind;
+  std::string name;  // whose; "": the player's, for anyone
+  int race = 0;
+  bool operator==(const SeasonNews&) const = default;
+};
+
 // One race in the log.
 struct RaceLogEntry {
   int event = 0, race = 0;
@@ -255,6 +263,11 @@ class Season {
   SeasonRacer player;
   std::map<int, double> car_pi;  // the player's cars by garage row: PI when last upgraded
   std::map<std::string, SeasonDriver, std::less<>> drivers;
+  // What a driver has to say about the last races, the most important; "" for nothing. "": of the
+  // player's own run.
+  std::string NewsFor(std::string_view name) const;
+  void AddNews(const std::string& kind, const std::string& name);
+  std::vector<SeasonNews> news;
   std::vector<RaceLogEntry> log;  // the latest last
 
  private:

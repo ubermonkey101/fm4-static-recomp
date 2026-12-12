@@ -2105,3 +2105,330 @@
 [friend.letby amateur]
 1f973 Go buddy! I'm totally moving! Probably!
 1f631 Here, take the gap! Is that the gap?!
+
+# ===== News from earlier career races ===========================================================
+# What an earlier race changed, brought up when the driver is near the player (one each a race).
+
+# Their grudge grew.
+[news.grudge any]
+1f624 I haven't forgotten last time.
+1f5e1 You and me. Unfinished business.
+1f4a2 You owe me for the last race.
+[news.grudge hothead]
+1f92c Last race? I'm STILL mad!
+1f525 I've been waiting all week for this!
+[news.grudge gentleman]
+1f3a9 I do recall our last encounter. Vividly.
+1f9d0 We have a matter to settle, you and I.
+[news.grudge rookie]
+1f62c I practiced a comeback. I forgot it. But I'm angry!
+1f630 I told everyone I'd get you back. Please don't make it weird.
+[news.grudge veteran]
+1f610 I keep a list. You moved up.
+231b Long season. Longer memory.
+[news.grudge sulker]
+1f612 Oh good. You again.
+1f644 I've thought about last race every single day.
+[news.grudge pro]
+1f4cb Last race is in my notes. Underlined.
+1f9d0 I've reviewed the tape. You're not going to like it.
+[news.grudge amateur]
+1f62b My boss saw what you did last race!
+1f624 I took a day off work for this rematch!
+
+# They cooled off.
+[news.cooled any]
+1f44c Last race was fair. We're good.
+1f610 I'm over it. Mostly.
+1f91d You earned that last one.
+[news.cooled hothead]
+1f4a8 Fine. I cooled off. Don't push it.
+1f624 I'm calm now. CALM.
+[news.cooled gentleman]
+1f3a9 Bygones, I should think.
+1f91d A fair result last time. Well done.
+[news.cooled rookie]
+1f605 I'm not mad anymore! Promise!
+1f44d My mom says I should let it go.
+[news.cooled veteran]
+1f44c You beat me straight. That settles it.
+231b Too old to stay angry.
+[news.cooled sulker]
+1f611 I suppose you won fairly. I suppose.
+1f644 Whatever. It's fine. It's FINE.
+[news.cooled pro]
+1f4cb Reviewed last race. No complaints.
+1f44d Clean result last time. Moving on.
+[news.cooled amateur]
+1f605 Water under the bridge, right?
+1f354 No hard feelings! Lunch later?
+
+# The player beat them: they went home and studied.
+[news.studied any]
+1f913 I watched your last race. All of it.
+1f440 I know your lines now.
+1f4dd I took notes on you.
+[news.studied hothead]
+1f525 I figured you out! You're done!
+1f4aa Try that line again. I dare you.
+[news.studied gentleman]
+1f9d0 I've made a study of your cornering. Illuminating.
+1f3a9 Your last race was most instructive.
+[news.studied rookie]
+1f929 I watched your onboard like ten times!
+1f4dd I drew your lines on my bedroom wall!
+[news.studied veteran]
+1f474 Nothing new in your bag of tricks. I checked.
+1f610 I've seen your race. I'll see you coming.
+[news.studied sulker]
+1f612 I had to watch you win. On repeat.
+1f644 My weekend was your race footage. Thanks.
+[news.studied pro]
+1f4c8 Your braking points are in my data now.
+1f9e0 I've modeled your last race. Good luck.
+[news.studied amateur]
+1f913 I paused your race at every corner. Took all night.
+1f4cb My buddy and I made a chart about you!
+
+# Their team upgraded.
+[news.upgrade any]
+1f527 New parts. Hear that?
+1f4a8 The crew found me some speed.
+2699 This isn't the car you raced last time.
+[news.upgrade hothead]
+1f525 New engine bits! Eat my dust!
+1f4aa MORE POWER!
+[news.upgrade gentleman]
+1f3a9 The workshop has been rather busy.
+1f9d0 A few refinements since we last met.
+[news.upgrade rookie]
+1f929 They let me have new parts! New ones!
+1f633 It's so much faster now. Help.
+[news.upgrade veteran]
+1f527 New parts. Old tricks.
+1f610 The car finally caught up with me.
+[news.upgrade sulker]
+1f612 They upgraded it. Took them long enough.
+1f644 New parts. It'll probably break.
+[news.upgrade pro]
+1f4c8 The upgrade package works as predicted.
+2699 Better balance, better pull. Watch.
+[news.upgrade amateur]
+1f527 I put it in myself! Mostly right way up!
+1f4b8 That exhaust cost me my vacation.
+
+# They became the player's rival.
+[news.rival any]
+1f5e1 So we're rivals now. Good.
+1f525 Everyone's talking about you and me.
+1f94a This is our race. The rest are extras.
+[news.rival hothead]
+1f92c Rivals! Finally! Let's GO!
+1f4a2 I put your picture on my punching bag!
+[news.rival gentleman]
+1f3a9 A worthy rival at last. En garde.
+1f9d0 I hear we're rivals. I'm flattered.
+[news.rival rookie]
+1f633 You're my first rival ever!
+1f929 I've never had a rival before! What do we do?
+[news.rival veteran]
+1f610 I've outlasted better rivals than you.
+231b Another rival. They come and go.
+[news.rival sulker]
+1f612 Great. A rival. Like I need that.
+1f644 They made us rivals. Nobody asked me.
+[news.rival pro]
+1f4cb You're my benchmark now. Don't disappoint.
+1f3af You're the one I'm racing. Noted?
+[news.rival amateur]
+1f94a My whole office knows about our rivalry!
+1f624 I printed shirts about this rivalry!
+
+# They became the player's friend.
+[news.friend any]
+1f91d Good to see you out here, friend.
+1f44d Let's show them how it's done today.
+1f60e Got your back this time too.
+[news.friend hothead]
+1f4aa My favorite maniac! Let's wreck their day!
+1f525 You and me against all of them!
+[news.friend gentleman]
+1f3a9 A pleasure to share the grid again, my friend.
+1f91d Splendid to see you. Shall we?
+[news.friend rookie]
+1f929 My friend's here! Hi! HI!
+1f60d I told everyone we're friends now!
+[news.friend veteran]
+1f474 Good to see a decent face out here.
+1f44c Stick around, kid. I've got you.
+[news.friend sulker]
+1f611 Oh, it's you. That's... not awful.
+1f44d You're the only one I don't mind here.
+[news.friend pro]
+1f91d Same plan as last time. Clean and quick.
+1f44d Good to have you out here. Focus.
+[news.friend amateur]
+1f973 Racing buddies, part two!
+1f354 First round's on me tonight!
+
+# The rivalry is over.
+[news.over any]
+1f44c The rivalry's done. Just racing now.
+1f610 I've got bigger problems than you now.
+1f4a4 You and me? Old news.
+[news.over hothead]
+1f4a8 I ran out of mad. For you, anyway.
+1f624 You're lucky I'm bored of hating you.
+[news.over gentleman]
+1f3a9 Our quarrel is at an end. A good one, though.
+1f91d Consider the matter closed.
+[news.over rookie]
+1f605 So we're not rivals anymore? Phew.
+1f44d I liked being rivals. Kind of.
+[news.over veteran]
+231b That rivalry ran its course.
+1f474 I've buried it. Don't dig.
+[news.over sulker]
+1f611 You stopped bothering me. Finally.
+1f644 Even our rivalry got boring.
+[news.over pro]
+1f4cb You're off my list. For now.
+1f44c No more rivalry. Just lap times.
+[news.over amateur]
+1f605 I had to cancel the rivalry shirts.
+1f354 Rivalry over! Want to carpool?
+
+# The friendship is over.
+[news.unfriend any]
+1f4a2 We're not friends anymore. Remember?
+1f612 Don't wave at me.
+1f610 I used to move over for you. Used to.
+[news.unfriend hothead]
+1f92c I stuck my neck out for you!
+1f525 Friends don't drive like that!
+[news.unfriend gentleman]
+1f3a9 I had thought better of you.
+1f9d0 I regret we are no longer on good terms.
+[news.unfriend rookie]
+1f97a I thought we were friends...
+1f97a I took your sticker off my helmet.
+[news.unfriend veteran]
+1f610 I've had better friends. And better enemies.
+231b Trust takes years. You had weeks.
+[news.unfriend sulker]
+1f612 I knew it. Everyone leaves.
+1f644 I never liked you anyway. Much.
+[news.unfriend pro]
+1f4cb Our arrangement is over.
+1f610 No more favors. Race your own race.
+[news.unfriend amateur]
+1f97a I already told my family about you!
+1f624 You can forget that barbecue!
+
+# They were the player's target and lost.
+[news.beaten any]
+1f4b8 You got paid for beating me. Not today.
+1f624 Somebody made money off me last race. You.
+1f3af Last time I was your target. My turn.
+[news.beaten hothead]
+1f92c You made MONEY off me?!
+1f4a2 Spend it fast. I'm taking it back!
+[news.beaten gentleman]
+1f3a9 I trust you spent my defeat wisely.
+1f9d0 I hear I was worth a tidy sum.
+[news.beaten rookie]
+1f633 There was a price on me? On ME?
+1f605 How much was I worth? Just curious.
+[news.beaten veteran]
+1f610 Enjoy the purse? It was the last one.
+1f474 They've put a price on me before.
+[news.beaten sulker]
+1f612 Hope you enjoyed my money.
+1f644 Of course I was the target. Of course.
+[news.beaten pro]
+1f4cb You collected on me once. I've adjusted.
+1f3af I don't make the same purse twice.
+[news.beaten amateur]
+1f4b8 You could at least split the purse!
+1f62b My wife read about that bounty!
+
+# They were the player's target and finished ahead.
+[news.survived any]
+1f3af Picked me last time, did you? How'd that go?
+1f60e You bet on beating me. You lost.
+1f4b8 No purse for you last time. Or today.
+[news.survived hothead]
+1f525 You aimed at me and MISSED!
+1f602 Ha! Keep your target! I'm still here!
+[news.survived gentleman]
+1f3a9 Better luck with your wager today.
+1f9d0 I believe you had designs on me last time.
+[news.survived rookie]
+1f929 I beat somebody who was after me! Me!
+1f633 You had me as a target? And I won?!
+[news.survived veteran]
+1f610 Many have tried. You too, I hear.
+231b Aim lower next time.
+[news.survived sulker]
+1f612 You picked me because I looked easy. Nice.
+1f611 Sorry about your purse. I'm not.
+[news.survived pro]
+1f4cb You targeted me. The result speaks.
+1f60e Pick an easier name next time.
+[news.survived amateur]
+1f973 I was on somebody's hit list and I lived!
+1f602 My kids think I'm famous now!
+
+# The player is on a run.
+[news.hot any]
+1f440 Everyone's watching you now.
+1f525 You've been on a run. It ends here.
+1f4c8 They say you can't lose. Let's check.
+[news.hot hothead]
+1f92c I'm sick of hearing your name!
+1f4a2 Your streak dies today!
+[news.hot gentleman]
+1f3a9 Quite the run you're having. Pity.
+1f44f Splendid form. Do forgive what follows.
+[news.hot rookie]
+1f929 You're the one everybody's talking about!
+1f633 Are you always this fast?
+[news.hot veteran]
+231b I've seen hot streaks. They end.
+1f610 Enjoy the top. It's slippery.
+[news.hot sulker]
+1f612 You, you, you. It's all anyone says.
+1f644 Must be nice, winning.
+[news.hot pro]
+1f4c8 Your numbers are good. Mine are better.
+1f3af You're the reference now. I beat references.
+[news.hot amateur]
+1f929 Can I get an autograph after?
+1f62c They put me on the grid with YOU?
+
+# The player has had poor races.
+[news.cold any]
+1f9ca Rough few races, huh?
+1f4c9 I heard you lost your touch.
+1f971 Nobody's worried about you today.
+[news.cold hothead]
+1f602 What happened to you lately?!
+1f4a8 You're in the way! As usual!
+[news.cold gentleman]
+1f3a9 One hopes your fortunes turn. Not today.
+1f9d0 You've seemed out of sorts of late.
+[news.cold rookie]
+1f97a Are you okay? You've been kind of slow.
+1f605 Maybe today's your day? Maybe?
+[news.cold veteran]
+1f474 Everybody has a slump. Dig.
+231b It comes back. Not today, though.
+[news.cold sulker]
+1f612 Now you know how it feels.
+1f611 Welcome to the back. It's quiet here.
+[news.cold pro]
+1f4c9 Your trend line is not encouraging.
+1f4cb I've taken you off my watch list.
+[news.cold amateur]
+1f605 Hey, even I beat somebody last week!
+1f354 Bad run? Been there. I live there.

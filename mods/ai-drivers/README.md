@@ -49,10 +49,11 @@ Everything the AI drivers do because of the player, as one mod: one switch on th
   rubber band's and the mod's settings, the braking and cornering skill held in the car against
   the game's roll, its torque, and how often the game changed them back.
 - **Career season** (`--fm4_ai_career`, on; career races only): the career is
-  one long season against the same named drivers. A briefing card beside the pre-race menu, a 6 s
-  start banner, a results card beside the post-race menu and a line on the winnings screen each say
-  it in the paddock's words first (`assets/career-lines.txt`), then list every change in plain
-  numbers. Nothing is hidden, and nothing is computed per frame.
+  one long season against the same named drivers. A briefing beside the pre-race menu, a 6 s
+  start banner, the result beside the post-race menu and a debrief with the winnings each say it in
+  the paddock's words first (`assets/career-lines.txt`), then what it means in plain words
+  (`src/ai_gist`). The cards look like the game's own menus. Every number behind them is in the F3
+  **Career** section, and nothing is computed per frame.
   - **Points and ratings:** 25-18-15-12-10-8-6-4-2-1, and a rating from 1500 that gives each
     driver's expected place.
   - **Grid by standing** (`--fm4_ai_career_grid`): the championship upside down, the player included.
@@ -66,14 +67,19 @@ Everything the AI drivers do because of the player, as one mod: one switch on th
     often they beat each of these drivers, and the ratings. With few races the card says so. Momentum
     and bounties go by the same place.
   - On the cards an emoji means one thing: a dagger a rival, a handshake a friend, each with a RIVAL or
-    FRIEND tag and a red or green row. The target is gold. The race and the radar use the same colours.
+    FRIEND tag and a red or green row. The target is white. The race and the radar use the same colours.
   - **Grudges** (0 to 3 flames): beaten closely or hit, a driver comes back harder; it cools off.
   - **A field that learns:** every race raises the field level; drivers the player beats study them.
   - **Momentum** (-3 to +3) and driver **form**: beat expectations and the field wakes up, do worse and
     it relaxes.
   - **Rival upgrades:** teams upgrade on their own, when the player does, and pull ahead when the
     player does not; a driver in a better car has a wrench.
-  - In the race, icons only: a gold reticle on the target, flames, a wrench, on the bubbles and the radar.
+  - In the race, icons only: a white reticle on the target, flames, a wrench, on the bubbles and the radar.
+  - **Debrief:** after CONTINUE, over the winnings screen until A: the race's winnings, the bounty, a
+    rival's bonus, the win bonus and the total; the championship; and what the race changed.
+  - **News:** in later races the drivers bring those changes up when they are near the player (a
+    grudge, new parts, a rivalry or friendship, a bounty, the player's run): one thing each, at most
+    five a race, `news.*` in `assets/ai-lines.txt`. Kept for three races.
   - The F3 **Career** section has the standings, the last races and every number as a slider
     (`--fm4_ai_season_*`); **AI difficulty** lists where each driver's skill and torque come from.
     All season skill changes together stop at x1.15 and torque at x2.5.

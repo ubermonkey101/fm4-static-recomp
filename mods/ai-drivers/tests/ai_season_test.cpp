@@ -9,6 +9,7 @@
 #include <string>
 #include <vector>
 
+#include "ai_gist.h"
 #include "ai_lines.h"
 #include "ai_season.h"
 
@@ -450,13 +451,80 @@ TEST_CASE("The season file reads back what it wrote", "[ai_season]") {
   REQUIRE_FALSE(Season::Parse("version|2\n").readable());
 }
 
+TEST_CASE("The season remembers what there is to talk about", "[ai_season]") {
+  Season season;
+  const SeasonTuning tuning;
+  const RacePlan plan = Plan(season);  // the target is J.Evans, P3
+  season.Finish(plan, Order(1), tuning);
+  REQUIRE(season.NewsFor("J.Evans") == "beaten");
+  REQUIRE(season.NewsFor("M.Rossi") == "studied");
+  REQUIRE(season.NewsFor("") == "hot");
+  REQUIRE(season.NewsFor("K.Kato").empty());
+  season.AddNews("rival", "J.Evans");
+  REQUIRE(season.NewsFor("J.Evans") == "rival");
+  const Season read = Season::Parse(season.Serialize());
+  REQUIRE(read.news == season.news);
+  REQUIRE(read.NewsFor("") == "hot");
+  // Their next race replaces it.
+  season.Finish(Plan(season), Order(8, 5.0), tuning);
+  REQUIRE(season.NewsFor("J.Evans") != "rival");
+  REQUIRE(season.NewsFor("J.Russo") == "grudge");  // finished one place ahead of the player
+  // Away from them, it is old after three more races.
+  const std::vector<FieldEntry> others = {{"K.Kato", "Sterling", 28}, {"J.Kim", "Surly", 29}};
+  const auto away = [&] {
+    season.Finish(season.Plan(others, tuning, 1, 1, 2, 1000),
+                  {{"K.Kato", -9, 0}, {"", 0, 0}, {"J.Kim", 2, 0}}, tuning);
+  };
+  away();
+  REQUIRE(season.NewsFor("J.Russo") == "grudge");
+  for (int i = 0; i < 3; ++i) {
+    away();
+  }
+  REQUIRE(season.NewsFor("J.Russo").empty());
+}
+
+TEST_CASE("The cards say the gist, without numbers", "[ai_season]") {
+  DriverPlan d;
+  REQUIRE(DriverGist(d) == "As usual");
+  d.heat = 2;
+  d.garage_gap = 1;
+  REQUIRE(DriverGist(d) == "Out to get you, better car");
+  d = {};
+  d.hot = -0.01f;
+  REQUIRE(DriverGist(d) == "Off form");
+  REQUIRE(NameList({"A"}) == "A");
+  REQUIRE(NameList({"A", "B", "C"}) == "A, B and C");
+  REQUIRE(NameList({"A", "B", "C", "D", "E", "F", "G"}) == "A, B, C, D and 3 others");
+  REQUIRE(EstimateGist({4, 3, 6, 0}).contains("guess"));
+  REQUIRE(EstimateGist({4, 3, 6, 1}).contains("only 1 past race "));
+
+  Season season;
+  const SeasonTuning tuning;
+  for (int i = 0; i < 12; ++i) {
+    const RaceOutcome outcome = season.Finish(Plan(season), Order(1 + (i * 3) % 8, 0.5), tuning);
+    const auto gist = GistOf(outcome.changes);
+    std::set<std::string> kinds;
+    for (const ChangeGist& change : gist) {
+      INFO(change.situation << ": " << change.text);
+      REQUIRE(kinds.insert(change.situation).second);
+      REQUIRE_FALSE(change.text.empty());
+      REQUIRE(change.text.find('%') == std::string::npos);
+      REQUIRE(change.text.find("x1.") == std::string::npos);
+    }
+    for (const SeasonChange& change : outcome.changes) {
+      REQUIRE(kinds.contains(change.situation));
+    }
+    REQUIRE(FieldGist(Plan(season), tuning).find('%') == std::string::npos);
+  }
+}
+
 TEST_CASE("Season wording", "[ai_season]") {
   REQUIRE(Ordinal(1) == "1st");
   REQUIRE(Ordinal(12) == "12th");
   REQUIRE(Ordinal(22) == "22nd");
-  REQUIRE(Credits(4900) == "CR 4,900");
-  REQUIRE(Credits(1234567) == "CR 1,234,567");
-  REQUIRE(Credits(90) == "CR 90");
+  REQUIRE(Credits(4900) == "4,900 CR");
+  REQUIRE(Credits(1234567) == "1,234,567 CR");
+  REQUIRE(Credits(90) == "90 CR");
   REQUIRE(PointsFor(1) == 25);
   REQUIRE(PointsFor(11) == 0);
 }
@@ -476,13 +544,13 @@ TEST_CASE("The career lines read cleanly and cover every situation", "[ai_season
   REQUIRE(problems.empty());
   for (const char* situation :
        {"briefing.first", "briefing.hot", "briefing.cold", "briefing.even", "briefing.feud",
-        "grid.back", "grid.front", "grid.middle", "target.ahead", "target.level", "target.behind",
+        "target.ahead", "target.level", "target.behind",
         "target.feud", "target.rival", "target.friend", "odds.unknown", "odds.win", "odds.podium",
         "odds.middle", "odds.back", "start.hot", "start.cold", "start.even", "result.win", "result.podium",
         "result.good", "result.expected", "result.poor", "bounty.hit", "bounty.rival", "bounty.friend",
         "bounty.none", "grudge.up", "grudge.down", "grudge.fade", "studied", "field.up",
         "momentum.up", "momentum.down", "momentum.settle", "garage.up", "garage.ahead",
-        "standings.lead", "standings.chase", "quick.briefing", "quick.friend", "quick.rival",
+        "standings.lead", "standings.chase", "standings.far", "quick.briefing", "quick.friend", "quick.rival",
         "quick.other", "quick.hit", "quick.none",
         "bond.rivalover", "bond.friendover"}) {
     INFO(situation);
