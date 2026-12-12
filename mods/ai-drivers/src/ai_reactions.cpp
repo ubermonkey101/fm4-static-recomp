@@ -1157,24 +1157,36 @@ void RecordRace() {
   SaveMemory();
 }
 
-// One CPlayer's name and the car it drives, if `at` is one.
-void ReadPlayer(const uint8_t* base, uint32_t at) {
-  const uint32_t car = Word(base, at + kPlayerCar);
+// A CPlayer's name as the game has it, empty if it has none.
+std::u16string RawPlayerName(const uint8_t* base, uint32_t at) {
   const uint32_t value = Word(base, at + kPlayerName);
-  if (!InGuest(car, kCarPosition + 12) || !Committed(base, car, kCarPosition + 12) ||
-      Word(base, car + kCarPlayer) != at || !InGuest(value, 12) ||
-      !Committed(base, value, 12) || Word(base, value) != kNameValueVtable) {
-    return;
+  if (!InGuest(value, 12) || !Committed(base, value, 12) ||
+      Word(base, value) != kNameValueVtable) {
+    return {};
   }
   const uint32_t text = Word(base, value + 4);
   const uint32_t length = Word(base, value + 8);
   if (length < 2 || length > 64 || !InGuest(text, length * 2) ||
       !Committed(base, text, length * 2)) {
-    return;
+    return {};
   }
   std::u16string raw;
   for (uint32_t i = 0; i + 1 < length; ++i) {
     raw += char16_t(base[text + 2 * i] << 8 | base[text + 2 * i + 1]);
+  }
+  return raw;
+}
+
+// One CPlayer's name and the car it drives, if `at` is one.
+void ReadPlayer(const uint8_t* base, uint32_t at) {
+  const uint32_t car = Word(base, at + kPlayerCar);
+  if (!InGuest(car, kCarPosition + 12) || !Committed(base, car, kCarPosition + 12) ||
+      Word(base, car + kCarPlayer) != at) {
+    return;
+  }
+  const std::u16string raw = RawPlayerName(base, at);
+  if (raw.empty()) {
+    return;
   }
   const Vec3 position = LoadVec3(base, car + kCarPosition);
   for (size_t i = 0; i < g_race.cars.size(); ++i) {
@@ -1477,7 +1489,9 @@ void React(std::optional<Reaction> reaction) {
 
 // The season's icons for a car's bubble or mark.
 void MarkCareer(FloatingEmote& emote, int car) {
-  if (car > 0 && size_t(car) < g_race.career.size() && g_race.career[size_t(car)]) {
+  // Not on the grid: the briefing is up, and its targets can still change.
+  if (g_race.racing && car > 0 && size_t(car) < g_race.career.size() &&
+      g_race.career[size_t(car)]) {
     const DriverPlan& plan = *g_race.career[size_t(car)];
     emote.heat = plan.heat;
     emote.target = plan.target;
@@ -1569,7 +1583,7 @@ void UpdateFloating() {
       }
       // The season's bounty targets, marked all race (on the mark above when there is one).
       for (size_t car = 1; car < g_race.career.size(); ++car) {
-        if (!g_race.career[car] || !g_race.career[car]->target || g_race.rivals.Is(int(car)) ||
+        if (!g_race.racing || !g_race.career[car] || !g_race.career[car]->target || g_race.rivals.Is(int(car)) ||
             g_race.friends.Is(int(car))) {
           continue;
         }
@@ -2898,6 +2912,14 @@ void SetOverlayHost(std::function<void(bool show)> host) {
 }
 
 void SetMemoryFile(const std::filesystem::path& path) { g_memory_path = path; }
+
+std::string PlayerName(const uint8_t* base, uint32_t player) {
+  if (!InGuest(player, kPlayerCar + 4) || !Committed(base, player, kPlayerCar + 4) ||
+      !Committed(base, player + kPlayerName, 4)) {
+    return {};
+  }
+  return DriverName(RawPlayerName(base, player));
+}
 
 bool QuickRaceNext() { return g_race_laps.load(std::memory_order_relaxed) > 0; }
 

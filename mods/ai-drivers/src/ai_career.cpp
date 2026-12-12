@@ -24,6 +24,7 @@
 
 #include "ai_lines.h"
 #include "ai_names.h"
+#include "ai_reactions.h"
 #include "ai_reactions_logic.h"
 #include "fm4_career_lines.h"
 
@@ -85,17 +86,12 @@ struct RaceRow {
 };
 #include "ai_career_data.inc"
 
-// Grid entries and CPlayer (SPIKE-ai-emotes.md, S2): the start slot byte, and the driver's
-// AIPlayers row with its id.
+// Grid entries and CPlayer (SPIKE-ai-emotes.md, S2): the start slot byte.
 constexpr uint32_t kEntrySize = 12;
 constexpr uint32_t kGridSlot = 0x30C8;
-constexpr uint32_t kPlayerRow = 0xA8;
-constexpr uint32_t kRowId = 0x10;
-// The race's menu scenes by vtable (Rev 1): CPreRace and CPostRace. Inferred: the disc image's
-// addresses less 0x640, the shift of the vtables beside them (releases/rev1.toml); Tick logs the
-// real ones.
-constexpr uint32_t kPreRaceVtable = 0x820438FC;
-constexpr uint32_t kPostRaceVtable = 0x82043E04;
+// The race's menu scenes by vtable (Rev 1, seen at run time): CPreRace and CPostRace.
+constexpr uint32_t kPreRaceVtable = 0x82043F3C;
+constexpr uint32_t kPostRaceVtable = 0x82044444;
 
 bool InGuest(uint32_t address, uint32_t size) {
   return address >= 0x10000 && address < 0xE0000000u - size;
@@ -257,7 +253,9 @@ SpokenLine Say(std::string_view situation, const std::string& label = {}, int n 
   return line ? SpokenLine{line->emoji, Fill(line->text, label, n)} : SpokenLine{"1f4cb", "..."};
 }
 
-std::string Percent(float share) { return std::format("{:+.1f}%", share * 100); }
+std::string Percent(float share) {
+  return std::format("{:+.1f}%", std::fabs(share) < 0.0005f ? 0.0f : share * 100);
+}
 
 const DriverAlias* AliasOf(int id) {
   const auto row = std::ranges::find(kAiPlayers, id, &AiPlayerRow::id);
@@ -267,6 +265,17 @@ const DriverAlias* AliasOf(int id) {
   const auto aliases = DriverAliases();
   const auto alias = std::ranges::find(aliases, row->key, &DriverAlias::key);
   return alias == aliases.end() ? nullptr : &*alias;
+}
+
+// The AIPlayers.Id of a driver by either of its names, 0 if it is none of theirs.
+int IdOf(std::string_view name) {
+  const auto aliases = DriverAliases();
+  const auto alias = std::ranges::find(aliases, OriginalName(name), &DriverAlias::original);
+  if (name.empty() || alias == aliases.end()) {
+    return 0;
+  }
+  const auto row = std::ranges::find(kAiPlayers, alias->key, &AiPlayerRow::key);
+  return row == std::end(kAiPlayers) ? 0 : int(row->id);
 }
 
 // A driver's name as the player sees it.
@@ -371,10 +380,20 @@ std::string Receipt(const DriverPlan& d, int field_level) {
   add("form", d.hot);
   add(std::format("grudge {}", d.heat), d.grudge);
   add(std::format("{} upgrades ahead", d.garage_gap), d.upgrades);
+  if (out.empty()) {
+    return "Driving unchanged: no skill or torque changes";
+  }
   return std::format("Skill {}{}{}", Percent(d.skill - 1),
-                     out.empty() ? std::string() : " = " + out,
+                     " = " + out,
                      d.skill_capped ? std::format(" (capped from {})", Percent(d.skill_uncapped - 1))
                                     : std::string());
+}
+
+std::string FieldText(const RacePlan& plan) {
+  return plan.field_level == 0
+             ? std::string("Field level 0: nobody has learned anything yet, no effect")
+             : std::format("Field level {}: every driver {} skill", plan.field_level,
+                           Percent(plan.field_skill));
 }
 
 std::vector<std::string> Icons(const DriverPlan& d) {
@@ -408,7 +427,7 @@ void BuildBriefing() {
     g_briefing.reset();
     return;
   }
-  Card card{0.225f, 0.045f, 0.75f, 0.91f};
+  Card card{0.29f, 0.045f, 0.69f, 0.91f};  // right of the menu
   auto& rows = card.rows;
   const RacePlan& plan = g_plan;
   rows.push_back(Line(Kind::kTitle, "RACE BRIEFING", kWhite));
@@ -435,13 +454,15 @@ void BuildBriefing() {
                       std::format("Momentum {} {:+d}: {}", MomentumLabel(plan.momentum),
                                   plan.momentum, MomentumEffect(plan.momentum, g_tuning)),
                       plan.momentum > 0 ? kRed : plan.momentum < 0 ? kGreen : kWhite));
-  rows.push_back(Line(Kind::kText, std::format("Field level {}: every driver {} skill",
-                                               plan.field_level, Percent(plan.field_skill))));
+  rows.push_back(Line(Kind::kText, FieldText(plan)));
   rows.push_back(Flavor(g_grid_line));
   rows.push_back(Line(
       Kind::kText,
-      std::format("You start P{} of {} ({} in points with {}). You are expected to finish {}.",
-                  plan.player_grid, plan.cars, Ordinal(plan.player_standing), plan.player_points,
+      std::format("You start P{} of {}{}. You are expected to finish {}.", plan.player_grid,
+                  plan.cars,
+                  g_season.races > 0 ? std::format(" ({} in the championship with {} points)",
+                                                   Ordinal(plan.player_standing), plan.player_points)
+                                     : std::string(),
                   Ordinal(plan.player_expected))));
   rows.push_back(Gap());
 
@@ -524,7 +545,7 @@ void BuildResults() {
     return;
   }
   const RaceOutcome& out = g_outcome;
-  Card card{0.225f, 0.16f, 0.75f, 0.80f};
+  Card card{0.29f, 0.195f, 0.69f, 0.78f};  // under the place the menu shows
   auto& rows = card.rows;
   rows.push_back(Line(Kind::kTitle, "SEASON RESULT"));
   rows.back().cells.push_back({1.0f, std::format("{} OF {}   EXPECTED {}", Ordinal(out.place),
@@ -539,7 +560,7 @@ void BuildResults() {
   rows.push_back(Line(Kind::kText,
                       std::format("+{} points, {} in all. Championship: {}{}", out.points,
                                   g_next.player.points, Ordinal(out.standing_after),
-                                  out.standing_after == out.standing_before
+                                  out.standing_after == out.standing_before || g_season.races == 0
                                       ? std::string()
                                       : std::format(" (from {})", Ordinal(out.standing_before)))));
   if (!out.bounties.empty()) {
@@ -759,14 +780,18 @@ void AssignGrid(uint8_t* base, uint32_t begin, uint32_t end, bool quick) {
     }
     car.key = Float(base, entry + 4);
     car.slot = base[car.player + kGridSlot];
-    const uint32_t row = Word(base, car.player + kPlayerRow);
-    const int id = InGuest(row, kRowId + 4) ? int(Word(base, row + kRowId)) : 0;
-    car.id = AliasOf(id) ? id : 0;
+    const std::string name = PlayerName(base, car.player);
+    car.id = IdOf(name);
+    // The draw as a check: the AI drivers' keys are 1 to N in the order they were drawn.
+    const size_t drawn = size_t(std::lround(std::clamp(car.key, 0.0f, 64.0f)));
+    const int drawn_id = drawn >= 1 && drawn <= g_next_ids.size() ? g_next_ids[drawn - 1] : 0;
+    REXLOG_INFO("AI career: grid entry {:08X} slot {} key {:.1f}: \"{}\" (#{}), drawn #{}",
+                car.player, car.slot, car.key, name, car.id, drawn_id);
     cars.push_back(car);
   }
   const auto humans = [&] { return std::ranges::count(cars, 0, &Car::id); };
-  const bool by_row = humans() == 1;
-  if (!by_row) {
+  const bool by_name = humans() == 1;
+  if (!by_name) {
     // The sort key instead: the AI drivers' 1 to N in the order the game drew them, 0 the human.
     for (Car& car : cars) {
       const size_t drawn = size_t(std::lround(std::max(0.0f, car.key)));
@@ -821,7 +846,7 @@ void AssignGrid(uint8_t* base, uint32_t begin, uint32_t end, bool quick) {
   REXLOG_INFO("AI career: season race {}: event {} race {}, {} laps, first prize {} CR, drivers "
               "from {}; field level {}, momentum {:+d}, expected {}; grid{}{}",
               g_season.races + 1, g_plan.event, g_plan.race, g_plan.laps, g_plan.prize,
-              by_row ? "their rows" : "the draw", g_plan.field_level, g_plan.momentum,
+              by_name ? "their names" : "the draw", g_plan.field_level, g_plan.momentum,
               Ordinal(g_plan.player_expected), wanted == order ? " (the game's order):" : ":", list);
   for (const DriverPlan& d : g_plan.drivers) {
     REXLOG_INFO("AI career:   {} (#{}): rating {:.0f}, expected {}, grudge {}, garage +{}; {}; "
@@ -1014,9 +1039,7 @@ void SetOff(double wall_seconds) {
   card.rows.push_back(Line(Kind::kText,
                            std::format("Momentum {} {:+d}: {}", MomentumLabel(g_plan.momentum),
                                        g_plan.momentum, MomentumEffect(g_plan.momentum, g_tuning))));
-  card.rows.push_back(Line(Kind::kText, std::format("Field level {}: every driver {} skill",
-                                                    g_plan.field_level,
-                                                    Percent(g_plan.field_skill))));
+  card.rows.push_back(Line(Kind::kText, FieldText(g_plan)));
   std::string targets;
   for (const DriverPlan& d : g_plan.drivers) {
     if (d.target) {

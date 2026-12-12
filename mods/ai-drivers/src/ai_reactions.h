@@ -31,6 +31,8 @@ bool CustomNames();
 void SetRaceLaps(int laps);
 // The next race is a Quick Race (race setup gave it a lap count).
 bool QuickRaceNext();
+// The name of the driver a CPlayer is for, as the player sees it; empty when it has none yet.
+std::string PlayerName(const uint8_t* base, uint32_t player);
 // What the career season shows of a car, for the radar; nothing outside a career race
 // (the game thread).
 struct CareerMark {
