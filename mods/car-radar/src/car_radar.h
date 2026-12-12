@@ -33,6 +33,11 @@ struct Blip {
   float distance = 0;                  // metres, flat
   float alpha = 1;                     // its own fade toward the edge of the range
   float closeness = 0;                 // 0 at the range's edge .. 1 touching (for its colour)
+  // The career season's marks (AI drivers mod): the grudge's flames, a bounty target, and
+  // upgrade steps ahead of the player.
+  int heat = 0;
+  bool target = false;
+  int upgrades = 0;
 };
 
 // The player's car and the others, as the radar shows them; nullopt for a car that is on another

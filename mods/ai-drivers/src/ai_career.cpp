@@ -91,7 +91,9 @@ constexpr uint32_t kEntrySize = 12;
 constexpr uint32_t kGridSlot = 0x30C8;
 constexpr uint32_t kPlayerRow = 0xA8;
 constexpr uint32_t kRowId = 0x10;
-// The race's menu scenes by vtable (Rev 1).
+// The race's menu scenes by vtable (Rev 1): CPreRace and CPostRace. Inferred: the disc image's
+// addresses less 0x640, the shift of the vtables beside them (releases/rev1.toml); Tick logs the
+// real ones.
 constexpr uint32_t kPreRaceVtable = 0x820438FC;
 constexpr uint32_t kPostRaceVtable = 0x82043E04;
 
@@ -731,6 +733,9 @@ void AssignGrid(uint8_t* base, uint32_t begin, uint32_t end, bool quick) {
     g_briefing.reset();
     g_results.reset();
   };
+  if (quick) {
+    g_next_race = 0;  // a restart of it is no career race either
+  }
   if (!Enabled() || quick || g_next_race == 0 || !g_season.readable()) {
     off(!Enabled()         ? "switched off"
         : quick            ? "a Quick Race"

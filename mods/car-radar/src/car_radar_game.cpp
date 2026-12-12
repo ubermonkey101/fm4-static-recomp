@@ -19,6 +19,8 @@
 #include <rex/cvar.h>
 #include <rex/logging.h>
 
+#include "ai_reactions.h"
+
 REXCVAR_DEFINE_BOOL(fm4_car_radar, true, "Forza Motorsport 4",
                     "Car radar mod (Rev 1): a radar seen from above fades in when other cars are "
                     "near and shows where they are, with a bar on the side a car is alongside");
@@ -302,7 +304,12 @@ void Tick(const uint8_t* base, double step_seconds, bool driving) {
       if (!DynamicsValid(base, dynamics)) {
         continue;
       }
-      if (const auto blip = Relative(player, ReadPose(base, dynamics), range)) {
+      if (auto blip = Relative(player, ReadPose(base, dynamics), range)) {
+        if (const auto mark = aireactions::CareerMarkFor(dynamics)) {
+          blip->heat = mark->heat;
+          blip->target = mark->target;
+          blip->upgrades = mark->upgrades;
+        }
         nearest = std::min(nearest, blip->distance);
         shown.cars.push_back(*blip);
       }

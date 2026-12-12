@@ -27,6 +27,7 @@
 #include <rex/ui/imgui_dialog.h>
 #include <rex/ui/immediate_drawer.h>
 
+#include "ai_career.h"
 #include "ai_career_spike.h"
 #include "ai_paddock.h"
 #include "ai_reactions.h"
@@ -187,6 +188,7 @@ class ReactionsOverlay final : public rex::ui::ImGuiDialog {
     DrawFeed(io, font, draw);
     DrawReputation(io, font, draw);
     DrawDebug(io, font, draw);
+    DrawCards(io, font, draw);
     DrawSpikePanel(io, font, draw);
   }
 
@@ -369,6 +371,13 @@ class ReactionsOverlay final : public rex::ui::ImGuiDialog {
                       IM_COL32(10, 12, 16, 255), label.c_str());
         continue;
       }
+      if (emote.friend_marker || emote.rival_marker || emote.target_marker) {
+        DrawCareerIcons(draw, emote, x, y - size * 0.95f, std::max(9.0f, size * 0.22f),
+                        alpha(1.0f));
+      }
+      if (emote.target_marker) {
+        continue;
+      }
       if (emote.friend_marker) {
         // A friend of the player's: a light badge with a handshake, ringed in green, high over
         // the car.
@@ -395,6 +404,172 @@ class ReactionsOverlay final : public rex::ui::ImGuiDialog {
         continue;
       }
       DrawSpeech(io, font, draw, emote, x, y, size);
+    }
+  }
+
+  // The season's icons over a car: the reticle round the mark, flames and a wrench beside it.
+  void DrawCareerIcons(ImDrawList* draw, const FloatingEmote& emote, float x, float y, float r,
+                       int alpha) {
+    if (emote.target) {
+      const ImU32 color = IM_COL32(255, 70, 50, alpha);
+      const float ring = r * 1.45f;
+      draw->AddCircle({x, y}, ring, IM_COL32(0, 0, 0, alpha / 2), 28, r * 0.42f);
+      draw->AddCircle({x, y}, ring, color, 28, r * 0.22f);
+      for (const auto& [dx, dy] : {std::pair{1.0f, 0.0f}, {-1.0f, 0.0f}, {0.0f, 1.0f}, {0.0f, -1.0f}}) {
+        draw->AddLine({x + dx * ring * 0.75f, y + dy * ring * 0.75f},
+                      {x + dx * ring * 1.35f, y + dy * ring * 1.35f}, color, r * 0.22f);
+      }
+      if (emote.target_marker) {
+        draw->AddCircleFilled({x, y}, r * 0.28f, color, 12);
+      }
+    }
+    const int icons = emote.heat + (emote.upgraded ? 1 : 0);
+    const float icon = r * 1.1f;
+    float left = x - icon * float(icons) * 0.5f;
+    const float top = y - r * (emote.target ? 2.1f : 1.3f) - icon;
+    for (int i = 0; i < icons; ++i) {
+      DrawImage(draw, i < emote.heat ? "1f525" : "1f527", false, {left, top},
+                {left + icon, top + icon}, alpha);
+      left += icon;
+    }
+  }
+
+  // The career season's cards (ai_career.h): the briefing, the result, the start banner and the
+  // purse. Built by the season; only laid out here.
+  void DrawCards(ImGuiIO& io, ImFont* font, ImDrawList* draw) {
+    using aicareer::CardCell;
+    using Kind = aicareer::CardRow::Kind;
+    const double now =
+        std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count();
+    for (const aicareer::Card& card : aicareer::VisibleCards(now)) {
+      const float width = card.w * io.DisplaySize.x;
+      const float most = card.h * io.DisplaySize.y;
+      struct Style {
+        Face face;
+        float size, lead;
+      };
+      const auto style = [](Kind kind) -> Style {
+        switch (kind) {
+          case Kind::kTitle: return {Face::kCondensed, 34, 46};
+          case Kind::kFlavor: return {Face::kMedium, 25, 34};
+          case Kind::kHeader: return {Face::kCondensed, 18, 26};
+          case Kind::kTable: return {Face::kCondensed, 24, 32};
+          case Kind::kGap: return {Face::kMedium, 10, 12};
+          case Kind::kHint: return {Face::kMedium, 19, 30};
+          default: return {Face::kMedium, 21, 29};
+        }
+      };
+      struct Line {
+        const aicareer::CardRow* row;
+        std::string words;  // of a wrapped row
+        bool first = true;
+      };
+      float scale = io.DisplaySize.y / 1080.0f;
+      std::vector<Line> lines;
+      float height = 0, pad = 0;
+      const auto measure = [&](Text* text, float px, std::string_view string) {
+        return text ? text->atlas->Measure(hostui::DecodeUtf8(string))
+                    : font->CalcTextSizeA(px, 1e9f, 0.0f, string.data(),
+                                          string.data() + string.size()).x;
+      };
+      // Twice: smaller when it would not fit.
+      for (int pass = 0; pass < 2; ++pass) {
+        lines.clear();
+        pad = 16.0f * scale;
+        height = 2 * pad;
+        for (const aicareer::CardRow& row : card.rows) {
+          const Style s = style(row.kind);
+          const float px = std::round(s.size * scale);
+          Text* const text = TextFor(s.face, px);
+          const bool wraps = row.cells.size() == 1 && row.kind != Kind::kTable &&
+                             row.kind != Kind::kHeader && row.kind != Kind::kTitle;
+          if (!wraps) {
+            for (const CardCell& cell : row.cells) {
+              if (text) {
+                Prepare(*text, cell.text);
+              }
+            }
+            lines.push_back({&row, {}, true});
+            height += s.lead * scale;
+            continue;
+          }
+          const CardCell& cell = row.cells.front();
+          if (text) {
+            Prepare(*text, cell.text);
+          }
+          const float room = width - 2 * pad - float(cell.icons.size()) * px * 1.35f;
+          std::string line;
+          bool first = true;
+          size_t at = 0;
+          while (at < cell.text.size()) {
+            size_t end = cell.text.find(' ', at);
+            end = end == std::string::npos ? cell.text.size() : end + 1;
+            const std::string word = cell.text.substr(at, end - at);
+            if (!line.empty() && measure(text, px, line + word) > room) {
+              lines.push_back({&row, std::exchange(line, {}), std::exchange(first, false)});
+              height += s.lead * scale * 0.92f;
+            }
+            line += word;
+            at = end;
+          }
+          lines.push_back({&row, line, first});
+          height += s.lead * scale;
+        }
+        if (height <= most || pass == 1) {
+          break;
+        }
+        scale *= std::max(0.6f, most / height) * 0.99f;
+      }
+      const auto alpha = [&](float a) { return int(255.0f * a * card.alpha); };
+      const float x = card.x * io.DisplaySize.x;
+      float y = card.y * io.DisplaySize.y;
+      draw->AddRectFilled({x, y}, {x + width, y + height}, IM_COL32(10, 12, 16, alpha(0.88f)),
+                          8.0f * scale);
+      draw->AddRectFilled({x, y}, {x + 5.0f * scale, y + height}, IM_COL32(250, 200, 30, alpha(1.0f)),
+                          8.0f * scale, ImDrawFlags_RoundCornersLeft);
+      const float left = x + pad, inner = width - 2 * pad;
+      y += pad;
+      for (size_t i = 0; i < lines.size(); ++i) {
+        const Line& line = lines[i];
+        const Style s = style(line.row->kind);
+        const float px = std::round(s.size * scale);
+        const bool more = i + 1 < lines.size() && lines[i + 1].row == line.row;
+        const float lead = s.lead * scale * (more ? 0.92f : 1.0f);
+        Text* const text = TextFor(s.face, px);
+        if (line.row->selected) {
+          draw->AddRectFilled({left - pad * 0.5f, y}, {left + inner + pad * 0.5f, y + lead},
+                              IM_COL32(250, 200, 30, alpha(0.22f)), 4.0f * scale);
+          draw->AddRect({left - pad * 0.5f, y}, {left + inner + pad * 0.5f, y + lead},
+                        IM_COL32(250, 200, 30, alpha(0.9f)), 4.0f * scale, 0, 1.5f * scale);
+        }
+        const bool wrapped = !line.words.empty();
+        for (const CardCell& cell : line.row->cells) {
+          const std::string& words = wrapped ? line.words : cell.text;
+          float cx = left + cell.x * inner;
+          const float icon = px * 1.1f;
+          const float icons = float(cell.icons.size()) * px * 1.35f;
+          if (cell.right) {
+            cx -= measure(text, px, words) + icons;
+          }
+          if (line.first) {
+            float ix = cx;
+            for (const std::string& code : cell.icons) {
+              const float iy = y + (lead - icon) * 0.5f;
+              DrawImage(draw, code, false, {ix, iy}, {ix + icon, iy + icon}, alpha(1.0f));
+              ix += px * 1.35f;
+            }
+          }
+          cx += icons;
+          const ImU32 color = Rgb(cell.color, alpha(1.0f));
+          if (text) {
+            DrawGameText(draw, *text, words, cx, y + (lead + text->atlas->ascent() * 0.72f) * 0.5f,
+                         color);
+          } else {
+            draw->AddText(font, px, {cx, y + (lead - px) * 0.5f}, color, words.c_str());
+          }
+        }
+        y += lead;
+      }
     }
   }
 
@@ -496,6 +671,25 @@ class ReactionsOverlay final : public rex::ui::ImGuiDialog {
       }
     } else {
       draw->AddRect({left, top}, {left + box_w, bottom}, trim, rounding, 0, (grey ? 2.0f : 3.0f) * scale);
+    }
+    // The season's icons on the box's top right corner: target, flames, wrench.
+    if (!grey) {
+      const float badge = 24.0f * scale;
+      float bx = left + box_w - badge * 0.8f;
+      const auto add = [&](const char* code) {
+        DrawImage(draw, code, false, {bx, top - badge * 0.7f}, {bx + badge, top + badge * 0.3f},
+                  alpha(1.0f));
+        bx -= badge * 0.95f;
+      };
+      if (emote.upgraded) {
+        add("1f527");
+      }
+      for (int i = 0; i < emote.heat; ++i) {
+        add("1f525");
+      }
+      if (emote.target) {
+        add("1f3af");
+      }
     }
     DrawImage(draw, CodeOf(emote.emoji_code, emote.emoji), grey, {left + pad, top + (box_h - icon) * 0.5f},
               {left + pad + icon, top + (box_h - icon) * 0.5f + icon}, alpha(1.0f));
@@ -912,6 +1106,52 @@ void DrawDifficultySection() {
       ImGui::Text("x%.2f", car.live_torque);
       ImGui::TableNextColumn();
       ImGui::Text("%u / %u", car.skill_resets, car.torque_resets);
+    }
+    ImGui::EndTable();
+  }
+
+  // The career season's receipt: where each driver's skill and torque come from.
+  const bool season = std::ranges::any_of(
+      shown->cars, [](const DifficultyCar& car) { return car.career.has_value(); });
+  if (!season) {
+    ImGui::TextUnformatted("Career season: not in this race.");
+    return;
+  }
+  ImGui::SeparatorText("Career season, per driver");
+  ImGui::TextUnformatted("base skill x learning x studied you x momentum x form x grudge x garage = "
+                         "season skill; * = held at the cap.");
+  if (ImGui::BeginTable("ai_career_receipt", 13, kFlags)) {
+    for (const char* header : {"Driver", "Base skill", "Learning", "Studied", "Momentum", "Form",
+                               "Grudge", "Garage", "Season skill", "Garage torque", "Aggression",
+                               "Room", "Held"}) {
+      ImGui::TableSetupColumn(header);
+    }
+    ImGui::TableHeadersRow();
+    for (const DifficultyCar& car : shown->cars) {
+      if (!car.career) {
+        continue;
+      }
+      const DriverPlan& plan = *car.career;
+      ImGui::TableNextRow();
+      ImGui::TableNextColumn();
+      ImGui::TextUnformatted(plan.label.c_str());
+      ImGui::TableNextColumn();
+      ImGui::Text("%.2f-%.2f", car.game_skill[0], car.game_skill[1]);
+      for (const float share : {plan.learning, plan.studied, plan.momentum, plan.hot, plan.grudge,
+                                plan.upgrades}) {
+        ImGui::TableNextColumn();
+        ImGui::Text("x%.3f", 1.0f + share);
+      }
+      ImGui::TableNextColumn();
+      ImGui::Text("x%.3f%s", plan.skill, plan.skill_capped ? "*" : "");
+      ImGui::TableNextColumn();
+      ImGui::Text("x%.2f%s", plan.torque, plan.torque_capped ? "*" : "");
+      ImGui::TableNextColumn();
+      ImGui::Text("+%.2f", plan.aggression);
+      ImGui::TableNextColumn();
+      ImGui::Text("-%.1f m", plan.room);
+      ImGui::TableNextColumn();
+      ImGui::Text("skill %.2f, torque x%.2f", car.held_braking, car.live_torque);
     }
     ImGui::EndTable();
   }

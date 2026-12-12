@@ -94,6 +94,29 @@ void DrawSideBar(ImDrawList* draw, ImVec2 center, float radius, float angle, flo
   draw->PathStroke(bar, ImDrawFlags_None, 5.0f * scale);
 }
 
+// The season's marks on a car: a reticle round a target, an orange dot per grudge level above
+// it, and "+n" for a car n upgrade steps ahead.
+void DrawCareerMarks(ImDrawList* draw, ImVec2 at, const Blip& car, float alpha, float scale) {
+  if (car.target) {
+    const float ring = 15.0f * scale;
+    const ImU32 color = Rgba(255, 70, 50, alpha);
+    draw->AddCircle(at, ring, color, 24, 2.0f * scale);
+    for (const auto& [dx, dy] : {std::pair{1.0f, 0.0f}, {-1.0f, 0.0f}, {0.0f, 1.0f}, {0.0f, -1.0f}}) {
+      draw->AddLine({at.x + dx * ring * 0.75f, at.y + dy * ring * 0.75f},
+                    {at.x + dx * ring * 1.3f, at.y + dy * ring * 1.3f}, color, 2.0f * scale);
+    }
+  }
+  for (int i = 0; i < car.heat; ++i) {
+    const float x = at.x + (float(i) - float(car.heat - 1) * 0.5f) * 7.0f * scale;
+    draw->AddCircleFilled({x, at.y - 21.0f * scale}, 3.0f * scale, Rgba(255, 150, 30, alpha), 10);
+  }
+  if (car.upgrades > 0) {
+    const std::string text = std::format("+{}", car.upgrades);
+    draw->AddText(ImGui::GetFont(), 15.0f * scale, {at.x + 13.0f * scale, at.y + 5.0f * scale},
+                  Rgba(140, 196, 255, alpha), text.c_str());
+  }
+}
+
 class RadarOverlay final : public rex::ui::ImGuiDialog {
  public:
   explicit RadarOverlay(rex::ui::ImGuiDrawer* imgui_drawer) : ImGuiDialog(imgui_drawer) {
@@ -146,6 +169,8 @@ class RadarOverlay final : public rex::ui::ImGuiDialog {
       const float car_alpha = a * car.alpha;
       DrawCar(draw, center, metres, car.x, car.y, car.heading_x, car.heading_y,
               CarColor(car.closeness, car_alpha), Rgba(0, 0, 0, car_alpha * 0.6f));
+      DrawCareerMarks(draw, {center.x + car.x * metres, center.y - car.y * metres}, car, car_alpha,
+                      scale);
     }
     DrawCar(draw, center, metres, 0, 0, 0, 1, Rgba(70, 190, 255, a),
             Rgba(255, 255, 255, a * 0.8f));
