@@ -44,7 +44,8 @@ struct SeasonTuning {
   float bounty_floor = 0.5f;    // of the base, at least
   float bounty_most = 10.0f;    // times the base, before a grudge: one first prize
   float bounty_grudge = 0.25f;  // more per level of heat
-  float bounty_sweep = 0.5f;    // on top, for beating every target
+  float bounty_rival = 1.5f;    // times this when the target is a rival
+  float bounty_friend = 0.5f;   // and times this when it is a friend
   float win_share = 0.10f;      // the win bonus, as a share of first prize
   // The caps on everything above together.
   float skill_cap = 1.15f;
@@ -53,7 +54,7 @@ struct SeasonTuning {
 
 constexpr int kMaxHeat = 3;
 constexpr int kMaxMomentum = 3;
-constexpr int kMaxTargets = 3;
+constexpr int kQuickRivals = 3;  // in a Quick Race
 // Championship points by finishing place, 0 from 11th on.
 int PointsFor(int place);
 // "1st", "2nd", "11th".
@@ -82,6 +83,21 @@ struct FieldEntry {
   std::string name;   // the key
   std::string label;  // shown to the player
   int id = 0;
+  bool rival = false, friendly = false;  // the player's, from earlier races
+  int beaten = 0, lost = 0;  // earlier races the player finished ahead of them, and behind
+};
+
+// Races from before the season's log (the drivers' memory of the player).
+struct PastRaces {
+  int races = 0;
+  double behind = 0.5;  // the share of opponents who finished ahead of the player
+};
+
+// Where the player may finish.
+struct FinishEstimate {
+  int place = 0;         // the likeliest; 0: none
+  int low = 0, high = 0;  // the likely range
+  int races = 0;         // past races it rests on
 };
 
 // What the season does to one driver for one race, and what beating them is worth.
@@ -105,11 +121,15 @@ struct DriverPlan {
   float aggression = 0;    // added
   float room = 0;          // metres taken off
   float catch_up = 1;      // the rubber band's boost times this
-  float bounty_times = 1;  // of the base bounty
+  float bounty_strength = 1;  // the base bounty times this for how strong they are,
+  float bounty_grudge = 1;    // this for the grudge
+  float bounty_bond = 1;      // and this for a rival or a friend
+  float bounty_times = 1;     // all three together
   int bounty = 0;          // CR
   bool suggested = false;
   bool target = false;
-  bool friendly = false;  // a Quick Race's friend of the player
+  bool rival = false;     // the player's rival, and friend: from earlier races, or in a Quick
+  bool friendly = false;  // Race by chance
 };
 
 struct RacePlan {
@@ -119,6 +139,7 @@ struct RacePlan {
   int base_bounty = 0, win_bonus = 0;
   int field_level = 0, momentum = 0;
   float field_skill = 0, momentum_skill = 0;
+  FinishEstimate estimate;
   int player_expected = 0, player_grid = 0, player_points = 0, player_garage = 0;
   int player_standing = 0;  // in the championship
   double player_rating = 1500;
@@ -126,11 +147,9 @@ struct RacePlan {
   std::vector<DriverPlan> drivers;  // the field's order
 
   const DriverPlan* Find(std::string_view name) const;
-  int Targets() const;
-  // Picks a driver or drops it; false when there are three already, or for a friend.
-  bool ToggleTarget(size_t driver);
-  // With every target beaten (two or more of them).
-  int SweepBonus(const SeasonTuning& tuning) const;
+  const DriverPlan* Target() const;  // the one opponent to beat
+  // Makes a driver the target, in place of the one before; false when it already is.
+  bool PickTarget(size_t driver);
 };
 
 // How one car finished, in finishing order.
@@ -153,13 +172,15 @@ struct BountyResult {
   bool hit = false;
   int credits = 0;  // paid, 0 for a miss
   int place = 0;
+  bool rival = false, friendly = false;
+  float bond_times = 1;  // what that did to the bounty
 };
 struct RaceOutcome {
   int place = 0, cars = 0, expected = 0;
   int points = 0;
   int standing_before = 0, standing_after = 0;
-  std::vector<BountyResult> bounties;
-  int sweep = 0, win_bonus = 0;
+  std::vector<BountyResult> bounties;  // the target's
+  int win_bonus = 0;
   int credits = 0;  // everything together
   std::vector<SeasonChange> changes;
   struct Row {
@@ -207,9 +228,12 @@ class Season {
   std::string Serialize() const;
   bool readable() const { return version <= kVersion; }
 
-  // The next race: what every driver gets, with three suggested targets picked.
+  // The next race: what every driver gets, with a suggested target picked.
   RacePlan Plan(const std::vector<FieldEntry>& field, const SeasonTuning& tuning, int event,
-                int race, int laps, int prize) const;
+                int race, int laps, int prize, const PastRaces& past = {}) const;
+  // Where the player may finish against `field`: the share of opponents ahead of them in past
+  // races (the latest count most), the ratings, and the races against each of these drivers.
+  FinishEstimate Estimate(const std::vector<FieldEntry>& field, const PastRaces& past = {}) const;
   // The start order, the front first: `order` is the game's, "" the player. The fewest points
   // start first; drivers with none keep the game's order.
   std::vector<std::string> GridOrder(const std::vector<std::string>& order) const;
@@ -237,10 +261,11 @@ class Season {
   const SeasonDriver* Find(std::string_view name) const;
 };
 
-// A Quick Race: three drivers at random are the rivals to beat and one more is the player's friend
-// (a small field has fewer rivals). Nobody's driving changes but by those roles.
+// A Quick Race: three drivers at random are the player's rivals and one more is their friend (a
+// small field has fewer rivals); the target is one of the rivals until the player picks. Nobody's
+// driving changes but by those roles.
 RacePlan QuickPlan(const std::vector<FieldEntry>& field, int laps, std::mt19937& random);
-// Its result: the place and which rivals were beaten; no points and no credits.
+// Its result: the place and whether the target was beaten; no points and no credits.
 RaceOutcome QuickFinish(const RacePlan& plan, const std::vector<FinishEntry>& order);
 
 // What a level of heat does, as the cards list it.

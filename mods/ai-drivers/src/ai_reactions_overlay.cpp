@@ -392,12 +392,12 @@ class ReactionsOverlay final : public rex::ui::ImGuiDialog {
         continue;
       }
       if (emote.rival_marker) {
-        // A rival of the player's: a dark badge with a dagger, ringed in the car's colour and
-        // white, high over the car.
+        // A rival of the player's: a dark badge with a dagger, ringed in red and white, high over
+        // the car.
         const float r = std::max(9.0f, size * 0.22f);
         const float cy = std::max(y - size * 0.95f, r + 4.0f);
         draw->AddCircleFilled({x, cy}, r, IM_COL32(15, 15, 18, alpha(0.85f)), 24);
-        draw->AddCircle({x, cy}, r, Rgb(emote.color ? emote.color : 0xD72D32u, alpha(1.0f)), 24, 3.0f);
+        draw->AddCircle({x, cy}, r, IM_COL32(255, 70, 50, alpha(1.0f)), 24, 3.0f);
         draw->AddCircle({x, cy}, r + 2.0f, IM_COL32(255, 255, 255, alpha(0.9f)), 24, 1.5f);
         const float icon = r * 0.72f;
         DrawImage(draw, emote.emoji_code, false, {x - icon, cy - icon}, {x + icon, cy + icon},
@@ -470,8 +470,8 @@ class ReactionsOverlay final : public rex::ui::ImGuiDialog {
       taken.push_back({spot.x, spot.y, spot.x + w, spot.y + h});
       const int alpha = int(255.0f * emote.alpha);
       const ImU32 color = emote.friend_marker  ? IM_COL32(150, 240, 170, alpha)
-                          : emote.rival_marker ? IM_COL32(255, 255, 255, alpha)
-                                               : IM_COL32(255, 150, 130, alpha);
+                          : emote.rival_marker ? IM_COL32(255, 140, 120, alpha)
+                                               : IM_COL32(250, 200, 30, alpha);
       draw->AddRectFilled(spot, {spot.x + w, spot.y + h}, IM_COL32(10, 12, 16, alpha * 3 / 4), pad);
       if (text) {
         DrawGameText(draw, *text, emote.name, spot.x + pad,
@@ -486,7 +486,7 @@ class ReactionsOverlay final : public rex::ui::ImGuiDialog {
   void DrawCareerIcons(ImDrawList* draw, const FloatingEmote& emote, float x, float y, float r,
                        int alpha) {
     if (emote.target) {
-      const ImU32 color = IM_COL32(255, 70, 50, alpha);
+      const ImU32 color = IM_COL32(250, 200, 30, alpha);
       const float ring = r * 1.45f;
       draw->AddCircle({x, y}, ring, IM_COL32(0, 0, 0, alpha / 2), 28, r * 0.42f);
       draw->AddCircle({x, y}, ring, color, 28, r * 0.22f);
@@ -611,6 +611,12 @@ class ReactionsOverlay final : public rex::ui::ImGuiDialog {
         const bool more = i + 1 < lines.size() && lines[i + 1].row == line.row;
         const float lead = s.lead * scale * (more ? 0.92f : 1.0f);
         Text* const text = TextFor(s.face, px);
+        if (line.row->tint) {
+          draw->AddRectFilled({left - pad * 0.5f, y}, {left + inner + pad * 0.5f, y + lead},
+                              Rgb(line.row->tint, alpha(0.16f)), 4.0f * scale);
+          draw->AddRectFilled({left - pad * 0.5f, y}, {left - pad * 0.5f + 4.0f * scale, y + lead},
+                              Rgb(line.row->tint, alpha(1.0f)));
+        }
         if (line.row->selected) {
           draw->AddRectFilled({left - pad * 0.5f, y}, {left + inner + pad * 0.5f, y + lead},
                               IM_COL32(250, 200, 30, alpha(0.22f)), 4.0f * scale);
@@ -626,6 +632,13 @@ class ReactionsOverlay final : public rex::ui::ImGuiDialog {
           if (cell.right) {
             cx -= measure(text, px, words) + icons;
           }
+          if (cell.pill) {
+            const float edge = px * 0.3f;
+            draw->AddRectFilled({cx, y + lead * 0.08f},
+                                {cx + icons + measure(text, px, words) + 2 * edge, y + lead * 0.92f},
+                                Rgb(cell.color, alpha(1.0f)), 5.0f * scale);
+            cx += edge;
+          }
           if (line.first) {
             float ix = cx;
             for (const std::string& code : cell.icons) {
@@ -635,7 +648,7 @@ class ReactionsOverlay final : public rex::ui::ImGuiDialog {
             }
           }
           cx += icons;
-          const ImU32 color = Rgb(cell.color, alpha(1.0f));
+          const ImU32 color = Rgb(cell.pill ? 0x0A0C10 : cell.color, alpha(1.0f));
           if (text) {
             DrawGameText(draw, *text, words, cx, y + (lead + text->atlas->ascent() * 0.72f) * 0.5f,
                          color);

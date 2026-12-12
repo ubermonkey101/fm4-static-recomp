@@ -68,19 +68,89 @@ TEST_CASE("A new season is neutral, with the player expected mid-field", "[ai_se
   REQUIRE(*places.rbegin() == 8);
 }
 
-TEST_CASE("Three targets are suggested and can be swapped", "[ai_season]") {
+TEST_CASE("One target is suggested, and picking another moves it", "[ai_season]") {
   const Season season;
   RacePlan plan = Plan(season);
-  REQUIRE(plan.Targets() == 3);
-  // One level (P3), one ahead (P1), one behind (P6), for a player expected P4.
-  REQUIRE(plan.drivers[0].target);
-  REQUIRE(plan.drivers[2].target);
-  REQUIRE(plan.drivers[4].target);
-  REQUIRE_FALSE(plan.ToggleTarget(1));  // three already
-  REQUIRE(plan.ToggleTarget(0));
-  REQUIRE(plan.ToggleTarget(1));
-  REQUIRE(plan.Targets() == 3);
-  REQUIRE_FALSE(plan.ToggleTarget(99));
+  const auto targets = [&] { return std::ranges::count_if(plan.drivers, &DriverPlan::target); };
+  REQUIRE(targets() == 1);
+  REQUIRE(plan.Target()->name == "J.Evans");  // P3, for a player expected P4
+  REQUIRE(plan.PickTarget(0));
+  REQUIRE(plan.Target()->name == "M.Rossi");
+  REQUIRE(targets() == 1);
+  REQUIRE_FALSE(plan.PickTarget(0));  // always one
+  REQUIRE_FALSE(plan.PickTarget(99));
+  REQUIRE(targets() == 1);
+}
+
+TEST_CASE("A rival pays more and a friend less", "[ai_season]") {
+  Season season;
+  const SeasonTuning tuning;
+  std::vector<FieldEntry> field = kField;
+  field[1].rival = true;     // P2
+  field[2].friendly = true;  // P3
+  RacePlan plan = season.Plan(field, tuning, 72, 2930, 3, 4900);
+  REQUIRE(plan.drivers[1].rival);
+  REQUIRE(Near(plan.drivers[1].bounty_bond, 1.5));
+  REQUIRE(Near(plan.drivers[1].bounty_times, 3.0));  // x2 for two places, x1.5
+  REQUIRE(plan.drivers[1].bounty == 1470);
+  REQUIRE(Near(plan.drivers[2].bounty_bond, 0.5));
+  REQUIRE(std::abs(plan.drivers[2].bounty - Plan(season).drivers[2].bounty / 2) <= 10);
+  REQUIRE(Near(plan.drivers[3].bounty_bond, 1.0));
+  // The rival is suggested, not the friend one place ahead.
+  REQUIRE(plan.Target()->name == "P.Muller");
+  Season won = season;
+  const RaceOutcome outcome = won.Finish(plan, Order(1), tuning);
+  REQUIRE(outcome.bounties.size() == 1);
+  REQUIRE(outcome.bounties[0].rival);
+  REQUIRE(outcome.bounties[0].credits == 1470);
+  // A friend can be the target too.
+  REQUIRE(plan.PickTarget(2));
+  won = season;
+  REQUIRE(won.Finish(plan, Order(1), tuning).bounties[0].friendly);
+}
+
+TEST_CASE("The estimated finish follows past races", "[ai_season]") {
+  const Season season;
+  const SeasonTuning tuning;
+  const FinishEstimate fresh = season.Estimate(kField);
+  REQUIRE(fresh.races == 0);
+  REQUIRE(fresh.place == 4);
+  REQUIRE(fresh.low < 4);
+  REQUIRE(fresh.high > 5);
+  // Races from before the season: the drivers' memory.
+  REQUIRE(season.Estimate(kField, {10, 0.1}).place <= 2);
+  REQUIRE(season.Estimate(kField, {10, 0.9}).place >= 7);
+  // Who usually beats the player counts, whatever the rest did.
+  std::vector<FieldEntry> field = kField;
+  for (FieldEntry& entry : field) {
+    entry.lost = 6;
+  }
+  REQUIRE(season.Estimate(field).place >= 6);
+  Season winner = season, last = season;
+  for (int i = 0; i < 8; ++i) {
+    winner.Finish(Plan(winner), Order(1), tuning);
+    last.Finish(Plan(last), Order(8), tuning);
+  }
+  const FinishEstimate first = winner.Estimate(kField);
+  REQUIRE(first.races == 8);
+  REQUIRE(first.place == 1);
+  REQUIRE(first.high - first.low < fresh.high - fresh.low);
+  REQUIRE(last.Estimate(kField).place == 8);
+  // Always inside the field, the range round the place.
+  for (int place = 1; place <= 8; ++place) {
+    Season steady = season;
+    for (int i = 0; i < 6; ++i) {
+      steady.Finish(Plan(steady), Order(place), tuning);
+    }
+    const FinishEstimate e = steady.Estimate(kField);
+    INFO("finished " << place << ", estimated " << e.place);
+    REQUIRE(e.low >= 1);
+    REQUIRE(e.low <= e.place);
+    REQUIRE(e.place <= e.high);
+    REQUIRE(e.high <= 8);
+    REQUIRE(std::abs(e.place - place) <= 1);
+  }
+  REQUIRE(season.Estimate({}).place == 1);
 }
 
 TEST_CASE("A bounty doubles for every two places ahead, and has a floor", "[ai_season]") {
@@ -101,6 +171,7 @@ TEST_CASE("A bounty doubles for every two places ahead, and has a floor", "[ai_s
     season.drivers[field.back().name].rating = 1900 - 10 * i;
   }
   season.player.rating = 1000;
+  season.races = 1;
   plan = season.Plan(field, tuning, 605, 2797, 2, 5000);
   REQUIRE(Near(plan.drivers[0].bounty_times, 10.0));
   REQUIRE(plan.drivers[0].bounty == 5000);
@@ -112,19 +183,19 @@ TEST_CASE("A Quick Race has three rivals and a friend at random, and pays nothin
   for (int race = 0; race < 200; ++race) {
     RacePlan plan = QuickPlan(kField, 3, random);
     REQUIRE(plan.quick);
-    REQUIRE(plan.Targets() == 3);
+    REQUIRE(std::ranges::count_if(plan.drivers, &DriverPlan::target) == 1);
+    REQUIRE(plan.Target()->rival);
+    REQUIRE(std::ranges::count_if(plan.drivers, &DriverPlan::rival) == 3);
     REQUIRE(std::ranges::count_if(plan.drivers, &DriverPlan::friendly) == 1);
-    for (size_t i = 0; i < plan.drivers.size(); ++i) {
-      const DriverPlan& d = plan.drivers[i];
-      REQUIRE_FALSE((d.target && d.friendly));
+    for (const DriverPlan& d : plan.drivers) {
+      REQUIRE_FALSE((d.rival && d.friendly));
       REQUIRE(d.skill == 1.0f);
       REQUIRE(d.torque == 1.0f);
-      if (d.target) {
+      if (d.rival) {
         rivals.insert(d.name);
       }
       if (d.friendly) {
         friends.insert(d.name);
-        REQUIRE_FALSE(plan.ToggleTarget(i));
       }
     }
   }
@@ -135,8 +206,9 @@ TEST_CASE("A Quick Race has three rivals and a friend at random, and pays nothin
   const auto small_field = [&](size_t n) {
     return QuickPlan({kField.begin(), kField.begin() + long(n)}, 3, random);
   };
-  REQUIRE(small_field(3).Targets() == 2);
-  REQUIRE(small_field(1).Targets() == 1);
+  const RacePlan three = small_field(3), one = small_field(1);
+  REQUIRE(std::ranges::count_if(three.drivers, &DriverPlan::rival) == 2);
+  REQUIRE(one.Target()->rival);
   REQUIRE(std::ranges::count_if(small_field(1).drivers, &DriverPlan::friendly) == 0);
   REQUIRE(small_field(0).drivers.empty());
 
@@ -144,7 +216,7 @@ TEST_CASE("A Quick Race has three rivals and a friend at random, and pays nothin
   const RaceOutcome won = QuickFinish(plan, Order(1));
   REQUIRE(won.place == 1);
   REQUIRE(won.credits == 0);
-  REQUIRE(won.bounties.size() == 3);
+  REQUIRE(won.bounties.size() == 1);
   for (const BountyResult& rival : won.bounties) {
     REQUIRE(rival.hit);
     REQUIRE(rival.credits == 0);
@@ -154,7 +226,7 @@ TEST_CASE("A Quick Race has three rivals and a friend at random, and pays nothin
   }
 }
 
-TEST_CASE("Beating every target pays a sweep, and a win its bonus", "[ai_season]") {
+TEST_CASE("Beating the target pays its bounty, and a win its bonus", "[ai_season]") {
   Season season;
   const SeasonTuning tuning;
   const RacePlan plan = Plan(season);
@@ -165,16 +237,15 @@ TEST_CASE("Beating every target pays a sweep, and a win its bonus", "[ai_season]
     REQUIRE(bounty.hit);
     bounties += bounty.credits;
   }
-  REQUIRE(first.sweep == plan.SweepBonus(tuning));
-  REQUIRE(std::abs(first.sweep - bounties / 2) <= 10);
+  REQUIRE(bounties == plan.Target()->bounty);
   REQUIRE(first.win_bonus == 490);
-  REQUIRE(first.credits == bounties + first.sweep + first.win_bonus);
+  REQUIRE(first.credits == bounties + first.win_bonus);
   REQUIRE(won.bounty_bank == first.credits);
 
   Season lost = season;
   const RaceOutcome last = lost.Finish(plan, Order(8), tuning);
   REQUIRE(last.credits == 0);
-  REQUIRE(last.bounties.size() == 3);
+  REQUIRE(last.bounties.size() == 1);
   REQUIRE_FALSE(last.bounties[0].hit);
 }
 
@@ -189,7 +260,10 @@ TEST_CASE("Ratings follow the finish and stay balanced", "[ai_season]") {
     sum += driver.rating;
   }
   REQUIRE(Near(sum, 8 * 1500.0));
-  // A player rated above everyone is expected to win.
+  // A player who keeps winning is expected to win.
+  REQUIRE(Plan(season).player_expected == 2);
+  season.Finish(Plan(season), Order(1), {});
+  season.Finish(Plan(season), Order(1), {});
   REQUIRE(Plan(season).player_expected == 1);
 }
 
@@ -271,7 +345,7 @@ TEST_CASE("Momentum moves two places from the expected finish, else settles", "[
   REQUIRE(season.momentum == 1);
   REQUIRE(Change(outcome, "momentum.up"));
   REQUIRE(Near(Plan(season).momentum_skill, 0.015));
-  outcome = season.Finish(Plan(season), Order(1), tuning);  // expected P1 now
+  outcome = season.Finish(Plan(season), Order(1), tuning);  // expected P2 now
   REQUIRE(season.momentum == 0);
   REQUIRE(Change(outcome, "momentum.settle"));
   for (int i = 0; i < 2; ++i) {
@@ -403,12 +477,13 @@ TEST_CASE("The career lines read cleanly and cover every situation", "[ai_season
   for (const char* situation :
        {"briefing.first", "briefing.hot", "briefing.cold", "briefing.even", "briefing.feud",
         "grid.back", "grid.front", "grid.middle", "target.ahead", "target.level", "target.behind",
-        "target.feud", "start.hot", "start.cold", "start.even", "result.win", "result.podium",
-        "result.good", "result.expected", "result.poor", "bounty.sweep", "bounty.some",
+        "target.feud", "target.rival", "target.friend", "odds.unknown", "odds.win", "odds.podium",
+        "odds.middle", "odds.back", "start.hot", "start.cold", "start.even", "result.win", "result.podium",
+        "result.good", "result.expected", "result.poor", "bounty.hit", "bounty.rival", "bounty.friend",
         "bounty.none", "grudge.up", "grudge.down", "grudge.fade", "studied", "field.up",
         "momentum.up", "momentum.down", "momentum.settle", "garage.up", "garage.ahead",
         "standings.lead", "standings.chase", "quick.briefing", "quick.friend", "quick.rival",
-        "quick.other", "quick.sweep", "quick.some", "quick.none",
+        "quick.other", "quick.hit", "quick.none",
         "bond.rivalover", "bond.friendover"}) {
     INFO(situation);
     const auto* lines = book.Find(situation, Voice::kAny);

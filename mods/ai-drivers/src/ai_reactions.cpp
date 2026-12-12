@@ -1024,12 +1024,15 @@ void RestoreDrivers(uint8_t* base, const GuestCall& call) {
 std::filesystem::path g_memory_path;  // set at start-up
 bool g_memory_loaded = false;
 Paddock g_paddock;
+std::mutex g_past_mutex;  // the first load, and g_past
+Paddock g_past;           // g_paddock as of the load or the last race recorded
 Reputation g_reputation;
 ReputationMeter g_meter;  // under g_feed_mutex
 double g_reputation_saved_at = 0;  // g_clock
 bool g_reputation_unsaved = false;
 
 void LoadMemory() {
+  const std::lock_guard lock(g_past_mutex);
   if (g_memory_loaded) {
     return;
   }
@@ -1046,6 +1049,7 @@ void LoadMemory() {
   std::stringstream text;
   text << file.rdbuf();
   g_paddock = Paddock::Parse(text.str());
+  g_past = g_paddock;
   g_reputation.set_score(g_paddock.reputation);
   size_t rivals = 0;
   for (const auto& [name, record] : g_paddock.drivers) {
@@ -1128,7 +1132,7 @@ void TakePlan(size_t car) {
     return;
   }
   const DriverPlan& plan = *g_race.career[car];
-  if (plan.target && g_race.rivals.Add(int(car))) {
+  if (plan.rival && g_race.rivals.Add(int(car))) {
     g_race.director.SetRaceRival(car, true);
     REXLOG_INFO("AI rivals: #{} {} is a rival from the Quick Race briefing", car, plan.label);
   } else if (plan.friendly && g_race.friends.Add(int(car))) {
@@ -1218,6 +1222,10 @@ void RecordRace(bool finished) {
                          g_race.contest[i] + wrongs, tone, chance, g_race.friend_lost[i] != 0});
     }
     TellBonds(g_paddock.Record(results, finished, g_race.bond_rng));
+    {
+      const std::lock_guard lock(g_past_mutex);
+      g_past = g_paddock;
+    }
     REXLOG_INFO("AI reactions: race recorded for {} drivers after {:.0f} s (player P{}{}); {} rivals "
                 "and {} friends, {} races since the last new one (due after {})",
                 results.size(), driven, g_race.order.Position(0),
@@ -1686,7 +1694,7 @@ void UpdateFloating() {
           floating.push_back(std::move(mark));
         }
       }
-      // The season's bounty targets, marked all race (on the mark above when there is one).
+      // The briefing's target, marked all race (on the mark above when there is one).
       for (size_t car = 1; car < g_race.career.size(); ++car) {
         if (!g_race.racing || !g_race.career[car] || !g_race.career[car]->target || g_race.rivals.Is(int(car)) ||
             g_race.friends.Is(int(car))) {
@@ -2941,6 +2949,12 @@ std::string PlayerName(const uint8_t* base, uint32_t player) {
     return {};
   }
   return DriverName(RawPlayerName(base, player));
+}
+
+Paddock PastMemory() {
+  LoadMemory();
+  const std::lock_guard lock(g_past_mutex);
+  return g_past;
 }
 
 bool QuickRaceNext() { return g_race_laps.load(std::memory_order_relaxed) > 0; }

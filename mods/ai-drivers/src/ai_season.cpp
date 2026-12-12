@@ -179,28 +179,19 @@ const DriverPlan* RacePlan::Find(std::string_view name) const {
   return it == drivers.end() ? nullptr : &*it;
 }
 
-int RacePlan::Targets() const { return int(std::ranges::count_if(drivers, &DriverPlan::target)); }
-
-bool RacePlan::ToggleTarget(size_t driver) {
-  if (driver >= drivers.size() || drivers[driver].friendly) {
-    return false;
-  }
-  if (!drivers[driver].target && Targets() >= kMaxTargets) {
-    return false;
-  }
-  drivers[driver].target = !drivers[driver].target;
-  return true;
+const DriverPlan* RacePlan::Target() const {
+  const auto it = std::ranges::find(drivers, true, &DriverPlan::target);
+  return it == drivers.end() ? nullptr : &*it;
 }
 
-int RacePlan::SweepBonus(const SeasonTuning& tuning) const {
-  if (Targets() < 2) {
-    return 0;
+bool RacePlan::PickTarget(size_t driver) {
+  if (driver >= drivers.size() || drivers[driver].target) {
+    return false;
   }
-  int total = 0;
-  for (const DriverPlan& driver : drivers) {
-    total += driver.target ? driver.bounty : 0;
+  for (size_t i = 0; i < drivers.size(); ++i) {
+    drivers[i].target = i == driver;
   }
-  return RoundCredits(total * double(tuning.bounty_sweep));
+  return true;
 }
 
 RacePlan QuickPlan(const std::vector<FieldEntry>& field, int laps, std::mt19937& random) {
@@ -223,8 +214,11 @@ RacePlan QuickPlan(const std::vector<FieldEntry>& field, int laps, std::mt19937&
     plan.drivers[drawn.back()].friendly = true;
     drawn.pop_back();
   }
-  for (size_t i = 0; i < drawn.size() && i < size_t(kMaxTargets); ++i) {
-    plan.drivers[drawn[i]].suggested = plan.drivers[drawn[i]].target = true;
+  for (size_t i = 0; i < drawn.size() && i < size_t(kQuickRivals); ++i) {
+    plan.drivers[drawn[i]].rival = true;
+  }
+  if (!drawn.empty()) {
+    plan.drivers[drawn.front()].suggested = plan.drivers[drawn.front()].target = true;
   }
   return plan;
 }
@@ -236,10 +230,11 @@ RaceOutcome QuickFinish(const RacePlan& plan, const std::vector<FinishEntry>& or
     return int(std::ranges::find(order, name, &FinishEntry::name) - order.begin()) + 1;
   };
   out.place = place("");
+  out.expected = plan.player_expected;
   for (const DriverPlan& d : plan.drivers) {
     if (d.target) {
       const int at = place(d.name);
-      out.bounties.push_back({d.name, d.label, out.place < at, 0, at});
+      out.bounties.push_back({d.name, d.label, out.place < at, 0, at, d.rival, d.friendly});
     }
   }
   return out;
@@ -250,8 +245,76 @@ const SeasonDriver* Season::Find(std::string_view name) const {
   return it == drivers.end() ? nullptr : &it->second;
 }
 
+FinishEstimate Season::Estimate(const std::vector<FieldEntry>& field, const PastRaces& past) const {
+  // The share of opponents who finish ahead of the player, whoever they are: half a race of
+  // "the middle" to start with, the season's log, and the races from before it.
+  double weight = 0.5, share = 0.25, recent = 1.0;
+  std::map<std::string, std::pair<int, int>, std::less<>> met;  // the log's: beaten, lost to
+  for (auto race = log.rbegin(); race != log.rend(); ++race) {
+    const auto player_at = std::ranges::find(race->finish, "");
+    if (player_at == race->finish.end() || race->finish.size() < 2) {
+      continue;
+    }
+    share += recent * double(player_at - race->finish.begin()) / double(race->finish.size() - 1);
+    weight += recent;
+    recent *= 0.85;
+    for (auto car = race->finish.begin(); car != race->finish.end(); ++car) {
+      if (car != player_at) {
+        ++(car > player_at ? met[*car].first : met[*car].second);
+      }
+    }
+  }
+  if (const int older = past.races - races; older > 0) {
+    const double counts = 0.5 * std::min(older, 4);
+    share += counts * std::clamp(past.behind, 0.0, 1.0);
+    weight += counts;
+  }
+  const double behind = std::clamp(share / weight, 0.02, 0.98);
+  double usual = 1500;  // the drivers' average rating
+  if (!drivers.empty()) {
+    usual = 0;
+    for (const auto& [name, driver] : drivers) {
+      usual += driver.rating / double(drivers.size());
+    }
+  }
+  const double by_place = std::log(behind / (1 - behind));
+  const double per_point = std::log(10.0) / 400.0;
+  double place = 1, variance = 0;
+  for (const FieldEntry& entry : field) {
+    const SeasonDriver* driver = Find(entry.name);
+    const double rating = driver ? driver->rating : 1500.0;
+    // As likely as by results and as likely as by ratings, half each once there are ratings.
+    double odds = by_place + (rating - usual) * per_point;
+    if (races > 0) {
+      odds = 0.5 * (odds + (rating - player.rating) * per_point);
+    }
+    double beaten = entry.beaten, lost = entry.lost;
+    if (const auto it = met.find(entry.name);
+        it != met.end() && it->second.first + it->second.second > beaten + lost) {
+      beaten = it->second.first;
+      lost = it->second.second;
+    }
+    if (const double meetings = beaten + lost; meetings > 8) {
+      beaten *= 8 / meetings;
+      lost *= 8 / meetings;
+    }
+    const double ahead = (2 / (1 + std::exp(-odds)) + lost) / (2 + beaten + lost);
+    place += ahead;
+    variance += ahead * (1 - ahead);
+  }
+  const int cars = int(field.size()) + 1;
+  FinishEstimate out;
+  out.races = std::max(races, past.races);
+  // Half places go to the better one.
+  out.place = std::clamp(int(std::ceil(place - 0.5)), 1, cars);
+  const double reach = 0.8 * std::sqrt(variance) * (1 + 1 / std::sqrt(1.0 + out.races));
+  out.low = std::clamp(int(std::lround(place - reach)), 1, out.place);
+  out.high = std::clamp(int(std::lround(place + reach)), out.place, cars);
+  return out;
+}
+
 RacePlan Season::Plan(const std::vector<FieldEntry>& field, const SeasonTuning& t, int event,
-                      int race, int laps, int prize) const {
+                      int race, int laps, int prize, const PastRaces& past) const {
   RacePlan plan;
   plan.event = event;
   plan.race = race;
@@ -270,7 +333,8 @@ RacePlan Season::Plan(const std::vector<FieldEntry>& field, const SeasonTuning& 
   plan.player_standing = StandingOf("");
   plan.cars = int(field.size()) + 1;
 
-  // Expected places: by rating, equals in the game's order, the player in the middle of theirs.
+  // Expected places: the player's from their past races, the others round it by rating, equals
+  // in the game's order.
   std::vector<size_t> by_rating(field.size());
   std::iota(by_rating.begin(), by_rating.end(), size_t(0));
   const auto rating = [&](size_t i) {
@@ -278,13 +342,8 @@ RacePlan Season::Plan(const std::vector<FieldEntry>& field, const SeasonTuning& 
     return driver ? driver->rating : 1500.0;
   };
   std::ranges::stable_sort(by_rating, [&](size_t a, size_t b) { return rating(a) > rating(b); });
-  int above = 0, equal = 0;
-  for (size_t i = 0; i < field.size(); ++i) {
-    const double difference = rating(i) - player.rating;
-    above += difference > 0.005;
-    equal += std::fabs(difference) <= 0.005;
-  }
-  plan.player_expected = above + equal / 2 + 1;
+  plan.estimate = Estimate(field, past);
+  plan.player_expected = plan.estimate.place;
 
   for (size_t i = 0; i < field.size(); ++i) {
     static const SeasonDriver kNew;
@@ -294,6 +353,8 @@ RacePlan Season::Plan(const std::vector<FieldEntry>& field, const SeasonTuning& 
     d.name = field[i].name;
     d.label = field[i].label.empty() ? field[i].name : field[i].label;
     d.id = field[i].id;
+    d.rival = field[i].rival;
+    d.friendly = field[i].friendly && !field[i].rival;
     d.rating = driver.rating;
     d.points = driver.points;
     d.form = driver.form;
@@ -323,31 +384,29 @@ RacePlan Season::Plan(const std::vector<FieldEntry>& field, const SeasonTuning& 
     const double ahead = plan.player_expected - d.expected;  // places they should finish ahead
     // A 12-car field has gaps of 11 places: 45 times the base without the limit.
     const double gap = std::min(std::exp2(ahead / 2.0), double(t.bounty_most));
-    d.bounty_times = float(std::max(double(t.bounty_floor), gap) *
-                           (1.0 + double(t.bounty_grudge) * d.heat));
+    d.bounty_strength = float(std::max(double(t.bounty_floor), gap));
+    d.bounty_grudge = 1 + t.bounty_grudge * float(d.heat);
+    d.bounty_bond = d.rival ? t.bounty_rival : d.friendly ? t.bounty_friend : 1.0f;
+    d.bounty_times = d.bounty_strength * d.bounty_grudge * d.bounty_bond;
     d.bounty = RoundCredits(plan.base_bounty * double(d.bounty_times));
     plan.drivers.push_back(std::move(d));
   }
 
-  // Three targets: one expected level with the player, one ahead, one behind. A grudge breaks
-  // the tie between two as close.
-  const auto suggest = [&](int wanted) {
-    DriverPlan* best = nullptr;
-    double best_distance = 0;
-    for (DriverPlan& d : plan.drivers) {
-      const double distance = std::abs(d.expected - wanted) - 0.3 * d.heat;
-      if (!d.suggested && (!best || distance < best_distance)) {
-        best = &d;
-        best_distance = distance;
-      }
+  // The target: expected one place ahead of the player. A rival or a grudge breaks the tie between
+  // two about as close; a friend is the last choice.
+  DriverPlan* best = nullptr;
+  double best_distance = 0;
+  for (DriverPlan& d : plan.drivers) {
+    const double distance = std::abs(d.expected - (plan.player_expected - 1)) - 0.3 * d.heat -
+                            (d.rival ? 1.5 : 0.0) + (d.friendly ? 100.0 : 0.0);
+    if (!best || distance < best_distance) {
+      best = &d;
+      best_distance = distance;
     }
-    if (best) {
-      best->suggested = best->target = true;
-    }
-  };
-  suggest(plan.player_expected - 1);
-  suggest(plan.player_expected - 3);
-  suggest(plan.player_expected + 2);
+  }
+  if (best) {
+    best->suggested = best->target = true;
+  }
   return plan;
 }
 
@@ -427,23 +486,18 @@ RaceOutcome Season::Finish(const RacePlan& plan, const std::vector<FinishEntry>&
                           PointsFor(places[entry.name])});
   }
 
-  // Bounties, at the values the briefing showed.
-  bool all = plan.Targets() >= 2;
+  // The bounty, at the value the briefing showed.
   for (const DriverPlan& d : plan.drivers) {
     if (!d.target) {
       continue;
     }
     const auto at = places.find(d.name);
-    BountyResult bounty{d.name, d.label, false, 0, at == places.end() ? 0 : at->second};
+    BountyResult bounty{d.name, d.label, false, 0, at == places.end() ? 0 : at->second,
+                        d.rival, d.friendly, d.bounty_bond};
     bounty.hit = at != places.end() && out.place < at->second;
     bounty.credits = bounty.hit ? d.bounty : 0;
-    all = all && bounty.hit;
     out.credits += bounty.credits;
     out.bounties.push_back(std::move(bounty));
-  }
-  if (all) {
-    out.sweep = plan.SweepBonus(t);
-    out.credits += out.sweep;
   }
   if (out.place == 1) {
     out.win_bonus = plan.win_bonus;

@@ -1,7 +1,8 @@
 # What the paddock says about the career season (the AI drivers mod, src/ai_career.cpp). The
 # cards show one of these first, then the plain list of what changed.
 #
-# The format is ai-lines.txt's: [situation voice], then an emoji's code point and the words.
+# The format is ai-lines.txt's: [situation voice], then an emoji's code point and the words. The
+# cards show the words only: an emoji on a card means a rival or a friend.
 #   {name}: the driver. {n}: the number the situation is about. Voices other than "any" come up
 #   when the driver named is of that temperament.
 
@@ -80,6 +81,37 @@
 1f525 You and {name} again. The stands are already picking sides.
 1f4a2 {name} told the press this is personal. The sponsors loved it.
 
+[target.rival any]
+1f5e1 {name} wants this one more than the trophy. Beat your rival and the purse is bigger.
+1f94a The crowd came for you against {name}. The sponsors put extra on it.
+1f4a2 {name} has your name on the garage wall. Cross theirs off first.
+[target.friend any]
+1f91d {name} will probably wave you by. Nobody pays much for that.
+1f44c Racing a friend for money. The sponsors aren't impressed, but they'll pay something.
+1f91d You and {name} will laugh about it tonight. It's a small purse either way.
+
+# Where the player may finish, from past races.
+[odds.unknown any]
+1f4cb The bookmakers have never heard of you. They wrote down the middle and shrugged.
+1f4cb No history, no odds. Give them something to write about.
+1f3b2 Nobody knows what you can do yet. The board just has a question mark.
+[odds.win any]
+1f947 The bookmakers have stopped taking money on you. You're the favorite.
+1f3c6 They've already put your name on the trophy box in pencil.
+1f451 On paper, this one is yours to lose.
+[odds.podium any]
+1f37f The bookmakers have you on the podium. They'd like a word if you aren't.
+1f929 The smart money says you go home with a trophy of some size.
+1f4c8 The odds board has you near the front, and people are nodding.
+[odds.middle any]
+1f4fb The odds board puts you in the pack. A good day could change that.
+1f697 The bookmakers see you having a busy race in the middle.
+2696 Nobody is betting the house on you, or against you.
+[odds.back any]
+1f422 The bookmakers have you toward the back. Long odds pay well.
+1f327 The odds board isn't kind today. Boards have been wrong before.
+1f4c9 Your name is low on the board. That's a nice place to surprise people from.
+
 # ===== The start banner =========================================================================
 
 [start.hot any]
@@ -118,16 +150,20 @@
 1f62c That one won't make the highlights.
 1f327 They expected more from you. So did you.
 
-[bounty.sweep any]
-1f4b8 Every name on your list, crossed off. The sponsors are paying up.
-1f3af You called your shots and made them all.
-1f9fe They're counting out the purse now. All of it.
-[bounty.some any]
-1f3af You got some of them. The envelope is lighter than it could have been.
-1f9fe One sponsor pays, another keeps the checkbook shut.
-1f44c Not a clean sweep, but it pays for tires.
+[bounty.hit any]
+1f3af You called your shot on {name} and made it.
+1f4b8 {name} crossed the line behind you. The sponsor is counting out the purse.
+1f9fe One name on the list, crossed off. The purse is yours.
+[bounty.rival any]
+1f5e1 You beat {name}, of all people. The sponsors paid extra to watch that.
+1f525 {name} can't look at the timing screen. The rivalry purse is yours.
+1f4b8 The whole paddock wanted to see who'd win that one. It paid like it.
+[bounty.friend any]
+1f91d {name} shook your hand and meant it. The purse is small, the friendship isn't.
+1f44c You beat a friend. The sponsors paid what they thought that was worth.
+1f91d {name} says you can buy dinner with it. A cheap one.
 [bounty.none any]
-1f6ab No purse today. The names on your list drove home happy.
+1f6ab No purse today. {name} drove home happy.
 1f4b8 The sponsors put the checkbook away.
 1f6aa The purse goes back in the safe.
 
@@ -219,18 +255,14 @@
 1f697 {name} is only here to drive.
 1f3c1 {name} has no quarrel with you. Yet.
 1f440 {name} hasn't looked your way once.
-[quick.sweep any]
-1f3c6 They went home quiet. Nobody's pointing at your car now.
-1f3af You beat everyone who had it in for you.
-1f525 They came for you, and you left them all behind.
-[quick.some any]
-1f3af You shut some of them up. Not all of them.
-1f44c Part of the job done. The rest are still talking.
-1f440 Somebody is laughing in the paddock, and somebody isn't.
+[quick.hit any]
+1f3af You said you'd beat {name}, and you did.
+1f3c6 {name} went home quiet.
+1f525 {name} saw the back of your car today, and not much else.
 [quick.none any]
-1f6ab They all got the better of you. They'll be telling this one for a while.
-1f4a2 Every one of them finished ahead, and waved.
-1f327 Not your day. They'll want to race you again.
+1f6ab {name} got the better of you, and will be telling it for a while.
+1f4a2 {name} finished ahead, and waved.
+1f327 Not your day. {name} will want to race you again.
 
 # ===== Rivalries and friendships ================================================================
 # How one ends. (A new one comes with the driver's own words: ai-lines.txt rival.new,
