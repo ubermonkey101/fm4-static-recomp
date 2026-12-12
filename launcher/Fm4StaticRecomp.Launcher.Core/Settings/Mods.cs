@@ -64,6 +64,15 @@ public static class Mods
                     "Every AI driver goes by a short name that tells you who they are: Fury is a hothead, " +
                     "Sprout a rookie, Duke a gentleman, Sage a veteran, Gloom a sulker. Off: the game's names.",
                     "fm4_ai_custom_names"),
+                ModSetting.Toggle("career", "CAREER SEASON",
+                    "The paddock keeps score. With driving changes on, your career is one long season: points and " +
+                    "ratings, grudges, rivals who learn and upgrade, and bounties that pay real credits. A briefing " +
+                    "before each race and a card after it list every change. Off: single races.",
+                    "fm4_ai_career"),
+                ModSetting.Toggle("career_grid", "GRID BY STANDING",
+                    "With the career season on: the grid is the championship upside down, so the points leader " +
+                    "starts last, you included. Off: the game's own grid.",
+                    "fm4_ai_career_grid"),
                 new("skill_floor", "AI SKILL FLOOR",
                     "With driving changes on: no AI driver brakes or corners below this share of its car's grip. " +
                     "The game alone rolls each driver 0.69 to 0.99, and re-rolls it in traffic.",

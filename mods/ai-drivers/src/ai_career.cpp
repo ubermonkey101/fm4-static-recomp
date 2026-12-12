@@ -1,0 +1,1286 @@
+// Copyright (c) 2026, i2kiselev
+// BSD 3-Clause License: see LICENSE in the repository root.
+#include "ai_career.h"
+
+#include <algorithm>
+#include <atomic>
+#include <bit>
+#include <charconv>
+#include <cmath>
+#include <cstdlib>
+#include <cstring>
+#include <format>
+#include <fstream>
+#include <iterator>
+#include <map>
+#include <mutex>
+#include <set>
+#include <sstream>
+#include <utility>
+
+#include <imgui.h>
+#include <rex/cvar.h>
+#include <rex/logging.h>
+
+#include "ai_lines.h"
+#include "ai_names.h"
+#include "ai_reactions.h"
+#include "ai_reactions_logic.h"
+#include "fm4_career_lines.h"
+
+REXCVAR_DEFINE_BOOL(fm4_ai_career, true, "Forza Motorsport 4",
+                    "AI drivers, career season (Rev 1): the career is one long season against "
+                    "named drivers who hold grudges, learn and upgrade; bounties on rivals pay "
+                    "real credits. Needs the AI drivers mod with its driving changes");
+REXCVAR_DEFINE_BOOL(fm4_ai_career_grid, true, "Forza Motorsport 4",
+                    "Career season: the grid is the championship upside down (the leader starts "
+                    "last, the player included)");
+REXCVAR_DEFINE_BOOL(fm4_ai_career_cards, true, "Forza Motorsport 4",
+                    "Career season: show the briefing before a race and the results card after "
+                    "it; without them the suggested targets are used");
+
+// The season's numbers (SeasonTuning), each also a slider in the F3 CAREER section.
+#define FM4_SEASON_NUMBER(name, value, text) \
+  REXCVAR_DEFINE_DOUBLE(fm4_ai_season_##name, value, "Forza Motorsport 4", "Career season: " text)
+FM4_SEASON_NUMBER(grudge_aggression, 0.1, "aggression added per grudge level");
+FM4_SEASON_NUMBER(grudge_room, 0.1, "metres of room taken away per grudge level");
+FM4_SEASON_NUMBER(grudge_catch_up, 1.15, "catch-up boost factor per grudge level");
+FM4_SEASON_NUMBER(grudge_skill, 1.0, "skill per grudge level, in percent");
+FM4_SEASON_NUMBER(field_levels, 30, "the highest field level (one per career race)");
+FM4_SEASON_NUMBER(field_skill, 0.3, "skill of every driver per field level, in percent");
+FM4_SEASON_NUMBER(studied_step, 0.5, "skill a driver gains by losing to the player, in percent");
+FM4_SEASON_NUMBER(studied_cap, 4.0, "the most a driver gains that way, in percent");
+FM4_SEASON_NUMBER(studied_fade, 20.0, "how much of that fades per race apart, in percent");
+FM4_SEASON_NUMBER(momentum_up, 1.5, "field skill per step of momentum above 0, in percent");
+FM4_SEASON_NUMBER(momentum_down, 1.0, "field skill lost per step below 0, in percent");
+FM4_SEASON_NUMBER(form_skill, 1.0, "skill of a driver on top form, in percent");
+FM4_SEASON_NUMBER(garage_races, 4, "a team upgrades every this many races");
+FM4_SEASON_NUMBER(garage_patience, 3, "races without a player upgrade before rivals pull ahead");
+FM4_SEASON_NUMBER(garage_lead, 4, "upgrade steps rivals pull ahead by");
+FM4_SEASON_NUMBER(garage_torque, 4.0, "torque per upgrade step ahead of the player, in percent");
+FM4_SEASON_NUMBER(garage_skill, 0.5, "skill per upgrade step ahead of the player, in percent");
+FM4_SEASON_NUMBER(bounty_share, 10.0, "the base bounty, in percent of first prize");
+FM4_SEASON_NUMBER(bounty_floor, 0.5, "the smallest bounty, times the base");
+FM4_SEASON_NUMBER(bounty_grudge, 25.0, "bounty per grudge level, in percent");
+FM4_SEASON_NUMBER(bounty_sweep, 50.0, "bonus for beating every target, in percent");
+FM4_SEASON_NUMBER(win_share, 10.0, "the win bonus, in percent of first prize");
+FM4_SEASON_NUMBER(skill_cap, 1.15, "the most all skill changes together multiply by");
+FM4_SEASON_NUMBER(torque_cap, 2.5, "the most the torque changes multiply by");
+
+REXCVAR_DECLARE(bool, fm4_ai_reactions);
+REXCVAR_DECLARE(bool, fm4_ai_reactions_behaviour);
+REXCVAR_DECLARE(bool, fm4_ai_custom_names);
+
+namespace fm4_static_recomp::aicareer {
+namespace {
+
+using namespace aireactions;
+
+struct AiPlayerRow {
+  uint16_t id, key;
+};
+struct RaceRow {
+  uint16_t id, event;
+  uint8_t laps;
+  uint16_t prize;  // CR / 50
+};
+#include "ai_career_data.inc"
+
+// Grid entries and CPlayer (SPIKE-ai-emotes.md, S2): the start slot byte.
+constexpr uint32_t kEntrySize = 12;
+constexpr uint32_t kGridSlot = 0x30C8;
+// The race's menu scenes by vtable (Rev 1, seen at run time): CPreRace and CPostRace.
+constexpr uint32_t kPreRaceVtable = 0x82043F3C;
+constexpr uint32_t kPostRaceVtable = 0x82044444;
+
+bool InGuest(uint32_t address, uint32_t size) {
+  return address >= 0x10000 && address < 0xE0000000u - size;
+}
+
+uint32_t Word(const uint8_t* base, uint32_t address) {
+  uint32_t value;
+  std::memcpy(&value, base + address, 4);
+  return std::byteswap(value);
+}
+
+float Float(const uint8_t* base, uint32_t address) {
+  return std::bit_cast<float>(Word(base, address));
+}
+
+// Every season number: its slider and where it goes.
+struct Slider {
+  const char* group;
+  const char* label;
+  const char* cvar;
+  float low, high;
+  const char* format;
+  float scale;  // the cvar's value times this is the tuning's
+  float SeasonTuning::*number = nullptr;
+  int SeasonTuning::*count = nullptr;
+};
+#define FM4_SEASON_SLIDER(name) "fm4_ai_season_" #name
+constexpr Slider kSliders[] = {
+    {"Rival grudges (per level)", "Aggression", FM4_SEASON_SLIDER(grudge_aggression), 0, 0.3f,
+     "+%.2f", 1, &SeasonTuning::grudge_aggression},
+    {nullptr, "Less room", FM4_SEASON_SLIDER(grudge_room), 0, 0.5f, "%.2f m", 1,
+     &SeasonTuning::grudge_room},
+    {nullptr, "Catch-up", FM4_SEASON_SLIDER(grudge_catch_up), 1, 1.5f, "x%.2f", 1,
+     &SeasonTuning::grudge_catch_up},
+    {nullptr, "Skill##grudge", FM4_SEASON_SLIDER(grudge_skill), 0, 5, "+%.1f%%", 0.01f,
+     &SeasonTuning::grudge_skill},
+    {"AI that learns", "Highest field level", FM4_SEASON_SLIDER(field_levels), 0, 60, "%.0f", 1,
+     nullptr, &SeasonTuning::field_levels},
+    {nullptr, "Skill per level", FM4_SEASON_SLIDER(field_skill), 0, 1, "+%.2f%%", 0.01f,
+     &SeasonTuning::field_skill},
+    {nullptr, "Studied you, per loss", FM4_SEASON_SLIDER(studied_step), 0, 2, "+%.1f%%", 0.01f,
+     &SeasonTuning::studied_step},
+    {nullptr, "Studied you, at most", FM4_SEASON_SLIDER(studied_cap), 0, 10, "+%.1f%%", 0.01f,
+     &SeasonTuning::studied_cap},
+    {nullptr, "Fades per race apart", FM4_SEASON_SLIDER(studied_fade), 0, 100, "%.0f%%", 0.01f,
+     &SeasonTuning::studied_fade},
+    {"Momentum and form", "Field skill per step up", FM4_SEASON_SLIDER(momentum_up), 0, 5,
+     "+%.1f%%", 0.01f, &SeasonTuning::momentum_up},
+    {nullptr, "Field skill per step down", FM4_SEASON_SLIDER(momentum_down), 0, 5, "-%.1f%%",
+     0.01f, &SeasonTuning::momentum_down},
+    {nullptr, "Driver form", FM4_SEASON_SLIDER(form_skill), 0, 5, "+/-%.1f%%", 0.01f,
+     &SeasonTuning::form_skill},
+    {"Rival car upgrades", "Races per team upgrade", FM4_SEASON_SLIDER(garage_races), 0, 12,
+     "%.0f", 1, nullptr, &SeasonTuning::garage_races},
+    {nullptr, "Races they wait for you", FM4_SEASON_SLIDER(garage_patience), 1, 12, "%.0f", 1,
+     nullptr, &SeasonTuning::garage_patience},
+    {nullptr, "Steps they pull ahead by", FM4_SEASON_SLIDER(garage_lead), 0, 12, "%.0f", 1,
+     nullptr, &SeasonTuning::garage_lead},
+    {nullptr, "Torque per step ahead", FM4_SEASON_SLIDER(garage_torque), 0, 15, "+%.1f%%", 0.01f,
+     &SeasonTuning::garage_torque},
+    {nullptr, "Skill per step ahead", FM4_SEASON_SLIDER(garage_skill), 0, 3, "+%.1f%%", 0.01f,
+     &SeasonTuning::garage_skill},
+    {"Bounties", "Base bounty (of first prize)", FM4_SEASON_SLIDER(bounty_share), 0, 50,
+     "%.0f%%", 0.01f, &SeasonTuning::bounty_share},
+    {nullptr, "Smallest bounty", FM4_SEASON_SLIDER(bounty_floor), 0, 2, "x%.2f", 1,
+     &SeasonTuning::bounty_floor},
+    {nullptr, "More per grudge level", FM4_SEASON_SLIDER(bounty_grudge), 0, 100, "+%.0f%%", 0.01f,
+     &SeasonTuning::bounty_grudge},
+    {nullptr, "Every target beaten", FM4_SEASON_SLIDER(bounty_sweep), 0, 200, "+%.0f%%", 0.01f,
+     &SeasonTuning::bounty_sweep},
+    {nullptr, "Win bonus (of first prize)", FM4_SEASON_SLIDER(win_share), 0, 50, "%.0f%%", 0.01f,
+     &SeasonTuning::win_share},
+    {"Caps on everything together", "Skill cap", FM4_SEASON_SLIDER(skill_cap), 1, 1.4f, "x%.2f",
+     1, &SeasonTuning::skill_cap},
+    {nullptr, "Torque cap", FM4_SEASON_SLIDER(torque_cap), 1, 3, "x%.1f", 1,
+     &SeasonTuning::torque_cap},
+};
+
+SeasonTuning Tuning() {
+  SeasonTuning tuning;
+  for (const Slider& slider : kSliders) {
+    const float value = std::clamp(
+        std::strtof(rex::cvar::GetFlagByName(slider.cvar).c_str(), nullptr), slider.low,
+        slider.high);
+    if (slider.number) {
+      tuning.*slider.number = value * slider.scale;
+    } else {
+      tuning.*slider.count = int(std::lround(value));
+    }
+  }
+  return tuning;
+}
+
+// --- State ---
+
+enum class Phase {
+  kNone,
+  kGrid,      // a plan, the player not yet away
+  kRacing,
+  kFinished,  // the flag: the result waits for the payout
+  kPaid,
+};
+
+// Everything below is under this: the game thread, the pad reads and the UI thread.
+std::recursive_mutex g_mutex;
+
+std::filesystem::path g_path;
+bool g_loaded = false;
+Season g_season;
+
+// From the game's SQL, for the race being set up.
+int g_next_race = 0;
+std::vector<int> g_next_ids;       // AIPlayers.Id in the order the game marked them used
+int g_parts = 0;                   // parts bought since the car's row was last written
+std::set<int> g_new_cars;          // garage rows made this session: their parts came with them
+std::map<int, double> g_garage_pi;  // the last known PI of each garage row
+
+Phase g_phase = Phase::kNone;
+std::atomic<bool> g_active{false};
+std::atomic<bool> g_new_grid{false};
+SeasonTuning g_tuning;  // as of the plan
+RacePlan g_plan;
+Season g_next;          // the season with the finished race in it
+RaceOutcome g_outcome;
+
+struct Scene {
+  uint32_t vtable = 0;
+};
+std::map<uint32_t, Scene> g_scenes;
+bool g_prerace = false, g_postrace = false;
+
+// The briefing's picker.
+bool g_picker_open = true;
+size_t g_picker = 0;                  // in g_listed
+std::vector<size_t> g_listed;         // drivers, in start order
+std::map<size_t, SpokenLine> g_about;  // what the paddock says of a driver, once picked
+SpokenLine g_briefing_line, g_grid_line;
+uint16_t g_pad_previous = 0;
+
+std::optional<Card> g_briefing, g_results, g_banner, g_paid;
+double g_banner_at = -1e9, g_paid_at = -1e9;
+constexpr double kBannerSeconds = 6.0;
+constexpr double kPaidSeconds = 14.0;
+
+// --- Words ---
+
+LinePicker& Lines() {
+  static const LineBook book = LineBook::Parse(kCareerLinesText);
+  static LinePicker picker(book);
+  return picker;
+}
+
+SpokenLine Say(std::string_view situation, const std::string& label = {}, int n = 0) {
+  Speaker speaker;
+  if (!label.empty()) {
+    speaker = SpeakerFor(PersonalityFor(OriginalName(label)), false);
+  }
+  const auto line = Lines().Pick(situation, speaker);
+  return line ? SpokenLine{line->emoji, Fill(line->text, label, n)} : SpokenLine{"1f4cb", "..."};
+}
+
+std::string Percent(float share) {
+  return std::format("{:+.1f}%", std::fabs(share) < 0.0005f ? 0.0f : share * 100);
+}
+
+const DriverAlias* AliasOf(int id) {
+  const auto row = std::ranges::find(kAiPlayers, id, &AiPlayerRow::id);
+  if (row == std::end(kAiPlayers)) {
+    return nullptr;
+  }
+  const auto aliases = DriverAliases();
+  const auto alias = std::ranges::find(aliases, row->key, &DriverAlias::key);
+  return alias == aliases.end() ? nullptr : &*alias;
+}
+
+// The AIPlayers.Id of a driver by either of its names, 0 if it is none of theirs.
+int IdOf(std::string_view name) {
+  const auto aliases = DriverAliases();
+  const auto alias = std::ranges::find(aliases, OriginalName(name), &DriverAlias::original);
+  if (name.empty() || alias == aliases.end()) {
+    return 0;
+  }
+  const auto row = std::ranges::find(kAiPlayers, alias->key, &AiPlayerRow::key);
+  return row == std::end(kAiPlayers) ? 0 : int(row->id);
+}
+
+// A driver's name as the player sees it.
+std::string LabelOf(std::string_view name) {
+  if (REXCVAR_GET(fm4_ai_custom_names)) {
+    const auto aliases = DriverAliases();
+    const auto alias = std::ranges::find(aliases, name, &DriverAlias::original);
+    if (alias != aliases.end()) {
+      return std::string(alias->name);
+    }
+  }
+  return std::string(name);
+}
+
+// --- The file ---
+
+void Load() {
+  if (g_loaded) {
+    return;
+  }
+  g_loaded = true;
+  if (g_path.empty()) {
+    return;
+  }
+  std::ifstream file(g_path, std::ios::binary);
+  if (!file) {
+    REXLOG_INFO("AI career: no season yet ({}): a new one starts", g_path.string());
+    return;
+  }
+  std::stringstream text;
+  text << file.rdbuf();
+  g_season = Season::Parse(text.str());
+  if (!g_season.readable()) {
+    REXLOG_WARN("AI career: {} is from a newer version ({}); the season is off and the file is "
+                "left alone",
+                g_path.string(), g_season.version);
+    return;
+  }
+  REXLOG_INFO("AI career: season loaded: {} races, field level {}, momentum {:+d}, you {} points "
+              "({}), garage +{}, {} drivers, bounties CR {}",
+              g_season.races, g_season.field_level, g_season.momentum, g_season.player.points,
+              Ordinal(g_season.StandingOf("")), g_season.player.garage, g_season.drivers.size(),
+              g_season.bounty_bank);
+}
+
+void Save() {
+  if (g_path.empty() || !g_season.readable()) {
+    return;
+  }
+  const std::filesystem::path temp = g_path.string() + ".tmp";
+  {
+    std::ofstream file(temp, std::ios::binary | std::ios::trunc);
+    file << g_season.Serialize();
+    if (!file) {
+      REXLOG_ERROR("AI career: cannot write {}", temp.string());
+      return;
+    }
+  }
+  std::error_code error;
+  std::filesystem::rename(temp, g_path, error);
+  if (error) {
+    REXLOG_ERROR("AI career: cannot replace {}: {}", g_path.string(), error.message());
+    return;
+  }
+  REXLOG_INFO("AI career: season saved ({} races, {} drivers)", g_season.races,
+              g_season.drivers.size());
+}
+
+// --- The cards ---
+
+constexpr uint32_t kWhite = 0xF2F2F2, kDim = 0xA8ACB4, kGold = 0xFAC81E, kRed = 0xFF7A66,
+                   kGreen = 0x7BDC8C, kBlue = 0x8CC4FF;
+
+using Kind = CardRow::Kind;
+
+CardRow Line(Kind kind, std::string text, uint32_t color = kWhite,
+             std::vector<std::string> icons = {}) {
+  return {kind, {{0.0f, std::move(text), color, std::move(icons)}}};
+}
+CardRow Flavor(const SpokenLine& line) { return Line(Kind::kFlavor, line.text, kGold, {line.emoji}); }
+CardRow Gap() { return {Kind::kGap, {}}; }
+
+std::string FormText(const std::vector<int>& form) {
+  std::string out;
+  for (size_t i = form.size() > 3 ? form.size() - 3 : 0; i < form.size(); ++i) {
+    out += std::format("{}{:+d}", out.empty() ? "" : " ", form[i]);
+  }
+  return out.empty() ? "new" : out;
+}
+
+// Where one driver's skill and torque come from.
+std::string Receipt(const DriverPlan& d, int field_level) {
+  std::string out;
+  const auto add = [&](const std::string& source, float share) {
+    if (std::fabs(share) > 1e-5f) {
+      out += std::format("{}{} {}", out.empty() ? "" : ", ", source, Percent(share));
+    }
+  };
+  add(std::format("field level {}", field_level), d.learning);
+  add("studied you", d.studied);
+  add("momentum", d.momentum);
+  add("form", d.hot);
+  add(std::format("grudge {}", d.heat), d.grudge);
+  add(std::format("{} upgrades ahead", d.garage_gap), d.upgrades);
+  if (out.empty()) {
+    return "Driving unchanged: no skill or torque changes";
+  }
+  return std::format("Skill {}{}{}", Percent(d.skill - 1),
+                     " = " + out,
+                     d.skill_capped ? std::format(" (capped from {})", Percent(d.skill_uncapped - 1))
+                                    : std::string());
+}
+
+std::string FieldText(const RacePlan& plan) {
+  return plan.field_level == 0
+             ? std::string("Field level 0: nobody has learned anything yet, no effect")
+             : std::format("Field level {}: every driver {} skill", plan.field_level,
+                           Percent(plan.field_skill));
+}
+
+std::vector<std::string> Icons(const DriverPlan& d) {
+  std::vector<std::string> icons;
+  if (d.target) {
+    icons.push_back("1f3af");
+  }
+  icons.insert(icons.end(), size_t(d.heat), "1f525");
+  if (d.garage_gap > 0) {
+    icons.push_back("1f527");
+  }
+  return icons;
+}
+
+const SpokenLine& About(size_t driver) {
+  const auto it = g_about.find(driver);
+  if (it != g_about.end()) {
+    return it->second;
+  }
+  const DriverPlan& d = g_plan.drivers[driver];
+  const int ahead = g_plan.player_expected - d.expected;
+  const char* situation = d.heat >= 2   ? "target.feud"
+                          : ahead >= 2  ? "target.ahead"
+                          : ahead >= -1 ? "target.level"
+                                        : "target.behind";
+  return g_about.emplace(driver, Say(situation, d.label)).first->second;
+}
+
+void BuildBriefing() {
+  if (!REXCVAR_GET(fm4_ai_career_cards)) {
+    g_briefing.reset();
+    return;
+  }
+  Card card{0.29f, 0.045f, 0.69f, 0.91f};  // right of the menu
+  auto& rows = card.rows;
+  const RacePlan& plan = g_plan;
+  rows.push_back(Line(Kind::kTitle, "RACE BRIEFING", kWhite));
+  rows.back().cells.push_back({1.0f, std::format("SEASON RACE {}   FIRST PRIZE {}",
+                                                 g_season.races + 1, Credits(plan.prize)),
+                               kDim, {}, true});
+  if (!g_picker_open) {
+    card.h = 0.2f;
+    rows.push_back(Flavor(g_briefing_line));
+    std::string targets;
+    for (const DriverPlan& d : plan.drivers) {
+      if (d.target) {
+        targets += std::format("{}{} {}", targets.empty() ? "" : ",  ", d.label, Credits(d.bounty));
+      }
+    }
+    rows.push_back(Line(Kind::kText, "Beat: " + (targets.empty() ? "no targets picked" : targets),
+                        kWhite, {"1f3af"}));
+    rows.push_back(Line(Kind::kHint, "D-pad right: open the briefing and pick targets", kDim));
+    g_briefing = std::move(card);
+    return;
+  }
+  rows.push_back(Flavor(g_briefing_line));
+  rows.push_back(Line(Kind::kText,
+                      std::format("Momentum {} {:+d}: {}", MomentumLabel(plan.momentum),
+                                  plan.momentum, MomentumEffect(plan.momentum, g_tuning)),
+                      plan.momentum > 0 ? kRed : plan.momentum < 0 ? kGreen : kWhite));
+  rows.push_back(Line(Kind::kText, FieldText(plan)));
+  rows.push_back(Flavor(g_grid_line));
+  rows.push_back(Line(
+      Kind::kText,
+      std::format("You start P{} of {}{}. You are expected to finish {}.", plan.player_grid,
+                  plan.cars,
+                  g_season.races > 0 ? std::format(" ({} in the championship with {} points)",
+                                                   Ordinal(plan.player_standing), plan.player_points)
+                                     : std::string(),
+                  Ordinal(plan.player_expected))));
+  rows.push_back(Gap());
+
+  rows.push_back({Kind::kHeader, {{0.0f, "GRID", kDim}, {0.08f, "DRIVER", kDim},
+                                  {0.41f, "POINTS", kDim, {}, true}, {0.50f, "RATING", kDim, {}, true},
+                                  {0.60f, "EXPECTED", kDim, {}, true}, {0.69f, "FORM", kDim, {}, true},
+                                  {0.77f, "SKILL", kDim, {}, true}, {0.86f, "TORQUE", kDim, {}, true},
+                                  {1.0f, "BOUNTY", kDim, {}, true}}});
+  bool you = false;
+  const auto player_row = [&] {
+    you = true;
+    rows.push_back({Kind::kTable, {{0.0f, std::format("P{}", plan.player_grid), kBlue},
+                                   {0.08f, "YOU", kBlue},
+                                   {0.41f, std::to_string(plan.player_points), kBlue, {}, true},
+                                   {0.50f, std::format("{:.0f}", plan.player_rating), kBlue, {}, true},
+                                   {0.60f, Ordinal(plan.player_expected), kBlue, {}, true},
+                                   {0.69f, FormText(g_season.player.form), kBlue, {}, true},
+                                   {1.0f, std::format("win {}", Credits(plan.win_bonus)), kBlue, {}, true}}});
+  };
+  for (size_t i = 0; i < g_listed.size(); ++i) {
+    const DriverPlan& d = plan.drivers[g_listed[i]];
+    if (!you && d.grid > plan.player_grid) {
+      player_row();
+    }
+    const uint32_t color = d.target ? kWhite : 0xC8CCD4;
+    const auto share = [&](float factor) { return factor > 1.0005f ? kRed : factor < 0.9995f ? kGreen : kDim; };
+    CardRow row{Kind::kTable,
+                {{0.0f, std::format("P{}", d.grid), color},
+                 {0.08f, d.label, color, Icons(d)},
+                 {0.41f, std::to_string(d.points), color, {}, true},
+                 {0.50f, std::format("{:.0f}", d.rating), color, {}, true},
+                 {0.60f, Ordinal(d.expected), color, {}, true},
+                 {0.69f, FormText(d.form), color, {}, true},
+                 {0.77f, Percent(d.skill - 1), share(d.skill), {}, true},
+                 {0.86f, Percent(d.torque - 1), share(d.torque), {}, true},
+                 {1.0f, Credits(d.bounty), d.target ? kGold : kDim, {}, true}}};
+    row.selected = i == g_picker;
+    rows.push_back(std::move(row));
+  }
+  if (!you) {
+    player_row();
+  }
+  rows.push_back(Gap());
+
+  if (g_picker < g_listed.size()) {
+    const DriverPlan& d = plan.drivers[g_listed[g_picker]];
+    rows.push_back(Flavor(About(g_listed[g_picker])));
+    rows.push_back(Line(Kind::kText,
+                        std::format("Beat {}: {} ({:.1f}x the base bounty of {}{})", d.label,
+                                    Credits(d.bounty), d.bounty_times, Credits(plan.base_bounty),
+                                    d.heat ? std::format(", grudge {}", d.heat) : std::string())));
+    std::string effects = Receipt(d, plan.field_level);
+    if (d.garage_gap > 0) {
+      effects += std::format(".  Garage +{} (you +{}): {} torque{}", d.garage, plan.player_garage,
+                             Percent(d.torque - 1), d.torque_capped ? " (capped)" : "");
+    }
+    rows.push_back(Line(Kind::kText, std::move(effects)));
+    if (d.heat > 0) {
+      rows.push_back(Line(Kind::kText, std::format("Grudge {}: {}", d.heat,
+                                                   GrudgeEffect(d.heat, g_tuning))));
+    }
+  }
+  const int sweep = plan.SweepBonus(g_tuning);
+  rows.push_back(Line(Kind::kText,
+                      std::format("{} of {} targets{}.  Win bonus {}.", plan.Targets(), kMaxTargets,
+                                  sweep ? std::format("; beat them all for {} more", Credits(sweep))
+                                        : std::string(),
+                                  Credits(plan.win_bonus)),
+                      kGold));
+  rows.push_back(Line(Kind::kHint,
+                      "D-pad up/down: driver    right: pick or drop    left: close, back to the "
+                      "menu    A: start the race",
+                      kDim));
+  g_briefing = std::move(card);
+}
+
+void BuildResults() {
+  if (!REXCVAR_GET(fm4_ai_career_cards)) {
+    g_results.reset();
+    return;
+  }
+  const RaceOutcome& out = g_outcome;
+  Card card{0.29f, 0.195f, 0.69f, 0.78f};  // under the place the menu shows
+  auto& rows = card.rows;
+  rows.push_back(Line(Kind::kTitle, "SEASON RESULT"));
+  rows.back().cells.push_back({1.0f, std::format("{} OF {}   EXPECTED {}", Ordinal(out.place),
+                                                 out.cars, Ordinal(out.expected)),
+                               kDim, {}, true});
+  const int better = out.expected - out.place;
+  rows.push_back(Flavor(Say(out.place == 1   ? "result.win"
+                            : out.place <= 3 ? "result.podium"
+                            : better >= 2    ? "result.good"
+                            : better <= -2   ? "result.poor"
+                                             : "result.expected")));
+  rows.push_back(Line(Kind::kText,
+                      std::format("+{} points, {} in all. Championship: {}{}", out.points,
+                                  g_next.player.points, Ordinal(out.standing_after),
+                                  out.standing_after == out.standing_before || g_season.races == 0
+                                      ? std::string()
+                                      : std::format(" (from {})", Ordinal(out.standing_before)))));
+  if (!out.bounties.empty()) {
+    const auto hits = std::ranges::count_if(out.bounties, &BountyResult::hit);
+    rows.push_back(Gap());
+    rows.push_back(Flavor(Say(hits == 0                              ? "bounty.none"
+                              : size_t(hits) == out.bounties.size() ? "bounty.sweep"
+                                                                     : "bounty.some")));
+    for (const BountyResult& bounty : out.bounties) {
+      rows.push_back({Kind::kTable,
+                      {{0.0f, bounty.label, bounty.hit ? kGreen : kRed,
+                        {bounty.hit ? "2705" : "1f6ab"}},
+                       {0.30f, std::format("finished {}", Ordinal(bounty.place)), kWhite},
+                       {0.60f, bounty.hit ? Credits(bounty.credits) : "no purse",
+                        bounty.hit ? kGold : kDim, {}, true}}});
+    }
+    if (out.sweep) {
+      rows.push_back({Kind::kTable, {{0.0f, "Every target beaten", kWhite, {"1f3af"}},
+                                     {0.60f, Credits(out.sweep), kGold, {}, true}}});
+    }
+  }
+  if (out.win_bonus) {
+    rows.push_back({Kind::kTable, {{0.0f, "Win bonus", kWhite, {"1f3c6"}},
+                                   {0.60f, Credits(out.win_bonus), kGold, {}, true}}});
+  }
+  rows.push_back(Line(Kind::kText,
+                      out.credits ? std::format("{} goes on top of the race winnings when you "
+                                                "press CONTINUE", Credits(out.credits))
+                                  : std::string("Counted when you press CONTINUE"),
+                      out.credits ? kGold : kDim));
+  if (!out.changes.empty()) {
+    rows.push_back(Gap());
+    rows.push_back({Kind::kHeader, {{0.0f, "FOR THE NEXT RACE", kDim}}});
+    // Changes of one kind together, one line from the paddock over them.
+    std::vector<std::string> situations;
+    for (const SeasonChange& change : out.changes) {
+      if (std::ranges::find(situations, change.situation) == situations.end()) {
+        situations.push_back(change.situation);
+      }
+    }
+    for (const std::string& situation : situations) {
+      const auto first = std::ranges::find(out.changes, situation, &SeasonChange::situation);
+      rows.push_back(Flavor(Say(situation, first->label, first->n)));
+      if (situation == "studied") {
+        std::string list;
+        for (const SeasonChange& change : out.changes) {
+          if (change.situation == situation) {
+            list += std::format("{}{} {}", list.empty() ? "" : ", ", change.label,
+                                change.text.substr(change.text.rfind(' ') + 1));
+          }
+        }
+        rows.push_back(Line(Kind::kText, "Studied you, skill now: " + list, kRed));
+        continue;
+      }
+      for (const SeasonChange& change : out.changes) {
+        if (change.situation == situation) {
+          rows.push_back(Line(Kind::kText, change.text, change.bad ? kRed : kGreen));
+        }
+      }
+    }
+  }
+  g_results = std::move(card);
+}
+
+float FadeAlpha(double age, double seconds) {
+  if (age < 0 || age > seconds) {
+    return 0.0f;
+  }
+  return float(std::clamp(std::min(age / 0.25, (seconds - age) / 0.6), 0.0, 1.0));
+}
+
+// The next race's plan, from the grid.
+void MakePlan(const std::vector<int>& ids) {
+  g_tuning = Tuning();
+  std::vector<FieldEntry> field;
+  for (const int id : ids) {
+    if (const DriverAlias* alias = AliasOf(id)) {
+      const std::string name(alias->original);
+      field.push_back({name, LabelOf(name), id});
+    }
+  }
+  const auto race = std::ranges::find(kRaces, g_next_race, &RaceRow::id);
+  const bool known = race != std::end(kRaces);
+  // A race the table does not have (a modded career): a middling prize, laps not known.
+  RacePlan plan = g_season.Plan(field, g_tuning, known ? race->event : 0, g_next_race,
+                                known ? race->laps : 0, known ? race->prize * 50 : 5000);
+  // A restart keeps the targets picked.
+  if (g_phase != Phase::kNone && g_phase != Phase::kPaid && plan.race == g_plan.race &&
+      std::ranges::equal(plan.drivers, g_plan.drivers, {}, &DriverPlan::name, &DriverPlan::name)) {
+    for (size_t i = 0; i < plan.drivers.size(); ++i) {
+      plan.drivers[i].target = g_plan.drivers[i].target;
+    }
+  }
+  g_plan = std::move(plan);
+}
+
+}  // namespace
+
+bool Enabled() {
+  return REXCVAR_GET(fm4_ai_career) && REXCVAR_GET(fm4_ai_reactions) &&
+         REXCVAR_GET(fm4_ai_reactions_behaviour);
+}
+
+void SetSeasonFile(const std::filesystem::path& path) { g_path = path; }
+
+// --- The game's SQL ---
+
+void NoteSql(const uint8_t* base, uint32_t sql) {
+  if (!InGuest(sql, 1) || !Enabled()) {
+    return;
+  }
+  const char* const text = reinterpret_cast<const char*>(base + sql);
+  const auto starts = [&](std::string_view prefix) {
+    return std::strncmp(text, prefix.data(), prefix.size()) == 0;
+  };
+  const auto number = [](const char* at) { return std::atoi(at); };
+  // The text after `what`, within the first 512 characters.
+  const std::string_view statement(text, strnlen(text, 512));
+  const auto after = [&](std::string_view what) -> const char* {
+    const size_t at = statement.find(what);
+    return at == std::string_view::npos ? nullptr : text + at + what.size();
+  };
+  if (starts("SELECT TrackId,NumLaps,TimeOfDayIndex FROM Races WHERE Id=")) {
+    const std::lock_guard lock(g_mutex);
+    g_next_race = number(after("Id="));
+    g_next_ids.clear();
+  } else if (starts("UPDATE AIPlayers SET isUsed = 1 WHERE Id=")) {
+    const std::lock_guard lock(g_mutex);
+    const int id = number(after("Id="));
+    if (std::ranges::find(g_next_ids, id) == g_next_ids.end()) {
+      g_next_ids.push_back(id);
+    }
+  } else if (starts("UPDATE AIPlayers SET isUsed = 0")) {
+    const std::lock_guard lock(g_mutex);
+    g_next_ids.clear();
+  } else if (starts("INSERT INTO Profile0_Career_PurchasedParts (")) {
+    if (const char* at = after("VALUES (")) {
+      const std::lock_guard lock(g_mutex);
+      g_parts += !g_new_cars.contains(number(at));
+    }
+  } else if (starts("INSERT INTO Profile0_Career_Garage ")) {
+    if (const char* at = after("VALUES (")) {
+      const std::lock_guard lock(g_mutex);
+      g_new_cars.insert(number(at));
+    }
+  } else if (starts("UPDATE Profile0_Career_Garage SET ClassID")) {
+    // The car's numbers after a visit to the upgrade shop: one step, or more for a big jump.
+    const char* const pi_at = after("PerformanceIndex = ");
+    const std::string_view whole(text, strnlen(text, 4096));
+    const size_t where = whole.rfind("WHERE Id");
+    const std::lock_guard lock(g_mutex);
+    const int parts = std::exchange(g_parts, 0);
+    if (!pi_at || where == std::string_view::npos) {
+      return;
+    }
+    const double pi = std::strtod(pi_at, nullptr);
+    const size_t digit = whole.find_first_of("0123456789", where);
+    const int garage = digit == std::string_view::npos ? 0 : number(text + digit);
+    const auto known = g_garage_pi.find(garage);
+    const double gain = known == g_garage_pi.end() ? 0.0 : pi - known->second;
+    const bool better = known == g_garage_pi.end() || gain > 0.0005;
+    g_garage_pi[garage] = pi;
+    if (parts <= 0) {
+      return;
+    }
+    const int steps = better ? std::clamp(int(std::lround(gain / 0.03)), 1, 3) : 0;
+    REXLOG_INFO("AI career: {} parts went on car {} (PI {:.3f}, {:+.3f}): {} upgrade steps", parts,
+                garage, pi, gain, steps);
+    if (steps > 0) {
+      Load();
+      g_season.PlayerUpgraded(steps);
+      Save();
+    }
+  }
+}
+
+// --- The grid ---
+
+void AssignGrid(uint8_t* base, uint32_t begin, uint32_t end, bool quick) {
+  g_new_grid.store(true);
+  const std::lock_guard lock(g_mutex);
+  if (end <= begin || !InGuest(begin, end - begin) || end - begin > 64 * kEntrySize ||
+      (end - begin) % kEntrySize != 0) {
+    return;
+  }
+  Load();
+  const auto off = [&](const char* why) {
+    REXLOG_INFO("AI career: this race is not part of the season: {}", why);
+    g_phase = Phase::kNone;
+    g_active.store(false);
+    g_briefing.reset();
+    g_results.reset();
+  };
+  if (quick) {
+    g_next_race = 0;  // a restart of it is no career race either
+  }
+  if (!Enabled() || quick || g_next_race == 0 || !g_season.readable()) {
+    off(!Enabled()         ? "switched off"
+        : quick            ? "a Quick Race"
+        : g_next_race == 0 ? "no career race was set up"
+                           : "the season file cannot be used");
+    return;
+  }
+  struct Car {
+    uint32_t player = 0;
+    int id = 0;  // 0: the human
+    float key = 0;
+    int slot = 0;
+  };
+  std::vector<Car> cars;
+  for (uint32_t entry = begin; entry < end; entry += kEntrySize) {
+    Car car;
+    car.player = Word(base, entry);
+    if (!InGuest(car.player, kGridSlot + 4)) {
+      off("a grid entry without its driver");
+      return;
+    }
+    car.key = Float(base, entry + 4);
+    car.slot = base[car.player + kGridSlot];
+    const std::string name = PlayerName(base, car.player);
+    car.id = IdOf(name);
+    // The draw as a check: the AI drivers' keys are 1 to N in the order they were drawn.
+    const size_t drawn = size_t(std::lround(std::clamp(car.key, 0.0f, 64.0f)));
+    const int drawn_id = drawn >= 1 && drawn <= g_next_ids.size() ? g_next_ids[drawn - 1] : 0;
+    REXLOG_INFO("AI career: grid entry {:08X} slot {} key {:.1f}: \"{}\" (#{}), drawn #{}",
+                car.player, car.slot, car.key, name, car.id, drawn_id);
+    cars.push_back(car);
+  }
+  const auto humans = [&] { return std::ranges::count(cars, 0, &Car::id); };
+  const bool by_name = humans() == 1;
+  if (!by_name) {
+    // The sort key instead: the AI drivers' 1 to N in the order the game drew them, 0 the human.
+    for (Car& car : cars) {
+      const size_t drawn = size_t(std::lround(std::max(0.0f, car.key)));
+      car.id = drawn >= 1 && drawn <= g_next_ids.size() && AliasOf(g_next_ids[drawn - 1])
+                   ? g_next_ids[drawn - 1]
+                   : 0;
+    }
+  }
+  std::set<int> distinct;
+  for (const Car& car : cars) {
+    distinct.insert(car.id);
+  }
+  if (cars.size() < 2 || humans() != 1 || distinct.size() != cars.size()) {
+    off("its drivers are not the career's");
+    return;
+  }
+  std::vector<int> ids;
+  for (const Car& car : cars) {
+    if (car.id) {
+      ids.push_back(car.id);
+    }
+  }
+  std::ranges::sort(ids);
+  MakePlan(ids);
+
+  // The grid: the championship upside down.
+  std::ranges::sort(cars, {}, &Car::slot);
+  std::vector<std::string> order;
+  std::vector<int> slots;
+  for (const Car& car : cars) {
+    order.push_back(car.id ? std::string(AliasOf(car.id)->original) : std::string());
+    slots.push_back(car.slot);
+  }
+  const std::vector<std::string> wanted =
+      REXCVAR_GET(fm4_ai_career_grid) ? g_season.GridOrder(order) : order;
+  std::string list;
+  for (size_t i = 0; i < wanted.size(); ++i) {
+    const size_t car = size_t(std::ranges::find(order, wanted[i]) - order.begin());
+    base[cars[car].player + kGridSlot] = uint8_t(slots[i]);
+    const int place = int(i) + 1;
+    if (wanted[i].empty()) {
+      g_plan.player_grid = place;
+      list += std::format(" P{} YOU ({} pts)", place, g_plan.player_points);
+      continue;
+    }
+    const auto driver = std::ranges::find(g_plan.drivers, wanted[i], &DriverPlan::name);
+    driver->grid = place;
+    list += std::format(" P{} {} ({} pts)", place, driver->label, driver->points);
+  }
+  g_phase = Phase::kGrid;
+  g_active.store(true);
+  REXLOG_INFO("AI career: season race {}: event {} race {}, {} laps, first prize {} CR, drivers "
+              "from {}; field level {}, momentum {:+d}, expected {}; grid{}{}",
+              g_season.races + 1, g_plan.event, g_plan.race, g_plan.laps, g_plan.prize,
+              by_name ? "their names" : "the draw", g_plan.field_level, g_plan.momentum,
+              Ordinal(g_plan.player_expected), wanted == order ? " (the game's order):" : ":", list);
+  for (const DriverPlan& d : g_plan.drivers) {
+    REXLOG_INFO("AI career:   {} (#{}): rating {:.0f}, expected {}, grudge {}, garage +{}; {}; "
+                "torque x{:.2f}; bounty {} CR{}",
+                d.label, d.id, d.rating, Ordinal(d.expected), d.heat, d.garage,
+                Receipt(d, g_plan.field_level), d.torque, d.bounty, d.target ? " (target)" : "");
+  }
+
+  // The briefing.
+  Lines().NewRace();
+  g_about.clear();
+  g_results.reset();
+  g_paid.reset();
+  g_banner.reset();
+  g_listed.resize(g_plan.drivers.size());
+  for (size_t i = 0; i < g_listed.size(); ++i) {
+    g_listed[i] = i;
+  }
+  std::ranges::sort(g_listed, {}, [](size_t i) { return g_plan.drivers[i].grid; });
+  g_picker_open = true;
+  g_picker = 0;
+  for (size_t i = 0; i < g_listed.size(); ++i) {
+    const DriverPlan& d = g_plan.drivers[g_listed[i]];
+    if (d.target && (!g_plan.drivers[g_listed[g_picker]].target ||
+                     d.bounty > g_plan.drivers[g_listed[g_picker]].bounty)) {
+      g_picker = i;
+    }
+  }
+  const DriverPlan* worst = nullptr;
+  for (const DriverPlan& d : g_plan.drivers) {
+    if (d.heat >= 2 && (!worst || d.heat > worst->heat)) {
+      worst = &d;
+    }
+  }
+  g_briefing_line = g_season.races == 0    ? Say("briefing.first")
+                    : worst                ? Say("briefing.feud", worst->label)
+                    : g_plan.momentum > 0  ? Say("briefing.hot")
+                    : g_plan.momentum < 0  ? Say("briefing.cold")
+                                           : Say("briefing.even");
+  g_grid_line = Say(g_plan.player_grid > g_plan.cars - 2 && g_plan.player_points > 0 ? "grid.back"
+                    : g_plan.player_grid <= 2 ? "grid.front"
+                                              : "grid.middle");
+  BuildBriefing();
+}
+
+// --- The scenes ---
+
+void SceneCreated(uint32_t scene) {
+  if (scene) {
+    const std::lock_guard lock(g_mutex);
+    g_scenes[scene] = {};
+  }
+}
+
+void SceneDestroyed(uint32_t scene) {
+  const std::lock_guard lock(g_mutex);
+  g_scenes.erase(scene);
+}
+
+void Tick(const uint8_t* base, double wall_seconds) {
+  const std::lock_guard lock(g_mutex);
+  // Its vtable is in place once the constructor has finished.
+  bool pre = false, post = false;
+  for (auto& [address, scene] : g_scenes) {
+    if (scene.vtable == 0 && InGuest(address, 4)) {
+      scene.vtable = Word(base, address);
+      REXLOG_INFO("AI career: race menu scene {:08X} is {:08X}{}", address, scene.vtable,
+                  scene.vtable == kPreRaceVtable    ? " (pre-race)"
+                  : scene.vtable == kPostRaceVtable ? " (post-race)"
+                                                    : "");
+    }
+    pre |= scene.vtable == kPreRaceVtable;
+    post |= scene.vtable == kPostRaceVtable;
+  }
+  if (g_postrace && !post && g_paid) {
+    // Back in the career: the purse's card has had its time.
+    g_paid_at = std::min(g_paid_at, wall_seconds - kPaidSeconds + 1.0);
+  }
+  g_prerace = pre;
+  g_postrace = post;
+}
+
+// --- The picker ---
+
+void PadRead(uint8_t* base, uint32_t state, uint32_t result, bool menus) {
+  if (!g_active.load(std::memory_order_relaxed) || result != 0 || !menus) {
+    return;
+  }
+  const std::lock_guard lock(g_mutex);
+  // X_INPUT_STATE: the packet number, then the big-endian buttons (the D-pad is the low 4 bits:
+  // up, down, left, right), the triggers, the left stick at +8 to +11.
+  uint8_t* const pad = base + state;
+  const uint16_t dpad = pad[5] & 0x0F;
+  const uint16_t pressed = dpad & ~g_pad_previous;
+  g_pad_previous = dpad;
+  if (g_phase != Phase::kGrid || !g_prerace || !g_briefing || g_listed.empty()) {
+    return;
+  }
+  constexpr uint16_t kUp = 1, kDown = 2, kLeft = 4, kRight = 8;
+  if (!g_picker_open) {
+    if (pressed & kRight) {
+      g_picker_open = true;
+      REXLOG_INFO("AI career: the briefing is open");
+      BuildBriefing();
+    }
+    pad[5] &= uint8_t(~kRight);
+    return;
+  }
+  if (pressed & kUp) {
+    g_picker = (g_picker + g_listed.size() - 1) % g_listed.size();
+  }
+  if (pressed & kDown) {
+    g_picker = (g_picker + 1) % g_listed.size();
+  }
+  if (pressed & kRight) {
+    const DriverPlan& d = g_plan.drivers[g_listed[g_picker]];
+    const bool changed = g_plan.ToggleTarget(g_listed[g_picker]);
+    REXLOG_INFO("AI career: {} {} ({} targets)", d.label,
+                !changed   ? "not picked: three targets already"
+                : d.target ? "picked"
+                           : "dropped",
+                g_plan.Targets());
+  }
+  if (pressed & kLeft) {
+    g_picker_open = false;
+    REXLOG_INFO("AI career: the briefing is folded: the D-pad moves the menu");
+  }
+  if (pressed) {
+    BuildBriefing();
+  }
+  // The menu must not move under the picker, by D-pad or stick.
+  pad[5] &= uint8_t(~0x0F);
+  std::memset(pad + 8, 0, 4);
+}
+
+// --- The race ---
+
+bool Active() { return g_active.load(std::memory_order_relaxed); }
+
+int Laps() {
+  const std::lock_guard lock(g_mutex);
+  return Active() ? g_plan.laps : 0;
+}
+
+bool TakeNewGrid() { return g_new_grid.exchange(false); }
+
+bool PostRace() {
+  const std::lock_guard lock(g_mutex);
+  return g_postrace;
+}
+
+std::optional<DriverPlan> PlanFor(std::string_view name) {
+  if (!Active()) {
+    return std::nullopt;
+  }
+  const std::lock_guard lock(g_mutex);
+  const DriverPlan* d = g_plan.Find(name);
+  return d ? std::optional(*d) : std::nullopt;
+}
+
+BandOptions AdjustBand(BandOptions band) {
+  if (!Active()) {
+    return band;
+  }
+  const std::lock_guard lock(g_mutex);
+  if (g_plan.momentum >= 2) {
+    band.slow_field = false;
+  } else if (g_plan.momentum < 0) {
+    // Half a second sooner for each step down.
+    const double sooner = -0.5 * g_plan.momentum;
+    band.slow_from = std::max(0.0, band.slow_from - sooner);
+    band.slow_full = std::max(1.0, band.slow_full - 2 * sooner);
+  }
+  return band;
+}
+
+void SetOff(double wall_seconds) {
+  if (!Active()) {
+    return;
+  }
+  const std::lock_guard lock(g_mutex);
+  if (g_phase != Phase::kGrid) {
+    return;
+  }
+  g_phase = Phase::kRacing;
+  Card card{0.19f, 0.225f, 0.32f, 0.3f};
+  card.rows.push_back(Flavor(Say(g_plan.momentum > 0   ? "start.hot"
+                                 : g_plan.momentum < 0 ? "start.cold"
+                                                       : "start.even")));
+  card.rows.push_back(Line(Kind::kText,
+                           std::format("Momentum {} {:+d}: {}", MomentumLabel(g_plan.momentum),
+                                       g_plan.momentum, MomentumEffect(g_plan.momentum, g_tuning))));
+  card.rows.push_back(Line(Kind::kText, FieldText(g_plan)));
+  std::string targets;
+  for (const DriverPlan& d : g_plan.drivers) {
+    if (d.target) {
+      targets += (targets.empty() ? "" : ", ") + d.label;
+    }
+  }
+  if (!targets.empty()) {
+    card.rows.push_back(Line(Kind::kText, "Beat " + targets, kWhite, {"1f3af"}));
+  }
+  g_banner = std::move(card);
+  g_banner_at = wall_seconds;
+}
+
+bool WantsFinish() {
+  const std::lock_guard lock(g_mutex);
+  return g_phase == Phase::kRacing;
+}
+
+void Finish(std::vector<FinishEntry> order) {
+  const std::lock_guard lock(g_mutex);
+  if (g_phase != Phase::kRacing) {
+    return;
+  }
+  // A car whose name was not found takes the one left over.
+  std::vector<std::string> left;
+  for (const DriverPlan& d : g_plan.drivers) {
+    if (std::ranges::find(order, d.name, &FinishEntry::name) == order.end()) {
+      left.push_back(d.name);
+    }
+  }
+  bool player = false;
+  for (FinishEntry& entry : order) {
+    if (entry.name == "?") {
+      if (left.empty()) {
+        REXLOG_WARN("AI career: a car in the finish is nobody's; the race is not counted");
+        return;
+      }
+      entry.name = left.front();
+      left.erase(left.begin());
+    }
+    player |= entry.name.empty();
+  }
+  if (!player) {
+    return;
+  }
+  g_next = g_season;
+  g_outcome = g_next.Finish(g_plan, order, g_tuning);
+  g_phase = Phase::kFinished;
+  std::string list;
+  for (const FinishEntry& entry : order) {
+    list += std::format(" {} ({:+.1f} s{})", entry.name.empty() ? "YOU" : LabelOf(entry.name),
+                        entry.gap, entry.wrongs ? std::format(", {} wrongs", entry.wrongs)
+                                                : std::string());
+  }
+  REXLOG_INFO("AI career: finished P{} of {} (expected P{}):{}", g_outcome.place, g_outcome.cars,
+              g_outcome.expected, list);
+  for (const BountyResult& bounty : g_outcome.bounties) {
+    REXLOG_INFO("AI career:   target {} {}: {} CR", bounty.label, bounty.hit ? "beaten" : "missed",
+                bounty.credits);
+  }
+  for (const SeasonChange& change : g_outcome.changes) {
+    REXLOG_INFO("AI career:   {}", change.text);
+  }
+  REXLOG_INFO("AI career:   {} CR on top of the winnings once the race is booked",
+              g_outcome.credits);
+  BuildResults();
+}
+
+uint32_t Payout(uint32_t amount, double wall_seconds) {
+  const std::lock_guard lock(g_mutex);
+  if (g_phase != Phase::kFinished) {
+    return amount;
+  }
+  g_season = std::move(g_next);
+  g_next = Season{};
+  g_phase = Phase::kPaid;
+  g_active.store(false);
+  Save();
+  const uint32_t total = amount + uint32_t(std::max(0, g_outcome.credits));
+  REXLOG_INFO("AI career: race booked: {} CR winnings + {} CR bounties = {} CR", amount,
+              g_outcome.credits, total);
+  Card card{0.225f, 0.845f, 0.53f, 0.14f};
+  const auto hits = std::ranges::count_if(g_outcome.bounties, &BountyResult::hit);
+  if (g_outcome.credits > 0) {
+    card.rows.push_back(Flavor(Say(hits == 0 ? "result.win"
+                                   : size_t(hits) == g_outcome.bounties.size() ? "bounty.sweep"
+                                                                               : "bounty.some")));
+    card.rows.push_back(Line(Kind::kText,
+                             std::format("Bounties paid: {} on top of the race winnings",
+                                         Credits(g_outcome.credits)),
+                             kGold, {"1f4b8"}));
+  } else {
+    card.rows.push_back(Flavor(Say(g_outcome.standing_after == 1 ? "standings.lead"
+                                                                 : "standings.chase")));
+  }
+  card.rows.push_back(Line(Kind::kText, std::format("Championship: {} with {} points",
+                                                    Ordinal(g_outcome.standing_after),
+                                                    g_season.player.points)));
+  if (REXCVAR_GET(fm4_ai_career_cards)) {
+    g_paid = std::move(card);
+    g_paid_at = wall_seconds;
+  }
+  return total;
+}
+
+void RaceOver() {
+  const std::lock_guard lock(g_mutex);
+  // A restart has its new grid already (kGrid); a race left without its payout does not count.
+  if (g_phase == Phase::kRacing || g_phase == Phase::kFinished) {
+    REXLOG_INFO("AI career: the race ended without being booked: the season stays as it was");
+    g_phase = Phase::kNone;
+    g_active.store(false);
+  }
+  g_banner.reset();
+}
+
+// --- The overlay ---
+
+std::vector<Card> VisibleCards(double wall_seconds) {
+  const std::lock_guard lock(g_mutex);
+  std::vector<Card> cards;
+  if (g_phase == Phase::kGrid && g_prerace && g_briefing) {
+    cards.push_back(*g_briefing);
+  }
+  if (g_phase == Phase::kFinished && g_postrace && g_results) {
+    cards.push_back(*g_results);
+  }
+  const auto fading = [&](const std::optional<Card>& card, double at, double seconds) {
+    if (const float alpha = card ? FadeAlpha(wall_seconds - at, seconds) : 0.0f; alpha > 0) {
+      cards.push_back(*card);
+      cards.back().alpha = alpha;
+    }
+  };
+  fading(g_banner, g_banner_at, kBannerSeconds);
+  fading(g_paid, g_paid_at, kPaidSeconds);
+  return cards;
+}
+
+bool Showing(double wall_seconds) {
+  const std::lock_guard lock(g_mutex);
+  return (g_phase == Phase::kGrid && g_prerace && g_briefing) ||
+         (g_phase == Phase::kFinished && g_postrace && g_results) ||
+         (g_banner && wall_seconds - g_banner_at < kBannerSeconds) ||
+         (g_paid && wall_seconds - g_paid_at < kPaidSeconds);
+}
+
+void DrawSection() {
+  const std::lock_guard lock(g_mutex);
+  Load();
+  if (!g_season.readable()) {
+    ImGui::TextUnformatted("career-season.txt is from a newer version: the season is off.");
+    return;
+  }
+  const SeasonTuning tuning = Tuning();
+  static const SpokenLine lead = Say("standings.lead"), chase = Say("standings.chase");
+  const int standing = g_season.StandingOf("");
+  ImGui::TextWrapped("%s", (standing == 1 ? lead : chase).text.c_str());
+  const int level = std::min(g_season.field_level, tuning.field_levels);
+  ImGui::Text("%d races. You are %s with %d points. Bounties earned: %s.", g_season.races,
+              Ordinal(standing).c_str(), g_season.player.points,
+              Credits(g_season.bounty_bank).c_str());
+  ImGui::Text("Field level %d: every driver %s skill.", level,
+              Percent(tuning.field_skill * float(level)).c_str());
+  ImGui::Text("Momentum %s %+d: %s.", std::string(MomentumLabel(g_season.momentum)).c_str(),
+              g_season.momentum, MomentumEffect(g_season.momentum, tuning).c_str());
+  ImGui::Text("Your garage +%d, last upgrade %d races ago.", g_season.player.garage,
+              g_season.since_upgrade);
+
+  ImGui::SeparatorText("Standings");
+  constexpr ImGuiTableFlags kFlags =
+      ImGuiTableFlags_Borders | ImGuiTableFlags_RowBg | ImGuiTableFlags_SizingFixedFit;
+  if (ImGui::BeginTable("career_standings", 11, kFlags)) {
+    for (const char* header : {"", "Driver", "Points", "Wins", "Podiums", "Races", "Rating", "Form",
+                               "Grudge", "Garage", "Studied"}) {
+      ImGui::TableSetupColumn(header);
+    }
+    ImGui::TableHeadersRow();
+    int place = 0;
+    for (const StandingRow& row : g_season.Standings()) {
+      ImGui::TableNextRow();
+      const auto cell = [](const std::string& text) {
+        ImGui::TableNextColumn();
+        ImGui::TextUnformatted(text.c_str());
+      };
+      cell(std::to_string(++place));
+      cell(row.driver ? LabelOf(row.name) : "YOU");
+      cell(std::to_string(row.racer->points));
+      cell(std::to_string(row.racer->wins));
+      cell(std::to_string(row.racer->podiums));
+      cell(std::to_string(row.racer->starts));
+      cell(std::format("{:.0f}", row.racer->rating));
+      cell(FormText(row.racer->form));
+      cell(row.driver ? std::string(size_t(row.driver->heat), '*') : "");
+      cell(std::format("+{}", row.racer->garage));
+      cell(row.driver && row.driver->studied > 0 ? Percent(row.driver->studied) : "");
+    }
+    ImGui::EndTable();
+  }
+
+  if (ImGui::TreeNode("Last races")) {
+    for (auto race = g_season.log.rbegin(); race != g_season.log.rend(); ++race) {
+      std::string list;
+      for (size_t i = 0; i < race->finish.size(); ++i) {
+        list += std::format("{}{} {}", i ? ", " : "", i + 1,
+                            race->finish[i].empty() ? "YOU" : LabelOf(race->finish[i]));
+      }
+      for (const auto& target : race->targets) {
+        list += std::format("{} {} {}", &target == race->targets.data() ? ".  Targets:" : ",",
+                            LabelOf(target.name), target.hit ? Credits(target.credits) : "missed");
+      }
+      ImGui::BulletText("Event %d, race %d: %s", race->event, race->race, list.c_str());
+    }
+    ImGui::TreePop();
+  }
+
+  if (ImGui::TreeNode("Numbers (from the next race on)")) {
+    for (const Slider& slider : kSliders) {
+      if (slider.group) {
+        ImGui::SeparatorText(slider.group);
+      }
+      float value = std::strtof(rex::cvar::GetFlagByName(slider.cvar).c_str(), nullptr);
+      ImGui::SetNextItemWidth(200.0f);
+      if (ImGui::SliderFloat(slider.label, &value, slider.low, slider.high, slider.format)) {
+        rex::cvar::SetFlagByName(slider.cvar, std::format("{}", slider.count ? std::round(value)
+                                                                             : value));
+      }
+      if (ImGui::IsItemDeactivatedAfterEdit()) {
+        REXLOG_INFO("AI career: {} = {}", slider.cvar, value);
+      }
+    }
+    if (ImGui::Button("Reset all to the defaults##career")) {
+      const SeasonTuning defaults;
+      for (const Slider& slider : kSliders) {
+        rex::cvar::SetFlagByName(
+            slider.cvar, std::format("{:.4g}", slider.number ? defaults.*slider.number / slider.scale
+                                                             : float(defaults.*slider.count)));
+      }
+      REXLOG_INFO("AI career: numbers reset to the defaults");
+    }
+    ImGui::TreePop();
+  }
+}
+
+}  // namespace fm4_static_recomp::aicareer

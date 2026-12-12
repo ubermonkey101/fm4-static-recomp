@@ -656,7 +656,7 @@ LOTUS Club Showcase (Events.Id 72), race Iberian Short Circuit Reverse, Lotus El
 | S2 | Can a mod reorder the start grid before the cars are placed | **PASS**: reversing the slot bytes put the player 3rd instead of 6th, on the STARTING GRID screen and on track |
 | S3 | Where the race payout is added, can a mod add to it | **PASS**: one add per finished race, right before it is saved |
 | S4 | Player car PI and class at race start; upgrade purchases | **PASS** from the game's own SQL text (no new hook) |
-| S5 | Can an overlay take the D-pad on the pre-race screen without the menu moving | **PASS on PC**; Deck not tested yet |
+| S5 | Can an overlay take the D-pad on the pre-race screen without the menu moving | **PASS** on PC and Deck |
 
 ### Spike cvars
 
@@ -747,7 +747,8 @@ bits before the game sees them.
   grab off one DOWN moved START RACE to STARTING GRID. The panel showed target 8 of 8.
 - Caveat: the left stick still moves the menu (only the D-pad is taken), and a grabbed press no
   longer wakes the faded menu.
-- Deck: not tested yet.
+- Steam Deck, career menu: the same. Five D-pad presses went to the panel and the menu cursor
+  stayed on CARS; with the grab off it moved again. (Scripted presses, not the physical D-pad.)
 
 ### Test driver
 

@@ -34,6 +34,7 @@
 #include <rex/ui/window_listener.h>
 #include <rex/ui/windowed_app_context.h>
 
+#include "ai_career.h"
 #include "ai_reactions.h"
 
 #if defined(__linux__)
@@ -181,6 +182,9 @@ class Fm4App final : public rex::ReXApp {
     // The AI drivers' memory of this player: beside the profile's user folder.
     fm4_static_recomp::aireactions::SetMemoryFile(paths.user_data_root.parent_path() /
                                                   "ai-drivers.txt");
+    // The career season, beside it.
+    fm4_static_recomp::aicareer::SetSeasonFile(paths.user_data_root.parent_path() /
+                                               "career-season.txt");
     fm4_static_recomp::headmotion::SetSettingsPath(config_root / "head_motion.ini");
   }
 
@@ -432,6 +436,8 @@ class Fm4App final : public rex::ReXApp {
                          [] { fm4_static_recomp::aireactions::DrawDebugSection(); });
     moddebug::AddSection("AI difficulty", [] { return fm4_static_recomp::aireactions::Enabled(); },
                          [] { fm4_static_recomp::aireactions::DrawDifficultySection(); });
+    moddebug::AddSection("Career", [] { return fm4_static_recomp::aicareer::Enabled(); },
+                         [] { fm4_static_recomp::aicareer::DrawSection(); });
     moddebug::AddSection("Car radar", [] { return fm4_static_recomp::carradar::Enabled(); },
                          [] { fm4_static_recomp::carradar::DrawDebugSection(); });
     moddebug::AddSection("Lens effects", [] { return fm4_static_recomp::lens::Enabled(); },

@@ -2,6 +2,7 @@
 // BSD 3-Clause License: see LICENSE in the repository root.
 #include "ai_reactions.h"
 
+#include "ai_career.h"
 #include "ai_career_spike.h"
 #include "ai_drama.h"
 #include "ai_field.h"
@@ -281,6 +282,7 @@ struct Race {
   bool paused = false;    // the cars stopped stepping but are still there
   double paused_since = 0;
   std::vector<DriveSettings> band;             // by car: the rubber band's
+  std::vector<std::optional<DriverPlan>> career;  // by car: the career season's, once named
   std::vector<double> gap;                     // by car: seconds behind the player (- ahead)
   double next_difficulty = 0;                  // the F3 difficulty table's next refresh
   std::mt19937 field_random{std::random_device{}()};
@@ -906,6 +908,21 @@ void UpdateMoods(uint8_t* base, const GuestCall& call) {
       // A rival of the player's: every change stronger.
       settings = Magnify(settings, 1.0f + 0.5f * k.rivals);
     }
+    // The career season's part, after the rival's multiplier so its caps hold.
+    const DriverPlan* const career =
+        car < g_race.career.size() && g_race.career[car] ? &*g_race.career[car] : nullptr;
+    if (career) {
+      settings.pace *= career->skill;
+      settings.torque *= career->torque;
+      if (career->aggression > 0) {
+        const float now = settings.aggression.value_or(g_race.drivers[car]->aggression);
+        settings.aggression = std::max(now, std::min(1.0f, now + career->aggression));
+      }
+      if (career->room > 0) {
+        const float now = settings.clearance.value_or(g_race.drivers[car]->clearance);
+        settings.clearance = std::min(now, std::max(0.2f, now - career->room));
+      }
+    }
     // A friend moving over for the player.
     const bool yielding = FriendYielding(car);
     if (yielding) {
@@ -919,7 +936,7 @@ void UpdateMoods(uint8_t* base, const GuestCall& call) {
     if (settings == g_race.drivers[car]->applied) {
       continue;
     }
-    REXLOG_INFO("AI reactions: t={:.2f} P{} (#{}) {}, {}{}{}{}{}{}{}{}{}{}{}{}{}{}: pace x{:.2f}, "
+    REXLOG_INFO("AI reactions: t={:.2f} P{} (#{}) {}, {}{}{}{}{}{}{}{}{}{}{}{}{}{}{}: pace x{:.2f}, "
                 "aggression {}, clearance {}, torque x{:.2f}",
                 g_clock - g_race.started, g_race.order.Position(car), car, MoodName(mood),
                 NerveName(nerve),
@@ -940,6 +957,9 @@ void UpdateMoods(uint8_t* base, const GuestCall& call) {
                 pack == DriveSettings{} ? "" : ", pack",
                 after ? std::format(", after #{}", chased) : std::string(),
                 g_race.drivers[car]->base == DriveSettings{} ? "" : " (improved rival)",
+                career ? std::format(", season skill x{:.3f} torque x{:.2f} grudge {}",
+                                     career->skill, career->torque, career->heat)
+                       : std::string(),
                 settings.pace,
                 settings.aggression ? std::format("{:.2f}", *settings.aggression) : "game's",
                 settings.clearance ? std::format("{:.1f} m", *settings.clearance) : "game's",
@@ -1156,24 +1176,36 @@ void RecordRace() {
   SaveMemory();
 }
 
-// One CPlayer's name and the car it drives, if `at` is one.
-void ReadPlayer(const uint8_t* base, uint32_t at) {
-  const uint32_t car = Word(base, at + kPlayerCar);
+// A CPlayer's name as the game has it, empty if it has none.
+std::u16string RawPlayerName(const uint8_t* base, uint32_t at) {
   const uint32_t value = Word(base, at + kPlayerName);
-  if (!InGuest(car, kCarPosition + 12) || !Committed(base, car, kCarPosition + 12) ||
-      Word(base, car + kCarPlayer) != at || !InGuest(value, 12) ||
-      !Committed(base, value, 12) || Word(base, value) != kNameValueVtable) {
-    return;
+  if (!InGuest(value, 12) || !Committed(base, value, 12) ||
+      Word(base, value) != kNameValueVtable) {
+    return {};
   }
   const uint32_t text = Word(base, value + 4);
   const uint32_t length = Word(base, value + 8);
   if (length < 2 || length > 64 || !InGuest(text, length * 2) ||
       !Committed(base, text, length * 2)) {
-    return;
+    return {};
   }
   std::u16string raw;
   for (uint32_t i = 0; i + 1 < length; ++i) {
     raw += char16_t(base[text + 2 * i] << 8 | base[text + 2 * i + 1]);
+  }
+  return raw;
+}
+
+// One CPlayer's name and the car it drives, if `at` is one.
+void ReadPlayer(const uint8_t* base, uint32_t at) {
+  const uint32_t car = Word(base, at + kPlayerCar);
+  if (!InGuest(car, kCarPosition + 12) || !Committed(base, car, kCarPosition + 12) ||
+      Word(base, car + kCarPlayer) != at) {
+    return;
+  }
+  const std::u16string raw = RawPlayerName(base, at);
+  if (raw.empty()) {
+    return;
   }
   const Vec3 position = LoadVec3(base, car + kCarPosition);
   for (size_t i = 0; i < g_race.cars.size(); ++i) {
@@ -1191,6 +1223,9 @@ void ReadPlayer(const uint8_t* base, uint32_t at) {
             g_race.personalities[i] = personality;
           }
           RememberDriver(i, name);
+          if (i < g_race.career.size()) {
+            g_race.career[i] = aicareer::PlanFor(OriginalName(name));
+          }
         }
         REXLOG_INFO("AI reactions: car #{} is driven by \"{}\" (CPlayer {:08X}){}", i, name, at,
                     i > 0 ? std::format(", a {} (confidence {:.2f})",
@@ -1276,6 +1311,7 @@ void StartRace(std::vector<uint32_t> ai_cars, std::vector<uint32_t> dynamics) {
   g_race.paused = false;
   g_race.colors.assign(g_race.ai_cars.size(), 0);
   g_race.band.assign(g_race.ai_cars.size(), DriveSettings{});
+  g_race.career.assign(g_race.ai_cars.size(), std::nullopt);
   Lines().NewRace();
   g_race.director.SetLineSource(
       [](std::string_view situation, const Personality& personality, bool rival, int count) {
@@ -1315,6 +1351,28 @@ void StartRace(std::vector<uint32_t> ai_cars, std::vector<uint32_t> dynamics) {
 // The player took the flag: the race goes into the drivers' memory, their driving back to the
 // game's, and every reaction ends at once (the cars drive on to the results).
 void FinishRace(uint8_t* base, const GuestCall& call) {
+  if (aicareer::WantsFinish()) {
+    // The season's result: everyone in order, with the gap to the player.
+    const double player = g_race.order.Progress(0);
+    std::vector<std::pair<int, FinishEntry>> cars;
+    for (size_t i = 0; i < g_race.cars.size(); ++i) {
+      FinishEntry entry;
+      if (i > 0) {
+        entry.name = i < g_race.names.size() && !g_race.names[i].empty()
+                         ? std::string(OriginalName(g_race.names[i]))
+                         : "?";
+        entry.gap = g_race.gaps.Gap(player, g_race.order.Progress(i));
+        entry.wrongs = g_race.director.Wrongs(i);
+      }
+      cars.emplace_back(g_race.order.Position(i), std::move(entry));
+    }
+    std::ranges::stable_sort(cars, {}, &std::pair<int, FinishEntry>::first);
+    std::vector<FinishEntry> order;
+    for (auto& car : cars) {
+      order.push_back(std::move(car.second));
+    }
+    aicareer::Finish(std::move(order));
+  }
   RestoreDrivers(base, call);
   RecordRace();
   g_race.finished = true;
@@ -1331,6 +1389,7 @@ void StopRace(uint8_t* base, const GuestCall& call, const char* why) {
   if (!g_race.cars.empty()) {
     RecordRace();
   }
+  aicareer::RaceOver();
   g_race.racing = false;
   g_race.finished = false;
   g_race.recorded = false;
@@ -1343,6 +1402,7 @@ void StopRace(uint8_t* base, const GuestCall& call, const char* why) {
   g_race.cars.clear();
   g_race.names.clear();
   g_race.improved.clear();
+  g_race.career.clear();
   g_race.name_cursor = 0;
   {
     const std::lock_guard lock(g_feed_mutex);
@@ -1445,6 +1505,18 @@ void React(std::optional<Reaction> reaction) {
   ShowOverlay(true);
 }
 
+// The season's icons for a car's bubble or mark.
+void MarkCareer(FloatingEmote& emote, int car) {
+  // Not on the grid: the briefing is up, and its targets can still change.
+  if (g_race.racing && car > 0 && size_t(car) < g_race.career.size() &&
+      g_race.career[size_t(car)]) {
+    const DriverPlan& plan = *g_race.career[size_t(car)];
+    emote.heat = plan.heat;
+    emote.target = plan.target;
+    emote.upgraded = plan.garage_gap > 0;
+  }
+}
+
 // The emotes over the cars this frame, for the overlay.
 void UpdateFloating() {
   std::vector<FloatingEmote> floating;
@@ -1496,6 +1568,7 @@ void UpdateFloating() {
           emote.color = bubble.color;
           emote.rival = bubble.rival;
           emote.friendly = bubble.friendly;
+          MarkCareer(emote, bubble.car);
           floating.push_back(std::move(emote));
         }
       }
@@ -1507,6 +1580,7 @@ void UpdateFloating() {
           mark.friend_marker = true;
           mark.friendly = true;
           mark.color = CarColor(car);
+          MarkCareer(mark, car);
           floating.push_back(std::move(mark));
         }
       }
@@ -1521,6 +1595,21 @@ void UpdateFloating() {
           mark.name = DriverLabel(
               size_t(car) < g_race.names.size() ? g_race.names[size_t(car)] : std::string(),
               mark.position);
+          MarkCareer(mark, car);
+          floating.push_back(std::move(mark));
+        }
+      }
+      // The season's bounty targets, marked all race (on the mark above when there is one).
+      for (size_t car = 1; car < g_race.career.size(); ++car) {
+        if (!g_race.racing || !g_race.career[car] || !g_race.career[car]->target || g_race.rivals.Is(int(car)) ||
+            g_race.friends.Is(int(car))) {
+          continue;
+        }
+        if (const auto at = place(int(car))) {
+          FloatingEmote mark{false, Emoji::kAngry, g_race.order.Position(car), *at};
+          mark.emoji_code = "1f3af";
+          mark.target_marker = true;
+          MarkCareer(mark, int(car));
           floating.push_back(std::move(mark));
         }
       }
@@ -1652,6 +1741,9 @@ void UpdateDifficulty() {
         row.max_perf = driver.max_perf;
         row.skill_resets = driver.skill_resets;
         row.torque_resets = driver.torque_resets;
+      }
+      if (car < g_race.career.size()) {
+        row.career = g_race.career[car];
       }
       shown.cars.push_back(std::move(row));
     }
@@ -2041,13 +2133,18 @@ void UpdateDrama(double step_seconds, const std::vector<double>& progress) {
     UpdateFriends();
   }
   const float close = g_race.rivals.options().close_metres;
-  const BandOptions band = CurrentBand();
+  const BandOptions band = aicareer::AdjustBand(CurrentBand());
   g_race.mistakes.SetOptions(CurrentMistakes());
   for (size_t car = 1; car < progress.size(); ++car) {
     const double gap = g_race.gaps.Gap(progress[0], progress[car]);
     g_race.gap[car] = gap;
     if (behaviour) {
       g_race.band[car] = RubberBand(player_position, gap, g_race.rivals.Is(int(car)), band);
+      if (gap > 0 && car < g_race.career.size() && g_race.career[car] &&
+          g_race.career[car]->catch_up > 1.0f) {
+        // A grudge chases harder.
+        g_race.band[car] = Magnify(g_race.band[car], g_race.career[car]->catch_up);
+      }
       if (g_race.rivals.Is(int(car))) {
         g_race.rival_settings[car] = RivalSettings(gap, NearPlayer(int(car), 30.0f));
       }
@@ -2562,6 +2659,19 @@ void TickRace(uint8_t* base, double step_seconds, const GuestCall& call) {
       stepped.push_back(dynamics);
     }
   }
+  aicareer::Tick(base, WallSeconds());
+  if (aicareer::TakeNewGrid() && g_race.active) {
+    // A new race, or a restart: the same cars may come back at the same addresses.
+    StopRace(base, call, "a new grid");
+    g_race.active = false;
+  }
+  if (g_race.racing && !g_race.finished && aicareer::PostRace() && aicareer::WantsFinish()) {
+    FinishRace(base, call);  // a race whose laps are not known: the post-race menu ends it
+  }
+  static bool career_shown = false;
+  const bool career_showing = aicareer::Showing(WallSeconds());
+  const bool career_gone = career_shown && !career_showing;
+  career_shown = career_showing;
   // Paused: the cars stop stepping but are still there. The race goes on afterwards; the debug
   // view keeps its last frame so it can be read.
   if (stepped.empty() && g_race.active && !g_race.ai_cars.empty() && CarsThere(base) &&
@@ -2590,8 +2700,10 @@ void TickRace(uint8_t* base, double step_seconds, const GuestCall& call) {
         g_debug_view->header += "  PAUSED";
       }
     }
-    if (g_debug.load(std::memory_order_relaxed)) {
+    if (g_debug.load(std::memory_order_relaxed) || career_showing) {
       ShowOverlay(true);
+    } else if (career_gone) {
+      ShowOverlay(false);
     }
     return;
   }
@@ -2607,7 +2719,8 @@ void TickRace(uint8_t* base, double step_seconds, const GuestCall& call) {
     const std::lock_guard lock(g_feed_mutex);
     overlay_needed = g_feed.Active(WallSeconds()) || g_bubbles.Active(WallSeconds()) ||
                      !g_floating.empty() || g_meter.Visible(WallSeconds()).has_value() ||
-                     g_debug_view.has_value() || !aicareerspike::Panel().empty();
+                     g_debug_view.has_value() || career_showing ||
+                     !aicareerspike::Panel().empty();
   }
   if (overlay_needed) {
     ShowOverlay(true);
@@ -2693,6 +2806,11 @@ void TickRace(uint8_t* base, double step_seconds, const GuestCall& call) {
       const std::lock_guard lock(g_feed_mutex);
       g_meter.ShowStart(WallSeconds(), g_reputation.score());
     }
+    // The briefing's last word on the targets is in now.
+    for (size_t i = 1; i < g_race.career.size() && i < g_race.names.size(); ++i) {
+      g_race.career[i] = aicareer::PlanFor(OriginalName(g_race.names[i]));
+    }
+    aicareer::SetOff(WallSeconds());
     ShowOverlay(true);
     React(g_race.director.OnStart(g_clock, g_race.order));
     if (REXCVAR_GET(fm4_ai_reactions_debug_view) && !g_debug.load()) {
@@ -2766,7 +2884,9 @@ void TickRace(uint8_t* base, double step_seconds, const GuestCall& call) {
     }
     React(std::move(reaction));
   }
-  if (const int laps = g_race_laps.load(std::memory_order_relaxed);
+  // A Quick Race's laps come from its setup, a career race's from the season's table.
+  const int setup_laps = g_race_laps.load(std::memory_order_relaxed);
+  if (const int laps = setup_laps > 0 ? setup_laps : aicareer::Laps();
       laps > 0 && g_race.order.Laps(0) >= laps) {
     FinishRace(base, call);
     return;
@@ -2810,6 +2930,29 @@ void SetOverlayHost(std::function<void(bool show)> host) {
 }
 
 void SetMemoryFile(const std::filesystem::path& path) { g_memory_path = path; }
+
+std::string PlayerName(const uint8_t* base, uint32_t player) {
+  if (!InGuest(player, kPlayerCar + 4) || !Committed(base, player, kPlayerCar + 4) ||
+      !Committed(base, player + kPlayerName, 4)) {
+    return {};
+  }
+  return DriverName(RawPlayerName(base, player));
+}
+
+bool QuickRaceNext() { return g_race_laps.load(std::memory_order_relaxed) > 0; }
+
+std::optional<CareerMark> CareerMarkFor(uint32_t dynamics) {
+  if (!g_race.racing || g_race.finished) {
+    return std::nullopt;
+  }
+  const auto it = std::ranges::find(g_race.dynamics, dynamics);
+  const size_t car = size_t(it - g_race.dynamics.begin());
+  if (it == g_race.dynamics.end() || car >= g_race.career.size() || !g_race.career[car]) {
+    return std::nullopt;
+  }
+  const DriverPlan& plan = *g_race.career[car];
+  return CareerMark{plan.heat, plan.target, std::max(0, plan.garage_gap)};
+}
 
 namespace {
 std::mutex g_frame_counter_mutex;

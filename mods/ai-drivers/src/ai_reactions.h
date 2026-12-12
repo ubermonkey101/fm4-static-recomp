@@ -11,6 +11,7 @@
 
 #include "ai_drama.h"
 #include "ai_reactions_logic.h"
+#include "ai_season.h"
 
 namespace rex::ui {
 class ImGuiDialog;
@@ -28,6 +29,18 @@ bool Enabled();
 bool CustomNames();
 // The lap count race setup gave the next race (game thread); 0: unknown.
 void SetRaceLaps(int laps);
+// The next race is a Quick Race (race setup gave it a lap count).
+bool QuickRaceNext();
+// The name of the driver a CPlayer is for, as the player sees it; empty when it has none yet.
+std::string PlayerName(const uint8_t* base, uint32_t player);
+// What the career season shows of a car, for the radar; nothing outside a career race
+// (the game thread).
+struct CareerMark {
+  int heat = 0;        // the grudge, 0 to 3
+  bool target = false;
+  int upgrades = 0;    // steps ahead of the player's garage
+};
+std::optional<CareerMark> CareerMarkFor(uint32_t dynamics);
 
 // --- From the game hooks (src/game_hooks.cpp) ---
 // The CAICar constructor has finished (any thread).
@@ -78,6 +91,11 @@ struct FloatingEmote {
   bool rival = false;         // said by a rival: the bubble gets the rival's flare
   bool friendly = false;      // said by a friend: the bubble gets the friend's look
   bool friend_marker = false; // a friend of the player's this race: a small mark all race
+  // The career season's: icons only.
+  bool target_marker = false;  // a bounty target: a reticle all race
+  int heat = 0;                // the grudge's flames
+  bool target = false;
+  bool upgraded = false;       // a better car than the player's: a wrench
 };
 std::vector<FloatingEmote> FloatingEmotes();
 // The overlay's drawing time, for the log's perf lines.
@@ -126,6 +144,7 @@ struct DifficultyCar {
   float live_torque = 1;      // the car's torque factor now
   float max_perf = 0;         // metres behind the player from which the game gives max skill
   uint32_t skill_resets = 0, torque_resets = 0;
+  std::optional<DriverPlan> career;  // the season's part, with its sources
 };
 struct DifficultyShown {
   bool racing = false;

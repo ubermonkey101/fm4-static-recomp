@@ -43,6 +43,7 @@
 
 #include "audio_gain.h"
 #include "ai_autopilot.h"
+#include "ai_career.h"
 #include "ai_career_spike.h"
 #include "ai_names.h"
 #include "ai_reactions.h"
@@ -1771,18 +1772,21 @@ void Fm4MainLoopSession(PPCRegister& r11) {
 void Fm4RaceMenuSceneCreated(PPCRegister& r3) {
   FM4_HOOK_CENSUS();
   fm4_static_recomp::input::GameInputContext().RaceMenuSceneCreated(r3.u32);
+  fm4_static_recomp::aicareer::SceneCreated(r3.u32);
   REXLOG_INFO("Race menu scene created {:08X}", r3.u32);
 }
 
 void Fm4RaceSubmenuSceneCreated(PPCRegister& r3) {
   FM4_HOOK_CENSUS();
   fm4_static_recomp::input::GameInputContext().RaceSubmenuSceneCreated(r3.u32);
+  fm4_static_recomp::aicareer::SceneCreated(r3.u32);
   REXLOG_INFO("Race submenu scene created {:08X}", r3.u32);
 }
 
 void Fm4RaceMenuSceneDestroyed(PPCRegister& r3) {
   FM4_HOOK_CENSUS();
   fm4_static_recomp::input::GameInputContext().RaceMenuSceneDestroyed(r3.u32);
+  fm4_static_recomp::aicareer::SceneDestroyed(r3.u32);
   REXLOG_INFO("Race menu scene destroyed {:08X}", r3.u32);
 }
 
@@ -1899,6 +1903,7 @@ static void SpikePadRead(uint32_t state, uint32_t result) {
   const bool driving = fm4_static_recomp::input::CurrentInputContext() ==
                        fm4_static_recomp::input::InputContext::kDriving;
   fm4_static_recomp::aicareerspike::NotePadRead(base, state, result, !driving);
+  fm4_static_recomp::aicareer::PadRead(base, state, result, !driving);
   // The career spikes' test autopilot: X_INPUT_STATE's triggers at +6/+7, the left stick's x
   // (big-endian) at +8.
   fm4_static_recomp::aiautopilot::PadInput pad;
@@ -1932,19 +1937,25 @@ void Fm4PadReadC(PPCRegister& r1, PPCRegister& r3) {
 // the start grid once ordered (S2/S4), the profile's credit adds (S3).
 void Fm4SqlParse(PPCRegister& r4) {
   FM4_HOOK_CENSUS();
-  fm4_static_recomp::aicareerspike::NoteSql(
-      rex::system::kernel_state()->memory()->virtual_membase(), r4.u32);
+  uint8_t* const base = rex::system::kernel_state()->memory()->virtual_membase();
+  fm4_static_recomp::aicareerspike::NoteSql(base, r4.u32);
+  fm4_static_recomp::aicareer::NoteSql(base, r4.u32);
 }
 
 void Fm4GridSlotsAssigned(PPCRegister& r30, PPCRegister& r31) {
   FM4_HOOK_CENSUS();
-  fm4_static_recomp::aicareerspike::NoteGrid(
-      rex::system::kernel_state()->memory()->virtual_membase(), r31.u32, r30.u32);
+  uint8_t* const base = rex::system::kernel_state()->memory()->virtual_membase();
+  fm4_static_recomp::aicareer::AssignGrid(base, r31.u32, r30.u32,
+                                          fm4_static_recomp::aireactions::QuickRaceNext());
+  fm4_static_recomp::aicareerspike::NoteGrid(base, r31.u32, r30.u32);
 }
 
 void Fm4RacePayout(PPCRegister& r11) {
   FM4_HOOK_CENSUS();
-  r11.u64 = fm4_static_recomp::aicareerspike::NoteRacePayout(r11.u32);
+  const double now =
+      std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count();
+  r11.u64 = fm4_static_recomp::aicareer::Payout(
+      fm4_static_recomp::aicareerspike::NoteRacePayout(r11.u32), now);
 }
 
 namespace {
