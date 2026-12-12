@@ -60,6 +60,7 @@
 #include "head_motion_debug.h"
 #include "mod_debug_menu.h"
 #include "car_radar_game.h"
+#include "other_cars_audio.h"
 #include "tool_mode.h"
 #include "ui/controls_page.h"
 #include "ui/gameplay_page.h"
@@ -180,6 +181,7 @@ class Fm4App final : public rex::ReXApp {
     fm4_static_recomp::aicareer::SetSeasonFile(paths.user_data_root.parent_path() /
                                                "career-season.txt");
     fm4_static_recomp::headmotion::SetSettingsPath(config_root / "head_motion.ini");
+    fm4_static_recomp::otheraudio::SetSettingsPath(config_root / "other_cars_audio.ini");
   }
 
   void OnPreSetup(rex::RuntimeConfig& config) override {

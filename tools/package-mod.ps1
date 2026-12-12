@@ -55,11 +55,12 @@ function Get-NormalizedSha256Bytes([byte[]]$Bytes) {
 }
 
 # The changed files the launcher's source payload holds (tools/package-source.ps1), and the AI
-# drivers mod's code and assets (mods/ai-drivers) and the car radar's code (mods/car-radar), which
+# drivers mod's code and assets (mods/ai-drivers) and the car radar's and other cars' volume mods'
+# code (mods/car-radar, mods/other-cars-audio), which
 # CMakeLists.txt builds from there.
 $changed = @(Invoke-Git @('diff', '--name-status', '--no-renames', $BaseCommit, 'HEAD') | ForEach-Object {
     $status, $path = $_ -split "`t", 2
-    if ($path -match '^(src/|config/rexglue/|CMakeLists\.txt$|mods/ai-drivers/(src|assets)/|mods/car-radar/src/)') {
+    if ($path -match '^(src/|config/rexglue/|CMakeLists\.txt$|mods/ai-drivers/(src|assets)/|mods/(car-radar|other-cars-audio)/src/)') {
         if ($status -notin 'A', 'M') { throw "Only added and changed files can be packed: $status $path" }
         [pscustomobject]@{ Status = $status; Path = $path }
     }
