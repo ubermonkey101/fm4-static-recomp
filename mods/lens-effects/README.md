@@ -8,8 +8,8 @@ MODS page (**LENS EFFECTS**, game option `--fm4_lens_effects`), with these setti
 
 | Setting | Option | Default |
 |---|---|---|
-| Distortion | `fm4_lens_distortion` | 30 % (0 to 100; the whole picture stays on screen; 100 magnifies the centre 1.43x) |
-| Colour fringe | `fm4_lens_fringe` | 0 % |
+| Distortion | `fm4_lens_distortion` | 50 % (0 to 100; a fisheye, the corners stay filled) |
+| Colour fringe | `fm4_lens_fringe` | 25 % |
 | Sharp distortion | `fm4_lens_sharp` | on: DLSS or FSR 2/3/4 upscale up to 1.25x larger than the screen while distorting |
 | Streaks | `fm4_lens_streaks` | 100 % (0 to 200) |
 | Streak length | `fm4_lens_streak_length` | 60 % of the screen width |
@@ -20,6 +20,10 @@ MODS page (**LENS EFFECTS**, game option `--fm4_lens_effects`), with these setti
 | Dirty lens | `fm4_lens_dirt` | 50 % (0 to 200) |
 | Dirt amount | `fm4_lens_dirt_amount` | 100 % (0 to 200) |
 | Dirt size | `fm4_lens_dirt_size` | 100 % (50 to 200) |
+| Camera shake | `fm4_lens_shake` | 50 % |
+| Dark corners | `fm4_lens_vignette` | 30 % |
+| Sharpening | `fm4_lens_sharpen` | 40 % |
+| Contrast | `fm4_lens_contrast` | 25 % |
 | Ghosts | `fm4_lens_ghosts` | 0 % |
 
 The debug overlay (F3) has a **Lens effects** section with the settings as sliders for the
@@ -92,3 +96,20 @@ section says the SDK lacks the effects.
 - **Distortion:** the source offset is the output offset times `1 - c (1 - x^2)(1 - y^2)`. The
   border maps onto itself, so nothing is cropped and nothing is empty (the radial barrel before
   lost about 10 % off the top and bottom at 30 %).
+
+## Action camera look (2026-12-11, third round)
+
+- **Fisheye**, replacing the border-to-border warp above (it bent most halfway out and flattened at
+  the border, which read as a bulge): the flat picture is shown as an equidistant lens would see
+  it, `tan(bend r) / tan(bend)`, so lines bend more towards the edges. The corner's angle is
+  60 degrees times the square root of the setting; the game's own corners are at about 45, which is
+  a setting of 56 %. The corners are pinned: at 50 % about 8 % is lost at the top and at the bottom
+  and 3 % at each side, along the middle lines.
+- **Shake** (`ShakeLevel`): a little with speed, and a kick from sudden vertical acceleration of
+  the player's car body (kerbs, bumps, landings), from the radar mod's player car. Only while
+  driving: none in menus, replays or on pause. The presenter moves the picture (not the HUD) with
+  smooth noise, zoomed by up to 1.5 % so nothing empty shows.
+- **Look:** dark corners, sharpening and contrast on the scene, before the flares are added.
+- **Highlights only:** a pixel whose surroundings (12 taps, up to 9 % of the screen's height away)
+  are nearly as bright loses its light, down to none, so clouds and white walls no longer glow and
+  wash out. Tuned on frames of a real race (Bernese Alps at noon).

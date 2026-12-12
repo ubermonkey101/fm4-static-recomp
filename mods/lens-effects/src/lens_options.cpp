@@ -2,6 +2,7 @@
 // BSD 3-Clause License: see LICENSE in the repository root.
 // The fm4_lens_* options (percent) as the SDK's present_lens_* values; no game or SDK code.
 #include <algorithm>
+#include <cmath>
 
 #include "lens_effects.h"
 
@@ -30,7 +31,31 @@ SdkValues ToSdk(const Options& options) {
   values.ghosts = Percent(options.ghosts_percent, 0.0, 100.0) / 100.0;
   values.glow = Percent(options.glow_percent, 0.0, 200.0) / 100.0;
   values.dirt = Percent(options.dirt_percent, 0.0, 200.0) / 100.0;
+  values.sharpen = Percent(options.sharpen_percent, 0.0, 100.0) / 100.0;
+  values.contrast = Percent(options.contrast_percent, 0.0, 100.0) / 100.0;
+  values.vignette = Percent(options.vignette_percent, 0.0, 100.0) / 100.0;
+  values.shake = Percent(options.shake_percent, 0.0, 100.0) / 100.0;
   return values;
+}
+
+float ShakeLevel(ShakeState& state, float speed, float vertical_speed, float seconds) {
+  // From 15 m/s (54 km/h) to 85 m/s (306 km/h).
+  const float t = std::clamp((speed - 15.0f) / 70.0f, 0.0f, 1.0f);
+  const float from_speed = 0.35f * t * t * (3.0f - 2.0f * t);
+  if (!state.started || seconds < 1.0e-4f) {
+    if (!state.started) {
+      state = {true, vertical_speed, 0, 0};
+    }
+    return std::clamp(from_speed + state.kick, 0.0f, 1.0f);
+  }
+  const float acceleration = (vertical_speed - state.vertical) / seconds;
+  state.vertical = vertical_speed;
+  state.slow += (acceleration - state.slow) * (1.0f - std::exp(-seconds / 0.25f));
+  // Below 3 m/s^2 is the road; a kerb at speed is well above 10. Hardly any at walking pace.
+  const float sudden = std::clamp((std::abs(acceleration - state.slow) - 3.0f) / 25.0f, 0.0f, 1.0f) *
+                       std::clamp(speed / 10.0f, 0.0f, 1.0f);
+  state.kick = std::max(state.kick * std::exp(-seconds / 0.18f), 0.8f * sudden);
+  return std::clamp(from_speed + state.kick, 0.0f, 1.0f);
 }
 
 }  // namespace fm4_static_recomp::lens

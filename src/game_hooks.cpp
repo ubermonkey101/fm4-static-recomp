@@ -50,6 +50,7 @@
 #include "custom_music.h"
 #include "car_dirt.h"
 #include "car_radar_game.h"
+#include "lens_effects.h"
 #include "game_hooks.h"
 #include "hud_mod_events.h"
 #include "hud_toggle.h"
@@ -1010,6 +1011,10 @@ void Fm4MainLoopStep(PPCContext& ctx, uint8_t* base, PPCRegister& r1, PPCRegiste
         return CallGuest(ctx, base, r1.u32, address, {argument, 0}, f1);
       });
   fm4_static_recomp::carradar::Tick(
+      base, f31.f64,
+      fm4_static_recomp::input::CurrentInputContext() ==
+          fm4_static_recomp::input::InputContext::kDriving);
+  fm4_static_recomp::lens::Tick(
       base, f31.f64,
       fm4_static_recomp::input::CurrentInputContext() ==
           fm4_static_recomp::input::InputContext::kDriving);

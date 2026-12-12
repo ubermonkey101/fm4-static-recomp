@@ -3,22 +3,24 @@
 #include "lens_effects.h"
 
 #include <algorithm>
+#include <cmath>
 #include <cstdlib>
 #include <format>
 #include <mutex>
 
 #include <imgui.h>
+
+#include "car_radar_game.h"
 #include <rex/cvar.h>
 #include <rex/logging.h>
 
 REXCVAR_DEFINE_BOOL(fm4_lens_effects, true, "Forza Motorsport 4",
                     "Lens effects mod: barrel distortion and horizontal streaks from bright pixels "
                     "(false: the picture as the game draws it)");
-REXCVAR_DEFINE_DOUBLE(fm4_lens_distortion, 30.0, "Forza Motorsport 4",
-                      "Lens effects mod: barrel distortion, 0 (off) to 100 %");
-REXCVAR_DEFINE_DOUBLE(fm4_lens_fringe, 0.0, "Forza Motorsport 4",
-                      "Lens effects mod: colour fringe towards the edges with the distortion, 0 to "
-                      "100 %");
+REXCVAR_DEFINE_DOUBLE(fm4_lens_distortion, 50.0, "Forza Motorsport 4",
+                      "Lens effects mod: an action camera's fisheye, 0 (off) to 100 %");
+REXCVAR_DEFINE_DOUBLE(fm4_lens_fringe, 25.0, "Forza Motorsport 4",
+                      "Lens effects mod: colour fringe towards the edges, 0 to 100 %");
 REXCVAR_DEFINE_BOOL(fm4_lens_sharp, true, "Forza Motorsport 4",
                     "Lens effects mod: with DLSS or FSR 2, 3 or 4, upscale larger than the screen "
                     "while distorting so the magnified centre stays sharp (false: faster)");
@@ -41,6 +43,14 @@ REXCVAR_DEFINE_DOUBLE(fm4_lens_dirt_amount, 100.0, "Forza Motorsport 4",
                       "Lens effects mod: how much dirt is on the lens, 0 to 200 %");
 REXCVAR_DEFINE_DOUBLE(fm4_lens_dirt_size, 100.0, "Forza Motorsport 4",
                       "Lens effects mod: how large the dust on the lens is, 50 to 200 %");
+REXCVAR_DEFINE_DOUBLE(fm4_lens_sharpen, 40.0, "Forza Motorsport 4",
+                      "Lens effects mod: action camera sharpening, 0 to 100 %");
+REXCVAR_DEFINE_DOUBLE(fm4_lens_contrast, 25.0, "Forza Motorsport 4",
+                      "Lens effects mod: action camera contrast and colour, 0 to 100 %");
+REXCVAR_DEFINE_DOUBLE(fm4_lens_vignette, 30.0, "Forza Motorsport 4",
+                      "Lens effects mod: darker corners, 0 to 100 %");
+REXCVAR_DEFINE_DOUBLE(fm4_lens_shake, 50.0, "Forza Motorsport 4",
+                      "Lens effects mod: mount shake, growing with speed and over kerbs, 0 to 100 %");
 REXCVAR_DEFINE_DOUBLE(fm4_lens_ghosts, 0.0, "Forza Motorsport 4",
                       "Lens effects mod: ghosts of the bright pixels mirrored through the centre, 0 "
                       "(off) to 100 %");
@@ -80,6 +90,10 @@ Options CurrentOptions() {
   options.dirt_percent = REXCVAR_GET(fm4_lens_dirt);
   options.dirt_amount_percent = REXCVAR_GET(fm4_lens_dirt_amount);
   options.dirt_size_percent = REXCVAR_GET(fm4_lens_dirt_size);
+  options.sharpen_percent = REXCVAR_GET(fm4_lens_sharpen);
+  options.contrast_percent = REXCVAR_GET(fm4_lens_contrast);
+  options.vignette_percent = REXCVAR_GET(fm4_lens_vignette);
+  options.shake_percent = REXCVAR_GET(fm4_lens_shake);
   return options;
 }
 
@@ -114,6 +128,12 @@ void Apply() {
   rex::cvar::SetFlagByName("present_lens_dirt", Number(values.dirt));
   rex::cvar::SetFlagByName("present_lens_dirt_amount", Number(values.dirt_amount));
   rex::cvar::SetFlagByName("present_lens_dirt_size", Number(values.dirt_size));
+  rex::cvar::SetFlagByName("present_lens_sharpen", Number(values.sharpen));
+  rex::cvar::SetFlagByName("present_lens_contrast", Number(values.contrast));
+  rex::cvar::SetFlagByName("present_lens_vignette", Number(values.vignette));
+  rex::cvar::SetFlagByName("present_lens_shake", Number(values.shake));
+  // The shake needs the player's car, which the radar mod keeps track of.
+  carradar::KeepPlayerTracked(Enabled());
   // The upscalers paste the mirrors back undistorted, like the HUD: off while distorting.
   if (!state.mirrors_saved) {
     state.mirrors = rex::cvar::GetFlagByName(kMirrors);
@@ -128,11 +148,38 @@ void Apply() {
     state.logged = true;
     REXLOG_INFO("Lens effects: distortion {:.2f}, fringe {:.2f}, overscan up to {:.2f}, streaks "
                 "{:.2f} (length {:.2f}, threshold {:.2f}), glow {:.2f} (size {:.2f}, falloff {:.2f}), "
-                "dirt {:.2f} (amount {:.2f}, size {:.2f}), ghosts {:.2f}",
+                "dirt {:.2f} (amount {:.2f}, size {:.2f}), ghosts {:.2f}, sharpen {:.2f}, contrast {:.2f}, "
+                "vignette {:.2f}, shake {:.2f}",
                 values.distortion, values.fringe, values.overscan, values.streaks,
                 values.streak_length, values.streak_threshold, values.glow, values.glow_size,
                 values.glow_falloff, values.dirt, values.dirt_amount, values.dirt_size,
-                values.ghosts);
+                values.ghosts, values.sharpen, values.contrast, values.vignette, values.shake);
+  }
+}
+
+void Tick(const uint8_t* base, double step_seconds, bool driving) {
+  static ShakeState shake;
+  static float sent = 0;
+  static bool logged = false;
+  float level = 0;
+  if (driving && Enabled() && REXCVAR_GET(fm4_lens_shake) > 0.0) {
+    if (const auto car = carradar::Player(base)) {
+      const carradar::Vec3 &v = car->velocity, &up = car->up;
+      const float speed = std::sqrt(v.x * v.x + v.y * v.y + v.z * v.z);
+      const float kick_before = shake.kick;
+      level = ShakeLevel(shake, speed, v.x * up.x + v.y * up.y + v.z * up.z, float(step_seconds));
+      if (!logged && shake.kick > 0.3f && shake.kick > kick_before) {
+        logged = true;
+        REXLOG_INFO("Lens effects: the mount shakes (kick {:.2f} at {:.0f} m/s)", shake.kick, speed);
+      }
+    }
+  } else {
+    shake = {};
+  }
+  // The presenter smooths between values.
+  if (std::abs(level - sent) > 0.02f || (level == 0 && sent != 0)) {
+    sent = level;
+    rex::cvar::SetFlagByName("present_lens_shake_level", Number(level));
   }
 }
 
@@ -168,6 +215,12 @@ void DrawDebugSection() {
       {"Dirt amount", "fm4_lens_dirt_amount", 0, 200, "%.0f %%"},
       {"Dirt size", "fm4_lens_dirt_size", 50, 200, "%.0f %%"},
   };
+  static constexpr Slider kCameraSliders[] = {
+      {"Shake", "fm4_lens_shake", 0, 100, "%.0f %%"},
+      {"Dark corners", "fm4_lens_vignette", 0, 100, "%.0f %%"},
+      {"Sharpening", "fm4_lens_sharpen", 0, 100, "%.0f %%"},
+      {"Contrast", "fm4_lens_contrast", 0, 100, "%.0f %%"},
+  };
   const auto draw_slider = [&changed](const Slider& slider) {
     float value = std::strtof(rex::cvar::GetFlagByName(slider.name).c_str(), nullptr);
     ImGui::SetNextItemWidth(200.0f);
@@ -190,6 +243,10 @@ void DrawDebugSection() {
   }
   ImGui::SeparatorText("Dirty lens (bright pixels light up the dirt)");
   for (const Slider& slider : kDirtSliders) {
+    draw_slider(slider);
+  }
+  ImGui::SeparatorText("Action camera");
+  for (const Slider& slider : kCameraSliders) {
     draw_slider(slider);
   }
   if (changed) {

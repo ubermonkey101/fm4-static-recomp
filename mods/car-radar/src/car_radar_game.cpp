@@ -77,6 +77,11 @@ std::mutex g_input_mutex;
 std::set<uint32_t> g_ai_cars;                     // CAICar objects seen constructed
 std::unordered_map<uint32_t, uint64_t> g_stepped;  // CCarDynamics -> tick it last stepped
 std::atomic<uint64_t> g_tick{0};
+std::atomic<bool> g_keep_player{false};
+
+bool Tracking() {
+  return REXCVAR_GET(fm4_car_radar) || g_keep_player.load(std::memory_order_relaxed);
+}
 
 // The cameras' updates (game thread).
 std::atomic<uint64_t> g_in_car_tick{0}, g_external_tick{0};
@@ -209,7 +214,7 @@ void Publish(RadarShown shown, const RadarDebug& debug) {
 bool Enabled() { return REXCVAR_GET(fm4_car_radar); }
 
 void NoteAiCar(uint32_t ai_car) {
-  if (!Enabled()) {
+  if (!Tracking()) {
     return;
   }
   const std::lock_guard lock(g_input_mutex);
@@ -219,7 +224,7 @@ void NoteAiCar(uint32_t ai_car) {
 }
 
 void NoteCar(uint32_t dynamics) {
-  if (!Enabled()) {
+  if (!Tracking()) {
     return;
   }
   const uint64_t tick = g_tick.load(std::memory_order_relaxed);
@@ -245,7 +250,7 @@ void NoteCamera(const uint8_t* base, uint32_t camera, CameraView view) {
 }
 
 void Tick(const uint8_t* base, double step_seconds, bool driving) {
-  if (!Enabled()) {
+  if (!Tracking()) {
     return;
   }
   const uint64_t tick = g_tick.fetch_add(1, std::memory_order_relaxed) + 1;
@@ -263,6 +268,10 @@ void Tick(const uint8_t* base, double step_seconds, bool driving) {
   if (tick >= g_race.next_roster) {
     g_race.next_roster = tick + 30;
     FindCars(base, tick);
+  }
+  if (!Enabled()) {
+    ShowOverlay(false);
+    return;
   }
 
   const float range = float(std::clamp(REXCVAR_GET(fm4_car_radar_range), 10.0, 40.0));
@@ -352,6 +361,16 @@ void Tick(const uint8_t* base, double step_seconds, bool driving) {
 std::optional<PilotView> Pilot() {
   const std::lock_guard lock(g_shown_mutex);
   return g_pilot;
+}
+
+void KeepPlayerTracked(bool on) { g_keep_player.store(on, std::memory_order_relaxed); }
+
+std::optional<PlayerBody> Player(const uint8_t* base) {
+  if (!g_race.player || !DynamicsValid(base, g_race.player_dynamics)) {
+    return std::nullopt;
+  }
+  return PlayerBody{LoadVec3(base, g_race.player_dynamics + kDynVelocity),
+                    LoadVec3(base, g_race.player_dynamics + kDynRows + 0x10)};
 }
 
 void SetOverlayHost(std::function<void(bool show)> host) {

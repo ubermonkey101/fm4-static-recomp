@@ -6,6 +6,7 @@
 #include <functional>
 #include <memory>
 #include <optional>
+#include <optional>
 #include <vector>
 
 #include "car_radar.h"
@@ -33,6 +34,14 @@ void NoteCar(uint32_t dynamics);
 void NoteCamera(const uint8_t* base, uint32_t camera, CameraView view);
 // Once per main loop iteration on the game thread.
 void Tick(const uint8_t* base, double step_seconds, bool driving);
+
+// For the other mods: keep track of the player's car even while the radar is off, and its body's
+// velocity (m/s, world) and up direction as of its last physics step; none off track.
+void KeepPlayerTracked(bool on);
+struct PlayerBody {
+  Vec3 velocity, up;
+};
+std::optional<PlayerBody> Player(const uint8_t* base);
 
 // --- The overlay (car_radar_overlay.cpp, UI thread) ---
 // The app shows the overlay while this is called with true (game thread), as for the AI

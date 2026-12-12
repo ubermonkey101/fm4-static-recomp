@@ -2,6 +2,7 @@
 // BSD 3-Clause License: see LICENSE in the repository root.
 #pragma once
 
+#include <cstdint>
 #include <string>
 
 // The lens effects mod (mods/lens-effects): barrel distortion, horizontal streaks from bright
@@ -22,6 +23,10 @@ bool Enabled();
 // comes back as it was otherwise.
 void Apply();
 
+// Once per main loop iteration on the game thread: how hard the mount shakes, from the player's
+// car. `driving`: on track under the player's control (no shake otherwise).
+void Tick(const uint8_t* base, double step_seconds, bool driving);
+
 // The F3 section: the settings as sliders for the session, and a view of what streaks.
 void DrawDebugSection();
 
@@ -40,11 +45,15 @@ struct SdkValues {
   double dirt = 0.0;
   double dirt_amount = 1.0;
   double dirt_size = 1.0;
+  double sharpen = 0.0;
+  double contrast = 0.0;
+  double vignette = 0.0;
+  double shake = 0.0;
 };
 struct Options {
   bool enabled = true;
-  double distortion_percent = 30.0;
-  double fringe_percent = 0.0;
+  double distortion_percent = 50.0;
+  double fringe_percent = 25.0;
   bool sharp = true;
   double streaks_percent = 100.0;
   double streak_length_percent = 60.0;
@@ -56,7 +65,21 @@ struct Options {
   double dirt_percent = 50.0;
   double dirt_amount_percent = 100.0;
   double dirt_size_percent = 100.0;
+  double sharpen_percent = 40.0;
+  double contrast_percent = 25.0;
+  double vignette_percent = 30.0;
+  double shake_percent = 50.0;
 };
 SdkValues ToSdk(const Options& options);
+
+// How hard the mount shakes, 0 to 1: a little with speed, and a kick from sudden vertical movement
+// of the car's body (kerbs, bumps, landings) that dies away. Pure, for tests.
+struct ShakeState {
+  bool started = false;
+  float vertical = 0;  // the last tick's vertical speed, m/s
+  float slow = 0;      // the vertical acceleration of hills and weight transfer, m/s^2
+  float kick = 0;
+};
+float ShakeLevel(ShakeState& state, float speed, float vertical_speed, float seconds);
 
 }  // namespace fm4_static_recomp::lens

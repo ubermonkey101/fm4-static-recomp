@@ -11,7 +11,7 @@ using fm4_static_recomp::lens::ToSdk;
 
 TEST_CASE("Lens effects: the defaults distort and streak", "[lens_effects]") {
   const auto values = ToSdk(Options{});
-  CHECK_THAT(values.distortion, WithinAbs(0.3, 1e-9));
+  CHECK_THAT(values.distortion, WithinAbs(0.5, 1e-9));
   CHECK_THAT(values.streaks, WithinAbs(1.0, 1e-9));
   CHECK_THAT(values.overscan, WithinAbs(1.25, 1e-9));
   CHECK_THAT(values.ghosts, WithinAbs(0.0, 1e-9));
@@ -32,6 +32,10 @@ TEST_CASE("Lens effects: off draws nothing", "[lens_effects]") {
   CHECK(values.ghosts == 0.0);
   CHECK(values.glow == 0.0);
   CHECK(values.dirt == 0.0);
+  CHECK(values.shake == 0.0);
+  CHECK(values.vignette == 0.0);
+  CHECK(values.sharpen == 0.0);
+  CHECK(values.contrast == 0.0);
 }
 
 TEST_CASE("Lens effects: options are clamped to their ranges", "[lens_effects]") {
@@ -55,4 +59,28 @@ TEST_CASE("Lens effects: options are clamped to their ranges", "[lens_effects]")
   CHECK_THAT(values.glow_size, WithinAbs(1.0, 1e-9));
   CHECK_THAT(values.dirt, WithinAbs(2.0, 1e-9));
   CHECK_THAT(values.dirt_size, WithinAbs(0.5, 1e-9));
+}
+
+TEST_CASE("Lens effects: the shake grows with speed and kicks over a kerb", "[lens_effects]") {
+  using fm4_static_recomp::lens::ShakeLevel;
+  using fm4_static_recomp::lens::ShakeState;
+  constexpr float kTick = 1.0f / 60.0f;
+  ShakeState state;
+  CHECK(ShakeLevel(state, 0.0f, 0.0f, kTick) == 0.0f);
+  float slow = 0, fast = 0;
+  for (int i = 0; i < 60; ++i) slow = ShakeLevel(state, 25.0f, 0.0f, kTick);
+  for (int i = 0; i < 60; ++i) fast = ShakeLevel(state, 80.0f, 0.0f, kTick);
+  CHECK(slow > 0.0f);
+  CHECK(fast > slow);
+  // A hill: the vertical speed changes steadily, no kick.
+  float vertical = 0, hill = 0;
+  for (int i = 0; i < 60; ++i) hill = ShakeLevel(state, 80.0f, vertical += 2.0f * kTick, kTick);
+  CHECK_THAT(hill, WithinAbs(fast, 1e-4));
+  // A kerb: half a metre per second within a tick.
+  const float kerb = ShakeLevel(state, 80.0f, vertical += 0.5f, kTick);
+  CHECK(kerb > fast + 0.3f);
+  float after = kerb;
+  for (int i = 0; i < 90; ++i) after = ShakeLevel(state, 80.0f, vertical, kTick);
+  CHECK_THAT(after, WithinAbs(fast, 0.01));
+  CHECK(ShakeLevel(state, 200.0f, vertical + 50.0f, kTick) <= 1.0f);
 }
