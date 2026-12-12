@@ -42,13 +42,23 @@ void QuickField(const std::vector<std::pair<std::string, int>>& grid);
 // The race's menu scenes (pre-race, post-race, pause) come and go.
 void SceneCreated(uint32_t scene);
 void SceneDestroyed(uint32_t scene);
-// After XInputGetState: the briefing's picker takes the D-pad and the left stick while it is
-// open. `menus`: the pad drives menus now.
-void PadRead(uint8_t* base, uint32_t state, uint32_t result, bool menus);
+// The pre-race and post-race menus' own BRIEFING and DEBRIEF buttons: whether the menu being built
+// has one, and what A on it opens, beside the menu.
+bool HasBriefing();
+bool HasDebrief();
+void OpenBriefing();
+void OpenDebrief();
+// How long those menus have been idle (they fade away after 8 and 15 s): not at all while the
+// briefing or the debrief is open.
+double MenuIdle(double idle_seconds);
+// The finished race's own winnings, before they are paid.
+void NoteWinnings(uint32_t amount);
+// After XInputGetState: an open briefing or debrief has the whole pad.
+void PadRead(uint8_t* base, uint32_t state, uint32_t result);
 
 // --- From the AI drivers (ai_reactions.cpp, the game thread) ---
 // Once a tick: tells the scenes apart.
-void Tick(const uint8_t* base, double wall_seconds);
+void Tick(const uint8_t* base);
 // A race with a plan is being run (from its grid to its payout).
 bool Active();
 // The last grid was a Quick Race's (a restart of one included).
@@ -69,11 +79,11 @@ void SetOff(double wall_seconds);
 bool WantsFinish();
 void Finish(std::vector<FinishEntry> order);
 // The race is booked: the season is written; returns `amount` with the bounties added.
-uint32_t Payout(uint32_t amount, double wall_seconds);
+uint32_t Payout(uint32_t amount);
 // The race's cars are gone.
 void RaceOver();
 // Rivalries and friendships that began or ended with the race, with a new one's own words: told
-// at the flag, and at the top of the result.
+// at the flag, and in the debrief.
 struct BondNotice {
   aireactions::Bond bond;
   aireactions::SpokenLine line;
@@ -107,7 +117,6 @@ struct Card {
   // Shares of the screen; the card is as tall as its rows, at most `h`.
   float x = 0, y = 0, w = 0, h = 0;
   float alpha = 1;
-  bool backdrop = false;  // the screen behind goes dark
   std::vector<CardRow> rows;
 };
 bool Showing(double wall_seconds);

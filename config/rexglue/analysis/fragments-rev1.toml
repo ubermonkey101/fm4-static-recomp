@@ -850,3 +850,71 @@ registers = ["r30", "r31"]
 address = 0x8249CE60
 name = "Fm4RacePayout"
 registers = ["r11"]
+
+# The finished race's results (sub_824A65D0: the game fills r30 +0x48..+0xD4 and goes on), right
+# after the copy: the winnings are at +0x54 before CONTINUE pays them (Fm4RacePayout).
+[[midasm_hook]]
+address = 0x824A67C8
+name = "Fm4RaceResults"
+registers = ["r30"]
+
+# The AI drivers' BRIEFING button. The pre-race menu's builder (sub_825D0868, CPreRace) has its menu
+# in r30 and adds its first item, START RACE, next.
+[[midasm_hook]]
+address = 0x825D0B4C
+name = "Fm4PreRaceMenu"
+context = true
+registers = ["r1", "r29", "r30"]
+
+# BACKGROUNDSHIFT%dASSIST, r5 = the number of items.
+[[midasm_hook]]
+address = 0x825D10B0
+name = "Fm4PreRaceMenuHeight"
+registers = ["r5"]
+
+# The item a submenu was opened from is selected again; r31 = the scene.
+[[midasm_hook]]
+address = 0x825D113C
+name = "Fm4PreRaceMenuSelect"
+context = true
+registers = ["r1", "r31"]
+
+# The pre-race OnAction (sub_825D12F0) has the picked item's action in r3. Actions it does not know
+# close the scene: ours leaves it as it is.
+[[midasm_hook]]
+address = 0x825D1320
+name = "Fm4PreRaceMenuAction"
+registers = ["r3"]
+jump_address_on_true = 0x825D1628
+
+# How long the pre-race menu has been idle, in seconds (it fades after 8).
+[[midasm_hook]]
+address = 0x825C63D0
+name = "Fm4RaceMenuIdle"
+registers = ["f1"]
+
+# The DEBRIEF button. The post-race menu's builder (sub_825CD448, CPostRace) has its menu in r28 and
+# adds its first item, CONTINUE, next.
+[[midasm_hook]]
+address = 0x825CD49C
+name = "Fm4PostRaceMenu"
+context = true
+registers = ["r1", "r28", "r29"]
+
+# The item it selects (r4 = 0).
+[[midasm_hook]]
+address = 0x825CD810
+name = "Fm4PostRaceMenuSelect"
+registers = ["r4"]
+
+# The post-race OnAction (sub_825DF148) has the picked item's action in r3.
+[[midasm_hook]]
+address = 0x825DF178
+name = "Fm4PostRaceMenuAction"
+registers = ["r3"]
+
+# How long the post-race menu has been idle (it fades after 15).
+[[midasm_hook]]
+address = 0x825DE288
+name = "Fm4RaceMenuIdle"
+registers = ["f1"]

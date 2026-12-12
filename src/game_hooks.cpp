@@ -306,6 +306,11 @@ void EndFastLoad(const char* reason, bool after_start_only = false) {
 // is LiveStrings' IDS_MatchmakingBlockedTitle).
 constexpr uint32_t kGraphicsAction = 23;
 constexpr uint32_t kGraphicsStringKey = 0x7158;
+// The AI drivers' BRIEFING and DEBRIEF buttons on the pre-race and post-race menus: an action and
+// string keys of their own.
+constexpr uint32_t kCareerAction = 10;
+constexpr uint32_t kBriefingStringKey = 0x7159;
+constexpr uint32_t kDebriefStringKey = 0x715A;
 using fm4_guest::kMakeLocString;
 using fm4_guest::kMakeMenuLabel;
 using fm4_guest::kMenuAddItem;
@@ -1903,7 +1908,7 @@ static void SpikePadRead(uint32_t state, uint32_t result) {
   const bool driving = fm4_static_recomp::input::CurrentInputContext() ==
                        fm4_static_recomp::input::InputContext::kDriving;
   fm4_static_recomp::aicareerspike::NotePadRead(base, state, result, !driving);
-  fm4_static_recomp::aicareer::PadRead(base, state, result, !driving);
+  fm4_static_recomp::aicareer::PadRead(base, state, result);
   // The career spikes' test autopilot: X_INPUT_STATE's triggers at +6/+7, the left stick's x
   // (big-endian) at +8.
   fm4_static_recomp::aiautopilot::PadInput pad;
@@ -1952,10 +1957,8 @@ void Fm4GridSlotsAssigned(PPCRegister& r30, PPCRegister& r31) {
 
 void Fm4RacePayout(PPCRegister& r11) {
   FM4_HOOK_CENSUS();
-  const double now =
-      std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count();
   r11.u64 = fm4_static_recomp::aicareer::Payout(
-      fm4_static_recomp::aicareerspike::NoteRacePayout(r11.u32), now);
+      fm4_static_recomp::aicareerspike::NoteRacePayout(r11.u32));
 }
 
 namespace {
@@ -2356,6 +2359,114 @@ void Fm4AddGraphicsOption(PPCContext& ctx, uint8_t* base, PPCRegister& r1, PPCRe
   }
 }
 
+namespace {
+
+// A race menu's own AddItem (vtable +112: menu, action, label, shown), through two free words of
+// the builder's frame. `table`: the name "InGame", as for the menu's own items.
+void AddRaceMenuItem(PPCContext& ctx, uint8_t* base, uint32_t stack, uint32_t menu,
+                     uint32_t string_id, uint32_t label, uint32_t table, uint32_t key) {
+  CallGuest(ctx, base, stack, kMakeLocString, {string_id, table, key});
+  CallGuest(ctx, base, stack, kMakeMenuLabel, {label, string_id});
+  CallGuest(ctx, base, stack, LoadGuestWord(base, LoadGuestWord(base, menu) + 112),
+            {menu, kCareerAction, label, 1});
+  if (const uint32_t object = LoadGuestWord(base, string_id)) {
+    CallGuest(ctx, base, stack, LoadGuestWord(base, LoadGuestWord(base, object) + 8), {object});
+  }
+}
+
+// The menu being built starts with one of ours (the game thread).
+bool g_briefing_item = false, g_debrief_item = false;
+
+}  // namespace
+
+// The pre-race menu (r30), before its first item, START RACE: BRIEFING on top.
+void Fm4PreRaceMenu(PPCContext& ctx, uint8_t* base, PPCRegister& r1, PPCRegister& r29,
+                    PPCRegister& r30) {
+  FM4_HOOK_CENSUS();
+  g_briefing_item = fm4_static_recomp::aicareer::HasBriefing();
+  if (g_briefing_item) {
+    AddRaceMenuItem(ctx, base, r1.u32, r30.u32, r1.u32 + 152, r1.u32 + 80, r29.u32,
+                    kBriefingStringKey);
+    REXLOG_INFO("AI career: BRIEFING is on the pre-race menu");
+  }
+}
+
+// The number of items the menu's background is grown for (r5): the game has events for up to 9.
+void Fm4PreRaceMenuHeight(PPCRegister& r5) {
+  FM4_HOOK_CENSUS();
+  if (g_briefing_item) {
+    r5.u64 = std::min(r5.u32 + 1, 9u);
+  }
+}
+
+// The menu (the scene r31, +356) is done, and back from a submenu its item is selected again
+// (+288). Else the first one is: START RACE (action 7), not BRIEFING.
+void Fm4PreRaceMenuSelect(PPCContext& ctx, uint8_t* base, PPCRegister& r1, PPCRegister& r31) {
+  FM4_HOOK_CENSUS();
+  if (!g_briefing_item || base[r31.u32 + 288]) {
+    return;
+  }
+  const uint32_t list = LoadGuestWord(base, r31.u32 + 356) + 108;
+  const uint32_t vtable = LoadGuestWord(base, list);
+  const uint32_t items = CallGuest(ctx, base, r1.u32, LoadGuestWord(base, vtable + 4), {list});
+  const uint32_t index = CallGuest(
+      ctx, base, r1.u32, LoadGuestWord(base, LoadGuestWord(base, items) + 20), {items, 7, 0});
+  if (index != 0xFFFFFFFF) {
+    CallGuest(ctx, base, r1.u32, LoadGuestWord(base, vtable + 20), {list, index});
+  }
+}
+
+// An item was picked (r3 = its action).
+bool Fm4PreRaceMenuAction(PPCRegister& r3) {
+  FM4_HOOK_CENSUS();
+  if (r3.u32 != kCareerAction) {
+    return false;
+  }
+  fm4_static_recomp::aicareer::OpenBriefing();
+  return true;
+}
+
+// The post-race menu (r28), before its first item, CONTINUE: DEBRIEF on top.
+void Fm4PostRaceMenu(PPCContext& ctx, uint8_t* base, PPCRegister& r1, PPCRegister& r28,
+                     PPCRegister& r29) {
+  FM4_HOOK_CENSUS();
+  g_debrief_item = fm4_static_recomp::aicareer::HasDebrief();
+  if (g_debrief_item) {
+    AddRaceMenuItem(ctx, base, r1.u32, r28.u32, r1.u32 + 80, r1.u32 + 104, r29.u32,
+                    kDebriefStringKey);
+    REXLOG_INFO("AI career: DEBRIEF is on the post-race menu");
+  }
+}
+
+// The item the game selects (r4 = 0, CONTINUE).
+void Fm4PostRaceMenuSelect(PPCRegister& r4) {
+  FM4_HOOK_CENSUS();
+  if (g_debrief_item) {
+    r4.u64 = 1;
+  }
+}
+
+// The game ignores actions it does not know here.
+void Fm4PostRaceMenuAction(PPCRegister& r3) {
+  FM4_HOOK_CENSUS();
+  if (r3.u32 == kCareerAction) {
+    fm4_static_recomp::aicareer::OpenDebrief();
+  }
+}
+
+// How long either menu has been idle (f1), before it fades away.
+void Fm4RaceMenuIdle(PPCRegister& f1) {
+  FM4_HOOK_CENSUS();
+  f1.f64 = fm4_static_recomp::aicareer::MenuIdle(f1.f64);
+}
+
+// The finished race's results are in (r30): the winnings, which CONTINUE pays.
+void Fm4RaceResults(PPCRegister& r30) {
+  FM4_HOOK_CENSUS();
+  const uint8_t* const base = rex::system::kernel_state()->memory()->virtual_membase();
+  fm4_static_recomp::aicareer::NoteWinnings(LoadGuestWord(base, r30.u32 + 0x54));
+}
+
 // The string table lookup (table, key): PC OPTIONS for the entry's key, the AI drivers'
 // one-word names, and the strings that name pad buttons as the prompt text source rewrites them.
 bool Fm4GraphicsOptionText(PPCContext& ctx, uint8_t* base, PPCRegister& r1, PPCRegister& r3,
@@ -2364,6 +2475,16 @@ bool Fm4GraphicsOptionText(PPCContext& ctx, uint8_t* base, PPCRegister& r1, PPCR
   const uint16_t key = uint16_t(r4.u32 & 0xFFFF);
   if (key == kGraphicsStringKey) {
     static const uint32_t text = GuestText(u"PC OPTIONS");
+    r3.u64 = text;
+    return true;
+  }
+  if (key == kBriefingStringKey) {
+    static const uint32_t text = GuestText(u"BRIEFING");
+    r3.u64 = text;
+    return true;
+  }
+  if (key == kDebriefStringKey) {
+    static const uint32_t text = GuestText(u"DEBRIEF");
     r3.u64 = text;
     return true;
   }

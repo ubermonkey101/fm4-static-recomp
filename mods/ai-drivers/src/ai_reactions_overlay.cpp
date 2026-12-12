@@ -606,9 +606,6 @@ class ReactionsOverlay final : public rex::ui::ImGuiDialog {
       // The game's menu panels: square, near black, a red line along the top.
       const ImU32 red = IM_COL32(214, 48, 24, alpha(1.0f)), rule = IM_COL32(120, 120, 120, alpha(0.55f));
       const float hair = std::max(1.0f, std::round(1.5f * scale));
-      if (card.backdrop) {
-        draw->AddRectFilled({0, 0}, io.DisplaySize, IM_COL32(0, 0, 0, alpha(0.92f)));
-      }
       draw->AddRectFilled({x, y}, {x + width, y + height}, IM_COL32(9, 9, 10, alpha(0.9f)));
       draw->AddRectFilled({x, y}, {x + width, y + hair * 1.5f}, red);
       std::vector<float> columns;  // of the table's header, marked down its rows
@@ -769,7 +766,7 @@ class ReactionsOverlay final : public rex::ui::ImGuiDialog {
   }
 
   // A speech box over the car: the driver's name in their car's colour, the emoji and the
-  // words, a tail down at the car. A rival's has a jagged double frame and a RIVAL tab.
+  // words, a tail down at the car. A rival's has a double frame and a RIVAL tab.
   void DrawSpeech(ImGuiIO& io, ImFont* font, ImDrawList* draw, const FloatingEmote& emote,
                   float x, float y, float size) {
     const bool grey = emote.grey;
@@ -832,12 +829,7 @@ class ReactionsOverlay final : public rex::ui::ImGuiDialog {
                 {left + badge * 0.6f, top + badge * 0.4f}, alpha(1.0f));
     }
     if (emote.rival && !grey) {
-      // Jagged teeth all round, then a double frame: a rival's, whatever the colours.
-      const float tooth = 6.0f * scale;
-      for (float tx = left + rounding; tx < left + box_w - rounding - tooth; tx += tooth * 2.2f) {
-        draw->AddTriangleFilled({tx, top}, {tx + tooth * 2.0f, top}, {tx + tooth, top - tooth * 1.4f}, trim);
-        draw->AddTriangleFilled({tx, bottom}, {tx + tooth * 2.0f, bottom}, {tx + tooth, bottom + tooth * 1.4f}, trim);
-      }
+      // A double frame: a rival's, whatever the colours.
       draw->AddRect({left, top}, {left + box_w, bottom}, IM_COL32(255, 255, 255, alpha(0.95f)), rounding, 0, 2.0f * scale);
       draw->AddRect({left + 3.0f * scale, top + 3.0f * scale}, {left + box_w - 3.0f * scale, bottom - 3.0f * scale},
                     trim, rounding * 0.7f, 0, 2.5f * scale);
@@ -850,7 +842,7 @@ class ReactionsOverlay final : public rex::ui::ImGuiDialog {
       }
       const float tab_w = measure(tab_text, tab_px, label) + tab_px * 1.6f + pad;
       const float tab_h = tab_px * 1.3f;
-      const ImVec2 t0{left + rounding, top - tooth * 1.4f - tab_h};
+      const ImVec2 t0{left + rounding, top - tab_h};
       draw->AddRectFilled(t0, {t0.x + tab_w, t0.y + tab_h}, IM_COL32(0, 0, 0, alpha(0.9f)), 4.0f * scale);
       draw->AddRect(t0, {t0.x + tab_w, t0.y + tab_h}, IM_COL32(255, 255, 255, alpha(0.95f)), 4.0f * scale, 0, 1.5f * scale);
       DrawImage(draw, "1f5e1", false, {t0.x + 3.0f * scale, t0.y + 2.0f * scale},
