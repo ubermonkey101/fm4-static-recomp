@@ -243,29 +243,29 @@ std::map<uint32_t, Scene> g_scenes;
 bool g_prerace = false, g_postrace = false;
 
 // The briefing's picker.
-bool g_picker_open = true;
 size_t g_picker = 0;                  // in g_listed
 std::vector<size_t> g_listed;         // drivers, in start order
 std::map<size_t, SpokenLine> g_about;  // what the paddock says of a driver, once picked
 SpokenLine g_briefing_line, g_odds_line, g_result_line;
 uint16_t g_pad_previous = 0;
-// A was pressed on the menu: what it opened (a question, a list) must not be covered. B or the
-// next menu brings the card back.
-bool g_card_hidden = false;
 
-std::optional<Card> g_briefing, g_results, g_banner;
+std::optional<Card> g_briefing, g_banner;
 double g_banner_at = -1e9;
-// The debrief over the winnings screen: it keeps the pad until A or B, and until that is let go.
-std::vector<Card> g_debrief;
-double g_debrief_at = -1e9;
-enum class DebriefPad { kOff, kOpen, kClosing };
-std::atomic<DebriefPad> g_debrief_pad{DebriefPad::kOff};
+std::vector<Card> g_debrief;  // built when it is first opened after a finish
+std::optional<uint32_t> g_winnings;  // the race's own, once the game has them
 std::vector<CardRow> g_bond_rows;  // rivalries and friendships the race began or ended
+
+// What the menu's own BRIEFING or DEBRIEF button opened. It has the pad until it closes, and
+// until the button that closed it is let go.
+enum class Panel { kNone, kBriefing, kDebrief };
+Panel g_panel = Panel::kNone;
+enum class PanelPad { kOff, kOpen, kClosing };
+std::atomic<PanelPad> g_panel_pad{PanelPad::kOff};
+std::atomic<double> g_panel_seen{-1e9};  // when a panel was last open (HostSeconds)
 std::optional<Card> g_notice;  // a rivalry or a friendship began or ended
 double g_notice_at = -1e9;
 constexpr double kNoticeSeconds = 12.0;
 constexpr double kBannerSeconds = 6.0;
-constexpr double kDebriefSeconds = 180.0;  // at most, should the pad never be read
 
 // --- Words ---
 
@@ -599,7 +599,7 @@ void AddBonds(std::vector<CardRow>& rows, const RacePlan& plan) {
 }
 
 CardRow PickerPrompts() {
-  return Prompts({{"A", "START RACE"}, {"U", "DRIVER"}, {"R", "MAKE TARGET"}, {"L", "BACK TO MENU"}});
+  return Prompts({{"A", "MAKE TARGET"}, {"U", "DRIVER"}, {"B", "BACK"}});
 }
 
 void BuildQuickBriefing() {
@@ -609,12 +609,6 @@ void BuildQuickBriefing() {
   rows.push_back(Title("RACE BRIEFING", "QUICK RACE"));
   rows.push_back(Flavor(g_briefing_line));
   rows.push_back(Glance(plan));
-  if (!g_picker_open) {
-    card.h = 0.26f;
-    rows.push_back(Prompts({{"R", "PICK TARGET"}}));
-    g_briefing = std::move(card);
-    return;
-  }
   AddBonds(rows, plan);
   rows.push_back(Flavor(g_odds_line));
   rows.push_back(Gist(aireactions::EstimateGist(plan.estimate)));
@@ -669,13 +663,6 @@ void BuildBriefing() {
   const RacePlan& plan = g_plan;
   rows.push_back(Title("RACE BRIEFING", std::format("SEASON RACE {}", g_season.races + 1)));
   rows.push_back(Flavor(g_briefing_line));
-  if (!g_picker_open) {
-    card.h = 0.26f;
-    rows.push_back(Glance(plan));
-    rows.push_back(Prompts({{"R", "PICK TARGET"}}));
-    g_briefing = std::move(card);
-    return;
-  }
   rows.push_back(Gist(aireactions::FieldGist(plan, g_tuning)));
   rows.push_back(Glance(plan));
   rows.push_back(Flavor(g_odds_line));
@@ -753,15 +740,16 @@ CardRow ResultGlance(const RaceOutcome& out) {
   return row;
 }
 
-void BuildQuickResults() {
+void BuildQuickDebrief() {
   const RaceOutcome& out = g_outcome;
-  Card card{0.278f, 0.215f, 0.695f, 0.74f};
+  Card card{0.278f, 0.045f, 0.695f, 0.91f};
   auto& rows = card.rows;
   rows.push_back(Title("DEBRIEF", "QUICK RACE"));
   rows.push_back(Flavor(out.bounties.empty() ? ResultLine(out)
                                              : Say(out.bounties.front().hit ? "quick.hit" : "quick.none",
                                                    out.bounties.front().label)));
   rows.push_back(ResultGlance(out));
+  rows.insert(rows.end(), g_bond_rows.begin(), g_bond_rows.end());
   rows.push_back(Header({{0.0f, "POS"}, {0.08f, "DRIVER"}, {0.42f, "AGAINST YOU"}}));
   for (size_t i = 0; i < g_order.size(); ++i) {
     const DriverPlan* d = g_plan.Find(g_order[i].name);
@@ -777,34 +765,16 @@ void BuildQuickResults() {
   }
   rows.push_back(Gap());
   rows.push_back(Gist("A Quick Race: no credits, and nothing is kept."));
-  g_results = std::move(card);
-}
-
-// Beside the post-race menu: how it went. The debrief comes with the winnings.
-void BuildResults() {
-  if (!REXCVAR_GET(fm4_ai_career_cards)) {
-    g_results.reset();
-    return;
-  }
-  if (g_plan.quick) {
-    BuildQuickResults();
-    return;
-  }
-  Card card{0.278f, 0.215f, 0.695f, 0.74f};  // under the place the menu shows
-  auto& rows = card.rows;
-  rows.push_back(Title("RACE RESULT", std::format("SEASON RACE {}", g_season.races + 1)));
-  rows.push_back(Flavor(g_result_line));
-  rows.push_back(ResultGlance(g_outcome));
-  rows.push_back(Gist("Continue for your winnings and what this race changed."));
-  g_results = std::move(card);
+  rows.push_back(Prompts({{"B", "BACK"}}));
+  g_debrief = {std::move(card)};
 }
 
 // The debrief: the winnings on the left, what the race changed on the right.
-void BuildDebrief(uint32_t race_winnings) {
+void BuildDebrief() {
   const RaceOutcome& out = g_outcome;
-  Card left{0.05f, 0.1f, 0.33f, 0.8f};
-  left.backdrop = true;
-  left.rows.push_back(Title("DEBRIEF", std::format("SEASON RACE {}", g_season.races)));
+  const Season& season = g_next;  // it takes over once the race is booked
+  Card left{0.278f, 0.045f, 0.3f, 0.91f};
+  left.rows.push_back(Title("DEBRIEF", std::format("RACE {}", season.races)));
   left.rows.push_back(Flavor(g_result_line));
   left.rows.push_back({Kind::kStats,
                        {Stat(0.0f, "FINISHED", std::format("{} of {}", Ordinal(out.place), out.cars)),
@@ -815,7 +785,9 @@ void BuildDebrief(uint32_t race_winnings) {
     left.rows.push_back({Kind::kTable, {{0.0f, std::move(what), color, std::move(icons)},
                                         {1.0f, Credits(credits), kWhite, {}, true}}});
   };
-  money("Race", race_winnings);
+  if (g_winnings) {
+    money("Race", *g_winnings);
+  }
   if (!out.bounties.empty()) {
     const BountyResult& target = out.bounties.front();
     const Bonded bond(target);
@@ -836,21 +808,24 @@ void BuildDebrief(uint32_t race_winnings) {
   }
   left.rows.push_back(Gap());
   left.rows.push_back({Kind::kStats,
-                       {Stat(0.0f, "TOTAL", Credits(int64_t(race_winnings) + out.credits))}});
+                       {Stat(0.0f, g_winnings ? "TOTAL" : "ON TOP OF THE RACE'S",
+                             Credits(int64_t(g_winnings.value_or(0)) + out.credits))}});
+  left.rows.push_back(Gist("Paid when you continue."));
+  left.rows.push_back(Gap());
   left.rows.push_back(Header({{0.0f, "CHAMPIONSHIP"}}));
   left.rows.push_back(Flavor(Say(out.standing_after == 1   ? "standings.lead"
                                   : out.standing_after <= 5 ? "standings.chase"
                                                             : "standings.far")));
-  const bool moved = out.standing_after != out.standing_before && g_season.races > 1;
+  const bool moved = out.standing_after != out.standing_before && season.races > 1;
   left.rows.push_back({Kind::kStats,
                        {Stat(0.0f, "POSITION",
                              moved ? std::format("{} (was {})", Ordinal(out.standing_after),
                                                  Ordinal(out.standing_before))
                                    : Ordinal(out.standing_after)),
-                        Stat(0.5f, "POINTS", std::format("{} (+{})", g_season.player.points,
+                        Stat(0.5f, "POINTS", std::format("{} (+{})", season.player.points,
                                                          out.points))}});
 
-  Card right{0.395f, 0.1f, 0.555f, 0.8f};
+  Card right{0.586f, 0.045f, 0.387f, 0.91f};
   right.rows.push_back(Title("WHAT CHANGED", "FOR THE NEXT RACE"));
   right.rows.insert(right.rows.end(), g_bond_rows.begin(), g_bond_rows.end());
   for (const aireactions::ChangeGist& change : aireactions::GistOf(out.changes)) {
@@ -861,14 +836,30 @@ void BuildDebrief(uint32_t race_winnings) {
   if (right.rows.size() == 1) {
     right.rows.push_back(Gist("Nothing this time."));
   }
-  right.rows.push_back(Prompts({{"A", "CONTINUE"}}));
+  right.rows.push_back(Prompts({{"B", "BACK"}}));
   g_debrief = {std::move(left), std::move(right)};
 }
 
-void CloseDebrief() {
-  g_debrief.clear();
-  DebriefPad open = DebriefPad::kOpen;
-  g_debrief_pad.compare_exchange_strong(open, DebriefPad::kClosing);
+double HostSeconds() {
+  return std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count();
+}
+
+void OpenPanel(Panel panel) {
+  g_panel = panel;
+  g_panel_seen.store(HostSeconds());
+  g_pad_previous = 0xFFFF;  // the press that got here does nothing in it
+  g_panel_pad.store(PanelPad::kOpen);
+}
+
+void ClosePanel() {
+  if (g_panel == Panel::kNone) {
+    return;
+  }
+  REXLOG_INFO("AI career: the {} is closed", g_panel == Panel::kBriefing ? "briefing" : "debrief");
+  g_panel = Panel::kNone;
+  g_panel_seen.store(HostSeconds());
+  PanelPad open = PanelPad::kOpen;
+  g_panel_pad.compare_exchange_strong(open, PanelPad::kClosing);
 }
 
 float FadeAlpha(double age, double seconds) {
@@ -952,8 +943,9 @@ void MakePlan(const std::vector<int>& ids) {
 void ListDrivers() {
   Lines().NewRace();
   g_about.clear();
-  g_results.reset();
-  CloseDebrief();
+  ClosePanel();
+  g_debrief.clear();
+  g_winnings.reset();
   g_notice.reset();
   g_banner.reset();
   g_listed.resize(g_plan.drivers.size());
@@ -962,7 +954,6 @@ void ListDrivers() {
   }
   std::ranges::sort(g_listed, {}, [](size_t i) { return g_plan.drivers[i].grid; });
   g_odds_line = Odds(g_plan);
-  g_picker_open = true;
   g_picker = 0;
   for (size_t i = 0; i < g_listed.size(); ++i) {
     if (g_plan.drivers[g_listed[i]].target) {
@@ -1121,7 +1112,6 @@ void AssignGrid(uint8_t* base, uint32_t begin, uint32_t end, bool quick) {
     g_phase = Phase::kNone;
     g_active.store(false);
     g_briefing.reset();
-    g_results.reset();
   };
   // A restart of a Quick Race is not set up again: no career event since tells it.
   quick |= g_quick.load() && g_next_event == 0 && g_next_race == 0;
@@ -1295,7 +1285,6 @@ void SceneCreated(uint32_t scene) {
   if (scene) {
     const std::lock_guard lock(g_mutex);
     g_scenes[scene] = {};
-    g_card_hidden = false;
   }
 }
 
@@ -1304,7 +1293,7 @@ void SceneDestroyed(uint32_t scene) {
   g_scenes.erase(scene);
 }
 
-void Tick(const uint8_t* base, double wall_seconds) {
+void Tick(const uint8_t* base) {
   const std::lock_guard lock(g_mutex);
   // Its vtable is in place once the constructor has finished.
   bool pre = false, post = false;
@@ -1319,71 +1308,104 @@ void Tick(const uint8_t* base, double wall_seconds) {
     pre |= scene.vtable == kPreRaceVtable;
     post |= scene.vtable == kPostRaceVtable;
   }
-  if (!g_debrief.empty() && wall_seconds - g_debrief_at > kDebriefSeconds) {
-    CloseDebrief();
-  }
   g_prerace = pre;
   g_postrace = post;
+  if ((g_panel == Panel::kBriefing && !pre) || (g_panel == Panel::kDebrief && !post)) {
+    ClosePanel();  // its menu is gone
+  }
 }
 
-// --- The picker ---
+// --- The menus' own BRIEFING and DEBRIEF buttons ---
 
-// The debrief is up, or A that closed it is still down: nothing of the pad reaches the game.
-void DebriefRead(uint8_t* pad) {
+bool HasBriefing() {
   const std::lock_guard lock(g_mutex);
-  constexpr uint16_t kCloses = 0x1000 | 0x2000 | 0x0010;  // A, B, START
-  const uint16_t buttons = uint16_t(pad[4] << 8 | pad[5]);
-  const uint16_t pressed = buttons & ~g_pad_previous;
-  g_pad_previous = buttons;
-  if ((pressed & kCloses) && g_debrief_pad.load() == DebriefPad::kOpen) {
-    REXLOG_INFO("AI career: the debrief is closed");
-    CloseDebrief();
-  } else if (g_debrief_pad.load() == DebriefPad::kClosing && buttons == 0) {
-    g_debrief_pad.store(DebriefPad::kOff);
-  }
-  std::memset(pad + 4, 0, 12);  // the buttons, triggers and sticks
+  // A Quick Race's menu may come before its drivers have names.
+  return REXCVAR_GET(fm4_ai_career_cards) &&
+         (g_quick_waits.load() || (Active() && g_phase == Phase::kGrid && g_briefing));
 }
 
-void PadRead(uint8_t* base, uint32_t state, uint32_t result, bool menus) {
-  if (g_debrief_pad.load(std::memory_order_relaxed) != DebriefPad::kOff && result == 0) {
-    DebriefRead(base + state);
+bool HasDebrief() {
+  const std::lock_guard lock(g_mutex);
+  return REXCVAR_GET(fm4_ai_career_cards) && g_phase == Phase::kFinished;
+}
+
+void OpenBriefing() {
+  const std::lock_guard lock(g_mutex);
+  if (g_panel != Panel::kNone || g_phase != Phase::kGrid || !g_briefing || g_quick_waits.load()) {
     return;
   }
-  if (!g_active.load(std::memory_order_relaxed) || result != 0 || !menus) {
+  BuildBriefing();
+  if (g_briefing) {
+    OpenPanel(Panel::kBriefing);
+    REXLOG_INFO("AI career: the briefing is open");
+  }
+}
+
+void OpenDebrief() {
+  const std::lock_guard lock(g_mutex);
+  if (g_panel != Panel::kNone || g_phase != Phase::kFinished) {
+    return;
+  }
+  if (g_debrief.empty()) {
+    g_plan.quick ? BuildQuickDebrief() : BuildDebrief();
+  }
+  OpenPanel(Panel::kDebrief);
+  REXLOG_INFO("AI career: the debrief is open");
+}
+
+double MenuIdle(double idle_seconds) {
+  return g_panel_pad.load(std::memory_order_relaxed) != PanelPad::kOff
+             ? 0.0
+             : std::min(idle_seconds, HostSeconds() - g_panel_seen.load(std::memory_order_relaxed));
+}
+
+void NoteWinnings(uint32_t amount) {
+  const std::lock_guard lock(g_mutex);
+  if (Active() && g_winnings != amount) {
+    REXLOG_INFO("AI career: the race's winnings are {} CR", amount);
+    g_winnings = amount;
+    if (g_panel != Panel::kDebrief) {
+      g_debrief.clear();
+    }
+  }
+}
+
+void PadRead(uint8_t* base, uint32_t state, uint32_t result) {
+  if (g_panel_pad.load(std::memory_order_relaxed) == PanelPad::kOff || result != 0) {
     return;
   }
   const std::lock_guard lock(g_mutex);
-  // X_INPUT_STATE: the packet number, then the big-endian buttons (the D-pad is the low 4 bits:
-  // up, down, left, right), the triggers, the left stick at +8 to +11.
+  // X_INPUT_STATE: the packet number, then the big-endian buttons, the triggers and the sticks
+  // (the left one's y at +10).
   uint8_t* const pad = base + state;
-  constexpr uint16_t kA = 0x1000, kB = 0x2000;
-  const uint16_t buttons = uint16_t(pad[4] << 8 | pad[5]);
+  constexpr uint16_t kUp = 1, kDown = 2, kStart = 0x0010, kA = 0x1000, kB = 0x2000;
+  uint16_t buttons = uint16_t(pad[4] << 8 | pad[5]);
+  const int16_t stick = int16_t(pad[10] << 8 | pad[11]);
+  if (std::abs(int(stick)) > 16000) {
+    buttons |= stick > 0 ? kUp : kDown;
+  }
+  // The menu behind stays as it was: nothing of the pad reaches the game.
+  std::memset(pad + 4, 0, 12);
   const uint16_t pressed = buttons & ~g_pad_previous;
   g_pad_previous = buttons;
-  if ((pressed & kA) && g_phase == Phase::kGrid && g_prerace) {
-    // Out of the way of the game's dialogs, but still there: A may only have woken the menu.
-    if (std::exchange(g_picker_open, false) && g_briefing) {
-      BuildBriefing();
+  if (g_panel_pad.load() == PanelPad::kClosing) {
+    if (buttons == 0) {
+      g_panel_pad.store(PanelPad::kOff);
+      g_panel_seen.store(HostSeconds());
     }
     return;
   }
-  if (pressed & kA) {
-    g_card_hidden = true;
-  } else if (g_card_hidden && ((pressed & kB) || (g_prerace && (pressed & 8)))) {
-    g_card_hidden = false;
-    return;
-  }
-  if (g_card_hidden || g_phase != Phase::kGrid || !g_prerace || !g_briefing || g_listed.empty()) {
-    return;
-  }
-  constexpr uint16_t kUp = 1, kDown = 2, kLeft = 4, kRight = 8;
-  if (!g_picker_open) {
-    if (pressed & kRight) {
-      g_picker_open = true;
-      REXLOG_INFO("AI career: the briefing is open");
-      BuildBriefing();
+  if (g_panel == Panel::kDebrief) {
+    if (pressed & (kA | kB | kStart)) {
+      ClosePanel();
     }
-    pad[5] &= uint8_t(~kRight);
+    return;
+  }
+  if (pressed & kB) {
+    ClosePanel();
+    return;
+  }
+  if (g_listed.empty()) {
     return;
   }
   if (pressed & kUp) {
@@ -1392,23 +1414,16 @@ void PadRead(uint8_t* base, uint32_t state, uint32_t result, bool menus) {
   if (pressed & kDown) {
     g_picker = (g_picker + 1) % g_listed.size();
   }
-  if (pressed & kRight) {
+  if (pressed & kA) {
     const DriverPlan& d = g_plan.drivers[g_listed[g_picker]];
     if (g_plan.PickTarget(g_listed[g_picker])) {
       REXLOG_INFO("AI career: {} is the target{}", d.label,
                   d.rival ? " (a rival)" : d.friendly ? " (a friend)" : "");
     }
   }
-  if (pressed & kLeft) {
-    g_picker_open = false;
-    REXLOG_INFO("AI career: the briefing is folded: the D-pad moves the menu");
-  }
-  if (pressed & 0x0F) {
+  if (pressed & (kUp | kDown | kA)) {
     BuildBriefing();
   }
-  // The menu must not move under the picker, by D-pad or stick.
-  pad[5] &= uint8_t(~0x0F);
-  std::memset(pad + 8, 0, 4);
 }
 
 // --- The race ---
@@ -1524,6 +1539,7 @@ void Finish(std::vector<FinishEntry> order) {
   }
   g_order = order;
   g_bond_rows.clear();
+  g_debrief.clear();
   g_result_line = ResultLine(g_outcome);
   g_phase = Phase::kFinished;
   std::string list;
@@ -1543,10 +1559,9 @@ void Finish(std::vector<FinishEntry> order) {
   }
   REXLOG_INFO("AI career:   {} CR on top of the winnings once the race is booked",
               g_outcome.credits);
-  BuildResults();
 }
 
-uint32_t Payout(uint32_t amount, double wall_seconds) {
+uint32_t Payout(uint32_t amount) {
   const std::lock_guard lock(g_mutex);
   if (g_phase != Phase::kFinished) {
     return amount;
@@ -1565,13 +1580,6 @@ uint32_t Payout(uint32_t amount, double wall_seconds) {
   const uint32_t total = amount + uint32_t(std::max(0, g_outcome.credits));
   REXLOG_INFO("AI career: race booked: {} CR winnings + {} CR bounties = {} CR", amount,
               g_outcome.credits, total);
-  if (REXCVAR_GET(fm4_ai_career_cards)) {
-    BuildDebrief(amount);
-    g_debrief_at = wall_seconds;
-    g_pad_previous = 0xFFFF;  // the press that got here does not close it
-    g_debrief_pad.store(DebriefPad::kOpen);
-    REXLOG_INFO("AI career: the debrief is open");
-  }
   return total;
 }
 
@@ -1639,12 +1647,7 @@ void TellBonds(std::vector<BondNotice> notices, double wall_seconds) {
     return;
   }
   g_bond_rows = rows;
-  if (g_phase == Phase::kFinished && g_results) {
-    // Under the result's title, as well.
-    auto& result = g_results->rows;
-    result.insert(result.begin() + 1, Gap());
-    result.insert(result.begin() + 1, rows.begin(), rows.end());
-  }
+  g_debrief.clear();
   Card card{0.19f, 0.115f, 0.5f, 0.45f};
   card.rows = std::move(rows);
   g_notice = std::move(card);
@@ -1666,24 +1669,17 @@ void RaceOver() {
 
 // --- The overlay ---
 
-// The notice has its own card until the result shows it.
-bool NoticeAlone() { return !(g_phase == Phase::kFinished && g_postrace && g_results); }
+// The notice stays off the post-race menu: the debrief has it there.
+bool NoticeAlone() { return !g_postrace; }
 
 std::vector<Card> VisibleCards(double wall_seconds) {
   const std::lock_guard lock(g_mutex);
-  if (!g_debrief.empty()) {
+  if (g_panel == Panel::kDebrief) {
     return g_debrief;
   }
   std::vector<Card> cards;
-  if (g_phase == Phase::kGrid && g_prerace && g_briefing && !g_card_hidden) {
+  if (g_panel == Panel::kBriefing && g_briefing) {
     cards.push_back(*g_briefing);
-  }
-  if (g_phase == Phase::kFinished && g_postrace && g_results && !g_card_hidden) {
-    cards.push_back(*g_results);
-  } else if (g_phase == Phase::kFinished && g_postrace && g_results) {
-    Card hint{0.278f, 0.9f, 0.24f, 0.08f};
-    hint.rows.push_back(Prompts({{"B", g_plan.quick ? "DEBRIEF" : "RACE RESULT"}}));
-    cards.push_back(std::move(hint));
   }
   const auto fading = [&](const std::optional<Card>& card, double at, double seconds) {
     if (const float alpha = card ? FadeAlpha(wall_seconds - at, seconds) : 0.0f; alpha > 0) {
@@ -1700,10 +1696,7 @@ std::vector<Card> VisibleCards(double wall_seconds) {
 
 bool Showing(double wall_seconds) {
   const std::lock_guard lock(g_mutex);
-  return (g_phase == Phase::kGrid && g_prerace && g_briefing && !g_card_hidden) ||
-         (g_phase == Phase::kFinished && g_postrace && g_results) ||
-         (g_banner && wall_seconds - g_banner_at < kBannerSeconds) ||
-         !g_debrief.empty() ||
+  return g_panel != Panel::kNone || (g_banner && wall_seconds - g_banner_at < kBannerSeconds) ||
          (g_notice && NoticeAlone() && wall_seconds - g_notice_at < kNoticeSeconds);
 }
 

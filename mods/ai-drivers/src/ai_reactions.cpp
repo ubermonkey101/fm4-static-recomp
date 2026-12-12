@@ -1677,9 +1677,16 @@ void UpdateFloating() {
           floating.push_back(std::move(emote));
         }
       }
+      // The marks are for the race, not for the menus before it, and a speaking driver's bubble
+      // says the same.
+      const auto place_mark = [&](int car) {
+        return !g_race.racing || std::ranges::find(bubbles, car, &Bubble::car) != bubbles.end()
+                   ? std::nullopt
+                   : place(car);
+      };
       // This race's friends, marked all race.
       for (const int car : g_race.friends.Cars()) {
-        if (const auto at = place(car)) {
+        if (const auto at = place_mark(car)) {
           FloatingEmote mark{false, Emoji::kAngry, g_race.order.Position(size_t(car)), *at};
           mark.emoji_code = "1f91d";
           mark.friend_marker = true;
@@ -1692,7 +1699,7 @@ void UpdateFloating() {
       }
       // This race's rivals, marked all race.
       for (const int car : g_race.rivals.Cars()) {
-        if (const auto at = place(car)) {
+        if (const auto at = place_mark(car)) {
           FloatingEmote mark{false, Emoji::kAngry, g_race.order.Position(size_t(car)), *at};
           mark.emoji_code = "1f5e1";
           mark.rival_marker = true;
@@ -1705,11 +1712,11 @@ void UpdateFloating() {
       }
       // The briefing's target, marked all race (on the mark above when there is one).
       for (size_t car = 1; car < g_race.career.size(); ++car) {
-        if (!g_race.racing || !g_race.career[car] || !g_race.career[car]->target || g_race.rivals.Is(int(car)) ||
+        if (!g_race.career[car] || !g_race.career[car]->target || g_race.rivals.Is(int(car)) ||
             g_race.friends.Is(int(car))) {
           continue;
         }
-        if (const auto at = place(int(car))) {
+        if (const auto at = place_mark(int(car))) {
           FloatingEmote mark{false, Emoji::kAngry, g_race.order.Position(car), *at};
           mark.emoji_code = "1f3af";
           mark.target_marker = true;
@@ -2704,7 +2711,7 @@ void TickRace(uint8_t* base, double step_seconds, const GuestCall& call) {
       stepped.push_back(dynamics);
     }
   }
-  aicareer::Tick(base, WallSeconds());
+  aicareer::Tick(base);
   if (aicareer::TakeNewGrid() && g_race.active) {
     // A new race, or a restart: the same cars may come back at the same addresses.
     StopRace(base, call, "a new grid");

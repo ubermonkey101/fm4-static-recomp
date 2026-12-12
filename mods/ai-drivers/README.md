@@ -5,7 +5,7 @@ Everything the AI drivers do because of the player, as one mod: one switch on th
 
 - **Reactions:** AI drivers answer rams, passes and near misses with a line and an emoji, in the
   feed and in a speech bubble over the car (driver's name, words, trimmed in the car's colour;
-  rivals get a jagged frame and a RIVAL tab). Only rivals and friends chat (the radio, gestures, words
+  rivals get a double frame and a RIVAL tab). Only rivals and friends chat (the radio, gestures, words
   between drivers, their own mistakes); everyone else speaks only to what the player does to them or
   they do to the player. Nothing is said once the player has taken the flag. At most
   one reply to the player every 2.5 s however many drivers are near (`--fm4_ai_reactions_spacing`);
@@ -49,17 +49,17 @@ Everything the AI drivers do because of the player, as one mod: one switch on th
   rubber band's and the mod's settings, the braking and cornering skill held in the car against
   the game's roll, its torque, and how often the game changed them back.
 - **Career season** (`--fm4_ai_career`, on; career races only): the career is
-  one long season against the same named drivers. A briefing beside the pre-race menu, a 6 s
-  start banner, the result beside the post-race menu and a debrief with the winnings each say it in
+  one long season against the same named drivers. A BRIEFING button on top of the pre-race
+  menu, a 6 s start banner and a DEBRIEF button on top of the post-race menu each say it in
   the paddock's words first (`assets/career-lines.txt`), then what it means in plain words
   (`src/ai_gist`). The cards look like the game's own menus. Every number behind them is in the F3
   **Career** section, and nothing is computed per frame.
   - **Points and ratings:** 25-18-15-12-10-8-6-4-2-1, and a rating from 1500 that gives each
     driver's expected place.
   - **Grid by standing** (`--fm4_ai_career_grid`): the championship upside down, the player included.
-  - **One target:** pick one driver to beat for a bounty (one is suggested). On the briefing the D-pad
-    moves: up/down goes through the drivers, right makes one the target, left folds the card so the
-    menu moves again; A starts the race. Stronger drivers and grudges pay more, a rival x1.5, a friend
+  - **One target:** pick one driver to beat for a bounty (one is suggested, so the briefing can be
+    skipped). In the briefing up/down goes through the drivers, A makes one the target and B goes
+    back to the menu, where START RACE and CONTINUE stay the first choice. Stronger drivers and grudges pay more, a rival x1.5, a friend
     x0.5 (they help the player), a win 10 % of first prize on top; the credits are real and are added
     when the race is booked (CONTINUE).
   - **Estimated finish:** the likeliest place and a range, from where the player finished in past career
@@ -75,7 +75,7 @@ Everything the AI drivers do because of the player, as one mod: one switch on th
   - **Rival upgrades:** teams upgrade on their own, when the player does, and pull ahead when the
     player does not; a driver in a better car has a wrench.
   - In the race, icons only: a white reticle on the target, flames, a wrench, on the bubbles and the radar.
-  - **Debrief:** after CONTINUE, over the winnings screen until A: the race's winnings, the bounty, a
+  - **Debrief:** from its button, before CONTINUE pays: the race's winnings, the bounty, a
     rival's bonus, the win bonus and the total; the championship; and what the race changed.
   - **News:** in later races the drivers bring those changes up when they are near the player (a
     grudge, new parts, a rivalry or friendship, a bounty, the player's run): one thing each, at most
