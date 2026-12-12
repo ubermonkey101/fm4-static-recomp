@@ -230,6 +230,9 @@ std::vector<size_t> g_listed;         // drivers, in start order
 std::map<size_t, SpokenLine> g_about;  // what the paddock says of a driver, once picked
 SpokenLine g_briefing_line, g_grid_line;
 uint16_t g_pad_previous = 0;
+// A was pressed on the menu: what it opened (a question, a list) must not be covered. B or the
+// next menu brings the card back.
+bool g_card_hidden = false;
 
 std::optional<Card> g_briefing, g_results, g_banner, g_paid;
 double g_banner_at = -1e9, g_paid_at = -1e9;
@@ -545,7 +548,7 @@ void BuildResults() {
     return;
   }
   const RaceOutcome& out = g_outcome;
-  Card card{0.29f, 0.195f, 0.69f, 0.78f};  // under the place the menu shows
+  Card card{0.29f, 0.215f, 0.69f, 0.76f};  // under the place the menu shows
   auto& rows = card.rows;
   rows.push_back(Line(Kind::kTitle, "SEASON RESULT"));
   rows.back().cells.push_back({1.0f, std::format("{} OF {}   EXPECTED {}", Ordinal(out.place),
@@ -898,6 +901,7 @@ void SceneCreated(uint32_t scene) {
   if (scene) {
     const std::lock_guard lock(g_mutex);
     g_scenes[scene] = {};
+    g_card_hidden = false;
   }
 }
 
@@ -939,10 +943,17 @@ void PadRead(uint8_t* base, uint32_t state, uint32_t result, bool menus) {
   // X_INPUT_STATE: the packet number, then the big-endian buttons (the D-pad is the low 4 bits:
   // up, down, left, right), the triggers, the left stick at +8 to +11.
   uint8_t* const pad = base + state;
-  const uint16_t dpad = pad[5] & 0x0F;
-  const uint16_t pressed = dpad & ~g_pad_previous;
-  g_pad_previous = dpad;
-  if (g_phase != Phase::kGrid || !g_prerace || !g_briefing || g_listed.empty()) {
+  constexpr uint16_t kA = 0x1000, kB = 0x2000;
+  const uint16_t buttons = uint16_t(pad[4] << 8 | pad[5]);
+  const uint16_t pressed = buttons & ~g_pad_previous;
+  g_pad_previous = buttons;
+  if (pressed & kA) {
+    g_card_hidden = true;
+  } else if (g_card_hidden && ((pressed & kB) || (g_prerace && (pressed & 8)))) {
+    g_card_hidden = false;
+    return;
+  }
+  if (g_card_hidden || g_phase != Phase::kGrid || !g_prerace || !g_briefing || g_listed.empty()) {
     return;
   }
   constexpr uint16_t kUp = 1, kDown = 2, kLeft = 4, kRight = 8;
@@ -974,7 +985,7 @@ void PadRead(uint8_t* base, uint32_t state, uint32_t result, bool menus) {
     g_picker_open = false;
     REXLOG_INFO("AI career: the briefing is folded: the D-pad moves the menu");
   }
-  if (pressed) {
+  if (pressed & 0x0F) {
     BuildBriefing();
   }
   // The menu must not move under the picker, by D-pad or stick.
@@ -1032,7 +1043,7 @@ void SetOff(double wall_seconds) {
     return;
   }
   g_phase = Phase::kRacing;
-  Card card{0.19f, 0.225f, 0.32f, 0.3f};
+  Card card{0.19f, 0.115f, 0.36f, 0.175f};  // beside the reputation, over the feed
   card.rows.push_back(Flavor(Say(g_plan.momentum > 0   ? "start.hot"
                                  : g_plan.momentum < 0 ? "start.cold"
                                                        : "start.even")));
@@ -1161,10 +1172,10 @@ void RaceOver() {
 std::vector<Card> VisibleCards(double wall_seconds) {
   const std::lock_guard lock(g_mutex);
   std::vector<Card> cards;
-  if (g_phase == Phase::kGrid && g_prerace && g_briefing) {
+  if (g_phase == Phase::kGrid && g_prerace && g_briefing && !g_card_hidden) {
     cards.push_back(*g_briefing);
   }
-  if (g_phase == Phase::kFinished && g_postrace && g_results) {
+  if (g_phase == Phase::kFinished && g_postrace && g_results && !g_card_hidden) {
     cards.push_back(*g_results);
   }
   const auto fading = [&](const std::optional<Card>& card, double at, double seconds) {
@@ -1180,8 +1191,8 @@ std::vector<Card> VisibleCards(double wall_seconds) {
 
 bool Showing(double wall_seconds) {
   const std::lock_guard lock(g_mutex);
-  return (g_phase == Phase::kGrid && g_prerace && g_briefing) ||
-         (g_phase == Phase::kFinished && g_postrace && g_results) ||
+  return (g_phase == Phase::kGrid && g_prerace && g_briefing && !g_card_hidden) ||
+         (g_phase == Phase::kFinished && g_postrace && g_results && !g_card_hidden) ||
          (g_banner && wall_seconds - g_banner_at < kBannerSeconds) ||
          (g_paid && wall_seconds - g_paid_at < kPaidSeconds);
 }

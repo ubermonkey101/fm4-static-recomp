@@ -42,12 +42,40 @@ Everything the AI drivers do because of the player, as one mod: one switch on th
   mistakes; `--fm4_ai_band_*`, `--fm4_ai_mistake_*`), and a table of each driver now: its gap, the
   rubber band's and the mod's settings, the braking and cornering skill held in the car against
   the game's roll, its torque, and how often the game changed them back.
+- **Career season** (`--fm4_ai_career`, on; career races only, a Quick Race stays neutral): the career is
+  one long season against the same named drivers. A briefing card beside the pre-race menu, a 6 s
+  start banner, a results card beside the post-race menu and a line on the winnings screen each say
+  it in the paddock's words first (`assets/career-lines.txt`), then list every change in plain
+  numbers. Nothing is hidden, and nothing is computed per frame.
+  - **Points and ratings:** 25-18-15-12-10-8-6-4-2-1, and a rating from 1500 that gives each
+    driver's expected place.
+  - **Grid by standing** (`--fm4_ai_career_grid`): the championship upside down, the player included.
+  - **Bounties:** pick up to 3 drivers to beat (three are suggested). On the briefing the D-pad moves:
+    up/down picks a driver, right takes or drops it, left folds the card so the menu moves again;
+    A starts the race. Harder rivals and grudges pay more, a full sweep 50 % more, a win 10 % of
+    first prize; the credits are real and are added when the race is booked (CONTINUE).
+  - **Grudges** (0 to 3 flames): beaten closely or hit, a driver comes back harder; it cools off.
+  - **A field that learns:** every race raises the field level; drivers the player beats study them.
+  - **Momentum** (-3 to +3) and driver **form**: beat expectations and the field wakes up, do worse and
+    it relaxes.
+  - **Rival upgrades:** teams upgrade on their own, when the player does, and pull ahead when the
+    player does not; a driver in a better car has a wrench.
+  - In the race, icons only: a reticle on a target, flames, a wrench, on the bubbles and the radar.
+  - The F3 **Career** section has the standings, the last races and every number as a slider
+    (`--fm4_ai_season_*`); **AI difficulty** lists where each driver's skill and torque come from.
+    All season skill changes together stop at x1.15 and torque at x2.5.
+  - Kept in `data/profiles/<profile>/career-season.txt`, with a log of the last 20 races. A race
+    counts when its winnings are paid: restarting or quitting changes nothing. Delete the file to
+    start a new season.
 
 ## Files
 
 | Folder | What |
 |---|---|
 | `src/` | The mod's code: `ai_reactions.cpp` (hooks into the race, the game thread), `ai_reactions_overlay.cpp` (drawing), the logic in `ai_reactions_logic`, `ai_drama`, `ai_pressure`, `ai_racecraft`, `ai_steering`, `ai_field`, `ai_paddock`, `ai_lines`, and `ai_spike` (testing diagnostics) |
+| `src/ai_season` | The career season's rules and its file: plain code, `tests/ai_season_test.cpp` |
+| `src/ai_career` | The season in the game: SQL, grid, menus, picker, payout, cards, the F3 section; `ai_career_data.inc` is generated from gamedb (drivers, and each race's laps and first prize) |
+| `assets/career-lines.txt` | What the paddock says, by situation; built into the game |
 | `assets/ai-lines.txt` | What the drivers say, by situation and voice; built into the game |
 | `assets/twemoji/` | The emoji images (Twemoji, CC-BY 4.0: `THIRD_PARTY_NOTICES.md`); built into the game |
 | `tests/` | Unit tests (`fm4_unit_tests`, tag `[ai_reactions]`) |
