@@ -15,6 +15,8 @@
 #include <vector>
 
 #include "ai_drama.h"
+#include "ai_paddock.h"
+#include "ai_reactions_logic.h"
 #include "ai_season.h"
 
 namespace fm4_static_recomp::aicareer {
@@ -70,6 +72,15 @@ void Finish(std::vector<FinishEntry> order);
 uint32_t Payout(uint32_t amount, double wall_seconds);
 // The race's cars are gone.
 void RaceOver();
+// Rivalries and friendships that began or ended with the race, with a new one's own words: told
+// at the flag, and at the top of the result.
+struct BondNotice {
+  aireactions::Bond bond;
+  aireactions::SpokenLine line;
+};
+void TellBonds(std::vector<BondNotice> notices, double wall_seconds);
+// A driver's name as the player sees it, by the game's.
+std::string Label(std::string_view name);
 
 // --- The overlay (the UI thread) ---
 struct CardCell {

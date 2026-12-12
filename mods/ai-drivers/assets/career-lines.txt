@@ -231,3 +231,16 @@
 1f6ab They all got the better of you. They'll be telling this one for a while.
 1f4a2 Every one of them finished ahead, and waved.
 1f327 Not your day. They'll want to race you again.
+
+# ===== Rivalries and friendships ================================================================
+# How one ends. (A new one comes with the driver's own words: ai-lines.txt rival.new,
+# rival.takeover, friend.new.)
+
+[bond.rivalover any]
+1f44c {name} nodded at you in the paddock. Whatever that was, it's over.
+1f4a4 {name} has found somebody else to be angry at.
+1f91d {name} says it's water under the bridge.
+[bond.friendover any]
+1f4a2 {name} isn't returning your wave anymore.
+1f6ab {name} moved their toolbox to the other end of the pit lane.
+1f327 {name} had nice things to say about you. Had.

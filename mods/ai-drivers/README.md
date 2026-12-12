@@ -5,15 +5,21 @@ Everything the AI drivers do because of the player, as one mod: one switch on th
 
 - **Reactions:** AI drivers answer rams, passes and near misses with a line and an emoji, in the
   feed and in a speech bubble over the car (driver's name, words, trimmed in the car's colour;
-  rivals get a jagged frame and a RIVAL tab). Radio chatter and moments between AI drivers. At most
+  rivals get a jagged frame and a RIVAL tab). Only rivals and friends chat (the radio, gestures, words
+  between drivers, their own mistakes); everyone else speaks only to what the player does to them or
+  they do to the player. Nothing is said once the player has taken the flag. At most
   one reply to the player every 2.5 s however many drivers are near (`--fm4_ai_reactions_spacing`);
   replies to the player's contact and crashes always show.
-- **Rivals and friends:** a driver who races the player enough becomes a rival or a friend, at
-  random, the odds set by its temperament (gentlemen and rookies lean friend, hotheads and sulkers
-  rival), how clean the racing was and the player's reputation. At most two of each a race. A
+- **Rivals and friends:** at most three rivals and one friend. One new rivalry or friendship every
+  two to four finished career races, after the flag, with the driver the player raced the most
+  (passes, contact, time spent close) in two of them or more. Which of the two is random, the odds
+  set by its temperament (gentlemen and rookies lean friend, hotheads and sulkers rival), how clean
+  the racing was and the player's reputation. A notice says so at the flag and at the top of the
+  result: the driver's own words, then what changes. Races without any racing between them cool a
+  rivalry or friendship until it ends (also told), and a cooled rival gives way to a new one. A
   friend compliments the player in its own voice, answers a clean pass with praise, and usually
-  moves over when the player closes in (green frame, handshake). Wronged enough, a friend turns
-  rival. Both carry over between career races.
+  moves over when the player closes in (green frame, handshake). Wronged enough, it is a friend no
+  longer. Rivals and friends have their names beside their marks, over the cars and on the radar.
 - **Memory (career only):** grudges, rivalries and the player's reputation carry between career
   races (`data/profiles/<profile>/ai-drivers.txt`). A Quick Race starts neutral and saves nothing.
 - **One-word names** (`--fm4_ai_custom_names`, on): all 109 named AI drivers go by a short name that

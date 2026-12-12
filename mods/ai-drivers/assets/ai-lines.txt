@@ -948,7 +948,7 @@
 1f5e1 I lost sleep over you.
 1f525 Tuned the car just for you.
 
-# Someone becomes a rival in this race.
+# Someone has become a rival (the notice after the race).
 [rival.new any]
 1f525 That's it. You're my rival now.
 1f5e1 This just got personal.
@@ -1997,7 +1997,7 @@
 # ===== Friends ==================================================================================
 # The opposite of a rival: a driver who took a liking to the player. {name}: the player.
 
-# Becomes a friend in this race.
+# Has become a friend (the notice after the race).
 [friend.new any]
 1f91d Alright, I like your style.
 1f44d You race clean. Respect.

@@ -283,60 +283,28 @@ DriveSettings RubberBand(int player_position, double gap, bool rival, bool slow_
 
 // --- Rivals ---------------------------------------------------------------------------------
 
-// At most two a race. A driver earns the spot with action against the player: passes clean or
-// dirty, contact, and time spent close. Points fade, so a driver with more going on can take
-// the spot from the quieter of the two.
+// Points of racing with the player, by what happened: enough of them over a few races make a
+// rivalry or a friendship (Paddock::Record).
 struct RivalryOptions {
-  float threshold = 4.0f;        // points to become a rival
-  float takeover_margin = 1.5f;  // over the quieter rival's points, to take its place
-  float fade = 0.012f;           // points a second, everyone
-  float clean_pass = 1.0f;       // passing or being passed by the player
+  float clean_pass = 1.0f;  // passing or being passed by the player
   float dirty_pass = 1.6f;
   float contact = 0.6f;
-  float close = 0.07f;           // a second within close_metres of the player
+  float fair_fight = 2.0f;
+  float close = 0.03f;  // a second within close_metres of the player
   float close_metres = 15.0f;
-  float remembered = 4.5f;       // a rival from earlier races starts with this
 };
 
-struct RivalChange {
-  int car = -1;
-  int replaced = -1;  // the rival it took over from, or -1
-  float points = 0;
-};
-
+// This race's rivals of the player's.
 class RaceRivals {
  public:
-  using Options = RivalryOptions;
-  static constexpr size_t kMax = 2;
-  RaceRivals() : RaceRivals(Options{}) {}
-  explicit RaceRivals(Options options) : options_(options) {}
-
-  // `most`: how many at once; `takeover`: a full house can change (a Quick Race's rivals stay).
-  void Reset(size_t most = kMax, bool takeover = true) {
-    cars_.clear();
-    points_.clear();
-    most_ = most;
-    takeover_ = takeover;
-  }
-  // Makes `car` a rival now if there is room; its points rise to the threshold either way.
+  static constexpr size_t kMax = 3;
+  void Reset() { cars_.clear(); }
   bool Add(int car);  // false when full or already one
-  // Points for something that happened. A car over the threshold becomes a rival, or takes the
-  // place of the quieter one; that change is returned.
-  std::optional<RivalChange> Note(int car, float points);
-  // Each frame: points fade.
-  void Fade(double dt);
   bool Is(int car) const;
-  float Points(int car) const;
   const std::vector<int>& Cars() const { return cars_; }
-  const Options& options() const { return options_; }
 
  private:
-  Options options_;
   std::vector<int> cars_;
-  std::vector<float> points_;  // by car
-  size_t most_ = kMax;
-  bool takeover_ = true;
-  float& PointsOf(int car);
 };
 
 // A rival's changes, `k` times as strong: pace and torque away from 1, room for fear.
@@ -348,16 +316,14 @@ DriveSettings Magnify(const DriveSettings& settings, float k);
 DriveSettings RivalSettings(double gap, bool near);
 
 // --- Friends: the opposite of rivals ---------------------------------------------------------
-// A driver whose racing with the player reaches the rivalry threshold becomes a rival or a
-// friend, at random, the odds set by its temperament, how the racing went and the player's
-// reputation. A friend compliments the player and is likely to let them by.
+// A driver who raced the player enough over a few races becomes a rival or a friend, at random,
+// the odds set by its temperament, how the racing went and the player's reputation. A friend compliments the player and is likely to let them by.
 struct FriendOptions {
   float tone_step = 0.08f;   // per point of tone (clean +1, dirty -1) on the chance
   float reputation = 0.2f;   // at reputation +100 (and -0.2 at -100)
   float yield_chance = 0.75f;   // a friend lets the player by, per chase
   double yield_seconds = 12.0;  // a chase's decision lasts this long
   double compliment_min = 35.0, compliment_max = 70.0;  // seconds between compliments
-  float remembered = 4.5f;   // a friend from earlier races starts with this many points
 };
 // The chance a new bond is a friendship.
 float FriendChance(const Personality& personality, float tone, float reputation,
@@ -369,7 +335,7 @@ DriveSettings FriendYieldSettings();
 
 class RaceFriends {
  public:
-  static constexpr size_t kMax = 2;
+  static constexpr size_t kMax = 1;
   void Reset() { cars_.clear(); }
   bool Add(int car);  // false when full or already one
   void Remove(int car);

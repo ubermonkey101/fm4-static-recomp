@@ -40,6 +40,8 @@ struct CareerMark {
   bool target = false;
   int upgrades = 0;    // steps ahead of the player's garage
   bool friendly = false;  // the player's friend this race
+  bool rival = false;     // a rival of the player's this race
+  std::string name;       // of a friend or a rival
 };
 std::optional<CareerMark> CareerMarkFor(uint32_t dynamics);
 
@@ -85,7 +87,7 @@ struct FloatingEmote {
   float scale = 1.0f;
   std::string emoji_code;     // the Twemoji code point; empty: `emoji`'s
   bool grey = false;          // between AI drivers: grey and smaller
-  std::string name;           // the driver's, under the bubble
+  std::string name;           // the driver's: in the bubble, or beside the mark
   bool rival_marker = false;  // a rival of the player's this race: a small mark all race
   std::string text;           // the words; a bubble always has some
   uint32_t color = 0;         // the car's colour, 0xRRGGBB

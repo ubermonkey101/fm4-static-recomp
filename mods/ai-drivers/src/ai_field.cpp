@@ -300,14 +300,16 @@ std::optional<RadioCall> Radio::Update(double time, const std::vector<RadioConte
   next_ = time + std::uniform_real_distribution<double>(options_.min_gap, options_.max_gap)(random_);
   std::vector<int> near;
   for (size_t car = 1; car < cars.size(); ++car) {
-    if (cars[car].near_player) {
+    if (cars[car].near_player && cars[car].talks) {
       near.push_back(int(car));
     }
   }
   if (near.empty()) {
-    // Nobody near the player: anyone in the field.
+    // Nobody near the player: anyone in the field who talks.
     for (size_t car = 1; car < cars.size(); ++car) {
-      near.push_back(int(car));
+      if (cars[car].talks) {
+        near.push_back(int(car));
+      }
     }
   }
   if (near.empty()) {

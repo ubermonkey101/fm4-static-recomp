@@ -251,6 +251,9 @@ bool g_card_hidden = false;
 
 std::optional<Card> g_briefing, g_results, g_banner, g_paid;
 double g_banner_at = -1e9, g_paid_at = -1e9;
+std::optional<Card> g_notice;  // a rivalry or a friendship began or ended
+double g_notice_at = -1e9;
+constexpr double kNoticeSeconds = 12.0;
 constexpr double kBannerSeconds = 6.0;
 constexpr double kPaidSeconds = 14.0;
 
@@ -845,6 +848,7 @@ void ListDrivers() {
   g_about.clear();
   g_results.reset();
   g_paid.reset();
+  g_notice.reset();
   g_banner.reset();
   g_listed.resize(g_plan.drivers.size());
   for (size_t i = 0; i < g_listed.size(); ++i) {
@@ -1467,6 +1471,65 @@ uint32_t Payout(uint32_t amount, double wall_seconds) {
   return total;
 }
 
+std::string Label(std::string_view name) { return LabelOf(name); }
+
+void TellBonds(std::vector<BondNotice> notices, double wall_seconds) {
+  if (notices.empty()) {
+    return;
+  }
+  const std::lock_guard lock(g_mutex);
+  std::vector<CardRow> rows;
+  for (const BondNotice& notice : notices) {
+    const std::string name = LabelOf(notice.bond.name);
+    const bool rival = notice.bond.kind == BondKind::kNewRival;
+    std::string title, effect;
+    uint32_t color = kDim;
+    SpokenLine line = notice.line;
+    switch (notice.bond.kind) {
+      case BondKind::kNewRival:
+      case BondKind::kNewFriend:
+        title = std::format("NEW {}: {}", rival ? "RIVAL" : "FRIEND", name);
+        line.text = std::format("{}: \"{}\"", name, line.text);
+        effect = rival ? RivalEffect() : FriendEffect(notice.bond.name);
+        if (!notice.bond.replaced.empty()) {
+          effect += std::format(". {} is no longer your rival", LabelOf(notice.bond.replaced));
+        }
+        color = rival ? kRed : kGreen;
+        break;
+      case BondKind::kRivalOver:
+        title = "RIVALRY OVER: " + name;
+        line = Say("bond.rivalover", name);
+        effect = name + " races you like anyone else again";
+        break;
+      case BondKind::kFriendOver:
+        title = "FRIENDSHIP OVER: " + name;
+        line = Say("bond.friendover", name);
+        effect = name + " no longer moves over for you";
+        break;
+    }
+    REXLOG_INFO("AI career: {}: {} / {}", title, line.text, effect);
+    rows.push_back(Line(Kind::kTable, title, color,
+                        {notice.bond.kind == BondKind::kNewRival    ? "1f5e1"
+                         : notice.bond.kind == BondKind::kNewFriend ? "1f91d"
+                                                                    : "1f44b"}));
+    rows.push_back(Flavor(line));
+    rows.push_back(Line(Kind::kText, effect));
+  }
+  if (!REXCVAR_GET(fm4_ai_career_cards)) {
+    return;
+  }
+  if (g_phase == Phase::kFinished && g_results) {
+    // Under the result's title, as well.
+    auto& result = g_results->rows;
+    result.insert(result.begin() + 1, Gap());
+    result.insert(result.begin() + 1, rows.begin(), rows.end());
+  }
+  Card card{0.19f, 0.115f, 0.5f, 0.45f};
+  card.rows = std::move(rows);
+  g_notice = std::move(card);
+  g_notice_at = wall_seconds;
+}
+
 void RaceOver() {
   const std::lock_guard lock(g_mutex);
   // A restart has its new grid already (kGrid); a race left without its payout does not count.
@@ -1481,6 +1544,9 @@ void RaceOver() {
 }
 
 // --- The overlay ---
+
+// The notice has its own card until the result shows it.
+bool NoticeAlone() { return !(g_phase == Phase::kFinished && g_postrace && g_results); }
 
 std::vector<Card> VisibleCards(double wall_seconds) {
   const std::lock_guard lock(g_mutex);
@@ -1504,6 +1570,9 @@ std::vector<Card> VisibleCards(double wall_seconds) {
   };
   fading(g_banner, g_banner_at, kBannerSeconds);
   fading(g_paid, g_paid_at, kPaidSeconds);
+  if (NoticeAlone()) {
+    fading(g_notice, g_notice_at, kNoticeSeconds);
+  }
   return cards;
 }
 
@@ -1512,7 +1581,8 @@ bool Showing(double wall_seconds) {
   return (g_phase == Phase::kGrid && g_prerace && g_briefing && !g_card_hidden) ||
          (g_phase == Phase::kFinished && g_postrace && g_results) ||
          (g_banner && wall_seconds - g_banner_at < kBannerSeconds) ||
-         (g_paid && wall_seconds - g_paid_at < kPaidSeconds);
+         (g_paid && wall_seconds - g_paid_at < kPaidSeconds) ||
+         (g_notice && NoticeAlone() && wall_seconds - g_notice_at < kNoticeSeconds);
 }
 
 void DrawSection() {

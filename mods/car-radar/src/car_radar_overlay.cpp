@@ -94,8 +94,8 @@ void DrawSideBar(ImDrawList* draw, ImVec2 center, float radius, float angle, flo
   draw->PathStroke(bar, ImDrawFlags_None, 5.0f * scale);
 }
 
-// The race's marks on a car: a green ring round a friend, a reticle round a target, an orange dot per grudge level above
-// it, and "+n" for a car n upgrade steps ahead.
+// The race's marks on a car: a green ring round a friend, a white one round a rival, a reticle
+// round a target, an orange dot per grudge level above it, and "+n" for a car n upgrade steps ahead.
 void DrawCareerMarks(ImDrawList* draw, ImVec2 at, const Blip& car, float alpha, float scale) {
   if (car.target) {
     const float ring = 15.0f * scale;
@@ -109,6 +109,9 @@ void DrawCareerMarks(ImDrawList* draw, ImVec2 at, const Blip& car, float alpha, 
   if (car.friendly) {
     draw->AddCircle(at, 15.0f * scale, Rgba(60, 200, 95, alpha), 24, 3.0f * scale);
   }
+  if (car.rival && !car.target) {
+    draw->AddCircle(at, 15.0f * scale, Rgba(255, 255, 255, alpha), 24, 2.0f * scale);
+  }
   for (int i = 0; i < car.heat; ++i) {
     const float x = at.x + (float(i) - float(car.heat - 1) * 0.5f) * 7.0f * scale;
     draw->AddCircleFilled({x, at.y - 21.0f * scale}, 3.0f * scale, Rgba(255, 150, 30, alpha), 10);
@@ -118,6 +121,33 @@ void DrawCareerMarks(ImDrawList* draw, ImVec2 at, const Blip& car, float alpha, 
     draw->AddText(ImGui::GetFont(), 15.0f * scale, {at.x + 13.0f * scale, at.y + 5.0f * scale},
                   Rgba(140, 196, 255, alpha), text.c_str());
   }
+}
+
+void DrawName(ImDrawList* draw, ImVec2 at, const Blip& car, float alpha, float scale,
+              std::vector<ImVec4>& taken) {
+  ImFont* const font = ImGui::GetFont();
+  const float px = 18.0f * scale;
+  const float width = font->CalcTextSizeA(px, 1e9f, 0.0f, car.name.c_str()).x;
+  const float off = (car.target ? 22.0f : 18.0f) * scale;
+  const float x = car.x < 0 ? at.x - off - width : at.x + off;
+  float y = at.y - px * 0.5f;
+  // Down or up, whichever is nearer, past the names already there.
+  for (int step = 0; step < 8; ++step) {
+    const float off_y = float((step + 1) / 2) * (step % 2 ? 1.0f : -1.0f) * (px + 3 * scale);
+    const float top = at.y - px * 0.5f + off_y;
+    if (std::none_of(taken.begin(), taken.end(), [&](const ImVec4& box) {
+          return x < box.z && x + width > box.x && top < box.w && top + px > box.y;
+        })) {
+      y = top;
+      break;
+    }
+  }
+  taken.push_back({x, y, x + width, y + px});
+  draw->AddRectFilled({x - 3 * scale, y - 1 * scale}, {x + width + 3 * scale, y + px + 1 * scale},
+                      Rgba(10, 12, 16, alpha * 0.75f), 3.0f * scale);
+  draw->AddText(font, px, {x, y},
+                car.friendly ? Rgba(120, 235, 150, alpha) : Rgba(255, 255, 255, alpha),
+                car.name.c_str());
 }
 
 class RadarOverlay final : public rex::ui::ImGuiDialog {
@@ -178,6 +208,15 @@ class RadarOverlay final : public rex::ui::ImGuiDialog {
     DrawCar(draw, center, metres, 0, 0, 0, 1, Rgba(70, 190, 255, a),
             Rgba(255, 255, 255, a * 0.8f));
     draw->PopClipRect();
+    // Friends' and rivals' names, over everything, on the outer side of their cars, clear of each
+    // other.
+    std::vector<ImVec4> taken;
+    for (const Blip& car : shown.cars) {
+      if (!car.name.empty()) {
+        DrawName(draw, {center.x + car.x * metres, center.y - car.y * metres}, car, a * car.alpha,
+                 scale, taken);
+      }
+    }
   }
 
  private:

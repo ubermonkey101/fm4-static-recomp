@@ -408,7 +408,8 @@ TEST_CASE("The career lines read cleanly and cover every situation", "[ai_season
         "bounty.none", "grudge.up", "grudge.down", "grudge.fade", "studied", "field.up",
         "momentum.up", "momentum.down", "momentum.settle", "garage.up", "garage.ahead",
         "standings.lead", "standings.chase", "quick.briefing", "quick.friend", "quick.rival",
-        "quick.other", "quick.sweep", "quick.some", "quick.none"}) {
+        "quick.other", "quick.sweep", "quick.some", "quick.none",
+        "bond.rivalover", "bond.friendover"}) {
     INFO(situation);
     const auto* lines = book.Find(situation, Voice::kAny);
     REQUIRE(lines);

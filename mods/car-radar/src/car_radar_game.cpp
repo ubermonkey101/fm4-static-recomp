@@ -310,6 +310,8 @@ void Tick(const uint8_t* base, double step_seconds, bool driving) {
           blip->target = mark->target;
           blip->upgrades = mark->upgrades;
           blip->friendly = mark->friendly;
+          blip->rival = mark->rival;
+          blip->name = mark->name;
         }
         nearest = std::min(nearest, blip->distance);
         shown.cars.push_back(*blip);

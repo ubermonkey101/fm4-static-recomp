@@ -98,7 +98,7 @@ public static class Mods
                     "Big moments between AI drivers near you (a hard hit, a payback pass), at most one every 30 s.",
                     "fm4_ai_reactions_field"),
                 ModSetting.Toggle("radio", "RADIO CHATTER",
-                    "Now and then a driver near you talks on the radio, every 45 to 90 s and only when nothing else is showing.",
+                    "Now and then a rival or a friend talks on the radio, every 45 to 90 s and only when nothing else is showing.",
                     "fm4_ai_reactions_radio"),
                 new("quiet_seconds", "QUIET TIME AFTER A REPLY",
                     "For this long after a reply is shown, the next one is less likely to be.",
