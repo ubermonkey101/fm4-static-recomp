@@ -93,6 +93,16 @@ TEST_CASE("A bounty doubles for every two places ahead, and has a floor", "[ai_s
   season.drivers["P.Muller"].heat = 2;
   plan = Plan(season);
   REQUIRE(Near(plan.drivers[1].bounty_times, 3.0));  // +25% a level
+  // A championship's 12 cars with the player expected last: one first prize at most.
+  std::vector<FieldEntry> field;
+  for (int i = 0; i < 11; ++i) {
+    field.push_back({std::string("X.") + char('A' + i), "X", 100 + i});
+    season.drivers[field.back().name].rating = 1900 - 10 * i;
+  }
+  season.player.rating = 1000;
+  plan = season.Plan(field, tuning, 605, 2797, 2, 5000);
+  REQUIRE(Near(plan.drivers[0].bounty_times, 10.0));
+  REQUIRE(plan.drivers[0].bounty == 5000);
 }
 
 TEST_CASE("Beating every target pays a sweep, and a win its bonus", "[ai_season]") {

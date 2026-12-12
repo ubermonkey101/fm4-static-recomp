@@ -61,6 +61,7 @@ FM4_SEASON_NUMBER(garage_torque, 4.0, "torque per upgrade step ahead of the play
 FM4_SEASON_NUMBER(garage_skill, 0.5, "skill per upgrade step ahead of the player, in percent");
 FM4_SEASON_NUMBER(bounty_share, 10.0, "the base bounty, in percent of first prize");
 FM4_SEASON_NUMBER(bounty_floor, 0.5, "the smallest bounty, times the base");
+FM4_SEASON_NUMBER(bounty_most, 10.0, "the largest bounty before a grudge, times the base");
 FM4_SEASON_NUMBER(bounty_grudge, 25.0, "bounty per grudge level, in percent");
 FM4_SEASON_NUMBER(bounty_sweep, 50.0, "bonus for beating every target, in percent");
 FM4_SEASON_NUMBER(win_share, 10.0, "the win bonus, in percent of first prize");
@@ -80,7 +81,7 @@ struct AiPlayerRow {
   uint16_t id, key;
 };
 struct RaceRow {
-  uint16_t id, event;
+  uint16_t id, event, track;
   uint8_t laps;
   uint16_t prize;  // CR / 50
 };
@@ -88,6 +89,7 @@ struct RaceRow {
 
 // Grid entries and CPlayer (SPIKE-ai-emotes.md, S2): the start slot byte.
 constexpr uint32_t kEntrySize = 12;
+constexpr uint32_t kSettingsLaps = 0x244;  // in the race settings, a grid entry's third word
 constexpr uint32_t kGridSlot = 0x30C8;
 // The race's menu scenes by vtable (Rev 1, seen at run time): CPreRace and CPostRace.
 constexpr uint32_t kPreRaceVtable = 0x82043F3C;
@@ -158,6 +160,8 @@ constexpr Slider kSliders[] = {
      "%.0f%%", 0.01f, &SeasonTuning::bounty_share},
     {nullptr, "Smallest bounty", FM4_SEASON_SLIDER(bounty_floor), 0, 2, "x%.2f", 1,
      &SeasonTuning::bounty_floor},
+    {nullptr, "Largest bounty", FM4_SEASON_SLIDER(bounty_most), 1, 50, "x%.0f", 1,
+     &SeasonTuning::bounty_most},
     {nullptr, "More per grudge level", FM4_SEASON_SLIDER(bounty_grudge), 0, 100, "+%.0f%%", 0.01f,
      &SeasonTuning::bounty_grudge},
     {nullptr, "Every target beaten", FM4_SEASON_SLIDER(bounty_sweep), 0, 200, "+%.0f%%", 0.01f,
@@ -203,7 +207,10 @@ bool g_loaded = false;
 Season g_season;
 
 // From the game's SQL, for the race being set up.
+int g_next_event = 0;  // the event whose race the game sets up, 0 for none
 int g_next_race = 0;
+int g_next_laps = 0;  // as the race runs them: World Tour shortens its races
+bool g_drawn = false;              // the grid used g_next_ids: the next draw starts a new list
 std::vector<int> g_next_ids;       // AIPlayers.Id in the order the game marked them used
 int g_parts = 0;                   // parts bought since the car's row was last written
 std::set<int> g_new_cars;          // garage rows made this session: their parts came with them
@@ -647,8 +654,15 @@ void MakePlan(const std::vector<int>& ids) {
   const auto race = std::ranges::find(kRaces, g_next_race, &RaceRow::id);
   const bool known = race != std::end(kRaces);
   // A race the table does not have (a modded career): a middling prize, laps not known.
-  RacePlan plan = g_season.Plan(field, g_tuning, known ? race->event : 0, g_next_race,
-                                known ? race->laps : 0, known ? race->prize * 50 : 5000);
+  const int table_laps = known ? race->laps : 0;
+  const int laps = g_next_laps > 0 ? g_next_laps : table_laps;
+  int prize = known ? race->prize * 50 : 5000;
+  if (known && table_laps > 0 && laps != table_laps) {
+    // The game's prizes go by the distance.
+    prize = std::max(500, int(std::lround(double(prize) * laps / table_laps / 100.0)) * 100);
+  }
+  RacePlan plan = g_season.Plan(field, g_tuning, known ? race->event : g_next_event, g_next_race,
+                                laps, prize);
   // A restart keeps the targets picked.
   if (g_phase != Phase::kNone && g_phase != Phase::kPaid && plan.race == g_plan.race &&
       std::ranges::equal(plan.drivers, g_plan.drivers, {}, &DriverPlan::name, &DriverPlan::name)) {
@@ -688,9 +702,30 @@ void NoteSql(const uint8_t* base, uint32_t sql) {
   if (starts("SELECT TrackId,NumLaps,TimeOfDayIndex FROM Races WHERE Id=")) {
     const std::lock_guard lock(g_mutex);
     g_next_race = number(after("Id="));
-    g_next_ids.clear();
+    const auto race = std::ranges::find(kRaces, g_next_race, &RaceRow::id);
+    g_next_event = race != std::end(kRaces) ? race->event : g_next_event;
+  } else if (starts("SELECT TargetClass,PittingProfileId,NumberOfDrivers,CareerTypeId FROM Events "
+                    "WHERE Id=")) {
+    // Every career race starts with its event; the race follows, by its id (Event List) or by
+    // its track (World Tour).
+    const std::lock_guard lock(g_mutex);
+    g_next_event = number(after("WHERE Id="));
+    g_next_race = 0;
+  } else if (starts("SELECT Id,NumLaps FROM Races WHERE TrackId=")) {
+    const char* const event = after("EventId=");
+    const std::lock_guard lock(g_mutex);
+    if (event && g_next_event == number(event)) {
+      const int track = number(after("TrackId="));
+      const auto race = std::ranges::find_if(kRaces, [&](const RaceRow& row) {
+        return row.event == g_next_event && row.track == track;
+      });
+      g_next_race = race != std::end(kRaces) ? race->id : 0;
+    }
   } else if (starts("UPDATE AIPlayers SET isUsed = 1 WHERE Id=")) {
     const std::lock_guard lock(g_mutex);
+    if (std::exchange(g_drawn, false)) {
+      g_next_ids.clear();
+    }
     const int id = number(after("Id="));
     if (std::ranges::find(g_next_ids, id) == g_next_ids.end()) {
       g_next_ids.push_back(id);
@@ -760,12 +795,16 @@ void AssignGrid(uint8_t* base, uint32_t begin, uint32_t end, bool quick) {
     g_results.reset();
   };
   if (quick) {
-    g_next_race = 0;  // a restart of it is no career race either
+    g_next_race = g_next_event = 0;  // a restart of it is no career race either
   }
-  if (!Enabled() || quick || g_next_race == 0 || !g_season.readable()) {
+  g_drawn = true;
+  const bool solo = std::ranges::find(kSoloEvents, g_next_event) != std::end(kSoloEvents);
+  if (!Enabled() || quick || solo || (g_next_event == 0 && g_next_race == 0) ||
+      !g_season.readable()) {
     off(!Enabled()         ? "switched off"
         : quick            ? "a Quick Race"
-        : g_next_race == 0 ? "no career race was set up"
+        : solo             ? "a Track Day or 1-on-1 event"
+        : g_next_event == 0 && g_next_race == 0 ? "no career race was set up"
                            : "the season file cannot be used");
     return;
   }
@@ -820,6 +859,9 @@ void AssignGrid(uint8_t* base, uint32_t begin, uint32_t end, bool quick) {
     }
   }
   std::ranges::sort(ids);
+  const uint32_t settings = Word(base, begin + 8);
+  const uint32_t laps = InGuest(settings, kSettingsLaps + 4) ? Word(base, settings + kSettingsLaps) : 0;
+  g_next_laps = laps <= 200 ? int(laps) : 0;
   MakePlan(ids);
 
   // The grid: the championship upside down.
@@ -949,6 +991,13 @@ void PadRead(uint8_t* base, uint32_t state, uint32_t result, bool menus) {
   const uint16_t buttons = uint16_t(pad[4] << 8 | pad[5]);
   const uint16_t pressed = buttons & ~g_pad_previous;
   g_pad_previous = buttons;
+  if ((pressed & kA) && g_phase == Phase::kGrid && g_prerace) {
+    // Out of the way of the game's dialogs, but still there: A may only have woken the menu.
+    if (std::exchange(g_picker_open, false) && g_briefing) {
+      BuildBriefing();
+    }
+    return;
+  }
   if (pressed & kA) {
     g_card_hidden = true;
   } else if (g_card_hidden && ((pressed & kB) || (g_prerace && (pressed & 8)))) {
@@ -1179,6 +1228,10 @@ std::vector<Card> VisibleCards(double wall_seconds) {
   }
   if (g_phase == Phase::kFinished && g_postrace && g_results && !g_card_hidden) {
     cards.push_back(*g_results);
+  } else if (g_phase == Phase::kFinished && g_postrace && g_results) {
+    Card hint{0.29f, 0.9f, 0.24f, 0.05f};
+    hint.rows.push_back(Line(Kind::kHint, "B: back to the season result", kDim));
+    cards.push_back(std::move(hint));
   }
   const auto fading = [&](const std::optional<Card>& card, double at, double seconds) {
     if (const float alpha = card ? FadeAlpha(wall_seconds - at, seconds) : 0.0f; alpha > 0) {
@@ -1194,7 +1247,7 @@ std::vector<Card> VisibleCards(double wall_seconds) {
 bool Showing(double wall_seconds) {
   const std::lock_guard lock(g_mutex);
   return (g_phase == Phase::kGrid && g_prerace && g_briefing && !g_card_hidden) ||
-         (g_phase == Phase::kFinished && g_postrace && g_results && !g_card_hidden) ||
+         (g_phase == Phase::kFinished && g_postrace && g_results) ||
          (g_banner && wall_seconds - g_banner_at < kBannerSeconds) ||
          (g_paid && wall_seconds - g_paid_at < kPaidSeconds);
 }

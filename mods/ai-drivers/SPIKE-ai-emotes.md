@@ -775,3 +775,14 @@ Found while building it (`src/ai_career.cpp`), on the copied test profile, muted
   again without a payout.
 - Captures through `Save-RaceCapture` have no overlay; use `tools/capture-window.ps1` with the
   window restored.
+
+### World Tour races (2026-12-11)
+
+- Every career race starts with `SELECT TargetClass,PittingProfileId,NumberOfDrivers,CareerTypeId FROM
+  Events WHERE Id=`. Event List then reads its race by id (`SELECT TrackId,NumLaps,TimeOfDayIndex FROM
+  Races WHERE Id=`), World Tour by track (`SELECT Id,NumLaps FROM Races WHERE TrackId= AND EventId=`).
+- World Tour shortens races and can run them in heats. Race settings +0x4 = track, **+0x244 = the laps
+  really run** (2 where the table says 7). Each heat has its own grid, results and payout; heat 2 reuses
+  the draw (no new `isUsed` updates). Season: one heat = one race.
+- First prize from the table, scaled by laps: 5,100 for a heat the game pays 4,500 for.
+- Track Day and 1-on-1 events (CareerTypeId 11, 41, 15, 16) are not position races: left out.
