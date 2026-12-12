@@ -641,3 +641,118 @@ move aside.
 - Blocks stay under the 3 m limit because the offset shrinks in corners and holds once the chaser
   is alongside.
 - Not checked yet: blocking and moving aside against a human player.
+
+## Career meta spikes (2026-12-11)
+
+Step 1 of the career meta plan: can a mod see and change the career's field, grid, payout,
+player car and pad input? Diagnostics only, all off by default (`src/ai_career_spike.cpp`, three
+Rev 1 hooks in `config/rexglue/analysis/fragments-rev1.toml`). Tested on a **copy** of the
+player's profile in `.local/state-test` (the real save was only read), muted, in career event
+LOTUS Club Showcase (Events.Id 72), race Iberian Short Circuit Reverse, Lotus Elise '05 A598.
+
+| # | Question | Result |
+|---|----------|--------|
+| S1 | Which AI drivers a career race draws, and do they recur | **PASS**: one SQL query per rank, deterministic; the same 7 drivers in every run |
+| S2 | Can a mod reorder the start grid before the cars are placed | **PASS**: reversing the slot bytes put the player 3rd instead of 6th, on the STARTING GRID screen and on track |
+| S3 | Where the race payout is added, can a mod add to it | **PASS**: one add per finished race, right before it is saved |
+| S4 | Player car PI and class at race start; upgrade purchases | **PASS** from the game's own SQL text (no new hook) |
+| S5 | Can an overlay take the D-pad on the pre-race screen without the menu moving | **PASS on PC**; Deck not tested yet |
+
+### Spike cvars
+
+| Cvar | Default | Use |
+|------|---------|-----|
+| `fm4_ai_spike_sql_log` | false | Log every SQL statement the game prepares (first 3 of each text, then every 500th) |
+| `fm4_ai_spike_grid_log` | false | Log each start grid as the game ordered it |
+| `fm4_ai_spike_grid_reverse` | false | Reverse that grid (S2 test) |
+| `fm4_ai_spike_credits_bonus` | 0 | Add this many CR to every race's winnings (S3 test, **test profiles only**) |
+| `fm4_ai_spike_pad_grab` | false | In menus the D-pad moves a test panel and the game never sees it (S5) |
+| `fm4_ai_spike_autopilot` | false | Test driver: follows the AI car ahead on the grid at `fm4_ai_spike_autopilot_pace` (0.75) of its speed, so a scripted test can finish a race. Needs `fm4_car_radar` |
+
+### S1: the field draw
+
+Hook `Fm4SqlParse` at **0x82C25478** (sqlite3RunParser, found from the "unrecognized token"
+string at 0x821C2CB0), r4 = the SQL text. gamedb.slt is plain SQLite. At career race load:
+
+1. `SELECT Data_Car.Id AS Ordinal, BucketId, ClassID, PerformanceIndex, CountryID, ColorSequence
+   FROM EventParticipants INNER JOIN Data_Car ... WHERE EventID=72 ... ORDER BY Priority`: the cars.
+2. `SELECT AIPlayers.Id, Name, Rank FROM AIPlayers INNER JOIN List_Country ... WHERE RegionID=2
+   AND Rank=<n>`, once for each n = 1..7: the drivers. Then `UPDATE AIPlayers SET isUsed = 1 WHERE
+   Id=13..19`, `SELECT SkillModifier, AggroModifier ...`, `SELECT AISkillEasy, AITemperamentEasy
+   FROM Events WHERE Id = 72` (the difficulty setting picks the column), `SELECT * FROM
+   StartGridPositions WHERE id=177 ORDER BY StartIndex`.
+- gamedb has 48 AIPlayers, exactly one per (RegionID 1-3, Rank 1-16), and events have 7-11
+  opponents, so **the field is ranks 1..N of the event's region: the same drivers recur in every
+  event of that region.** Every run here drew M.Rossi, P.Muller, J.Evans, M.Weber, G.Esposito,
+  S.Johansson and J.Russo, in two different races of the event.
+- The event id is in the queries (72); its races are Races 2930-2933.
+- Payout data: `Events.CashPrize`, `EventBonuses`, `SELECT Length, WinningsScalar FROM Tracks`,
+  and the config values RaceWinnings / CreditsPerMile / MaxBaseCreditsPerRace (loader
+  sub_823EE230). First place here paid 5,600 CR, the event 21,900 CR in all.
+- The profile already keeps AI standings: `Profile0_Career_AIHistory` has TotalWinnings,
+  NumVictories, NumPodiums and NumRaces for each AI driver. Also Profile0_Career_EventResults
+  and RaceResults.
+- A season roster can be made by rewriting the Rank or RegionID in that query text before it is
+  parsed (the hook has the text), with no new hook.
+
+### S2: the start grid
+
+CGridOrderingComponent (vtable 0x82003094), slot 2 = **sub_824903B0**: builds 12-byte entries
+{car object, sort key, race settings}, sorts them (sub_82484868), moves the human to index
+settings+0x222, and writes each car's slot as a byte at **object+0x30C8** (team at +0x30C9;
+stores at 0x82490820, or 0x824907F0 with team interleave). Hook `Fm4GridSlotsAssigned` at
+**0x82490828**, just after the stores: r31 = first entry, r30 = end.
+- Career race: ordering type (settings+0x21D) 6, keys 1..7 for the AI in rank order and 0 for the
+  player, human index (settings+0x222) 5: the player starts 6th of 8.
+- Reversing the bytes there (slot = n-1-slot) gave the reversed grid on the STARTING GRID screen
+  (J.Russo 1st ... M.Rossi 8th, the player 3rd) and on track. A restart orders it again and the
+  hook runs again.
+- The float at object+0x3278 read 0.5 for every car: it is not the PI here.
+- The per-car start-grid line (R3) is not needed for this; any order can be written.
+
+### S3: race payout
+
+A finished race is booked by **sub_8249CE20**: it reads the winnings from the results object
+(+0x54) into r11 at 0x8249CE5C, adds the credits (get sub_823E5700) and sets them with
+sub_82405FC0 (which caps at 999,999,999). Hook `Fm4RacePayout` at **0x8249CE60** changes r11.
+Measured with a 1,000 CR bonus: `race winnings 1474 CR, paying 2474 CR`. The race winnings
+screen lists the game's own amounts, so a bonus needs its own line in our panel.
+- Other credit adds use sub_824145F8 (r3 = the credits object, r4 = the amount; 4 callers). The
+  level-up reward comes from sub_824A3C68: with a hook there, 25,000 CR was paid as 26,000, and
+  the career screen showed exactly the expected total (260,742 + 1,484 + 26,000 = 288,226).
+- sub_82697788, the profile's own add, is **not** called for a race payout.
+
+### S4: player car PI, class and upgrades
+
+The garage table holds them and the game writes them as SQL text the S1 hook already sees:
+- Current car: `SELECT * FROM Profile0_Career_Garage WHERE Id=10` (Id = garage slot; also
+  `Profile0_LastUsedGarageId`).
+- After an upgrade: `UPDATE Profile0_Career_Garage SET ClassID = 5, PerformanceIndex =
+  0.527683079243, SpeedRating = ...` and one `INSERT INTO Profile0_Career_PurchasedParts
+  (GarageId, PartEnum, PartId, ManufacturerId, PricePaid) VALUES (10, 19, 85003, -1, 0)` per part
+  (11 parts for the auto-upgrade seen here, PricePaid 0 for it).
+- PI is stored as a fraction. The shown number interpolates in `CarClasses` (Id,
+  MaxPerformanceIndex, MaxDisplayPerformanceIndex): class 5 (A) runs 0.4177 = 500 to 0.53 = 600, so
+  0.527683 shows as **598**, which matches the screen.
+- So a mod can count upgrade purchases (and what they cost) from the PurchasedParts inserts, and
+  read PI/class at race start from the garage row; no hook on the upgrade confirm scene is needed.
+
+### S5: taking the D-pad on the pre-race screen
+
+`NotePadRead` runs in the three XInputGetState hooks (Fm4PadReadA/B/C): while
+`fm4_ai_spike_pad_grab` is on and the game is in menus it reads the D-pad edges, moves a test
+"rival picker" (target 1-8, LEFT/RIGHT) drawn by the AI reactions overlay, and clears the D-pad
+bits before the game sees them.
+- PC, pre-race menu: DOWN, DOWN, RIGHT were logged as taken and the menu did not move; with the
+  grab off one DOWN moved START RACE to STARTING GRID. The panel showed target 8 of 8.
+- Caveat: the left stick still moves the menu (only the D-pad is taken), and a grabbed press no
+  longer wakes the faded menu.
+- Deck: not tested yet.
+
+### Test driver
+
+`src/ai_autopilot.cpp` (spike only) records the path of the AI car nearest ahead on the grid
+every 2 m with its speed, steers to a point 8-40 m ahead on it and holds a share of the AI's speed,
+braking for slower points up to 160 m ahead. It writes the left stick and triggers in the pad
+hooks. The test car never went over about 74 km/h (why was not looked into), so it finishes
+last, but it finishes: 3 laps of Positano in 6 minutes.

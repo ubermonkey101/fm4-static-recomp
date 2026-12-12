@@ -47,7 +47,10 @@ set(FM4_HOST_SOURCES
     src/custom_music.cpp
     src/mixer_options.cpp
     src/quick_race_laps.cpp
+    ${FM4_AI_DRIVERS}/src/ai_names.cpp
     ${FM4_AI_DRIVERS}/src/ai_spike.cpp
+    ${FM4_AI_DRIVERS}/src/ai_career_spike.cpp
+    ${FM4_AI_DRIVERS}/src/ai_autopilot.cpp
     ${FM4_AI_DRIVERS}/src/ai_reactions.cpp
     ${FM4_AI_DRIVERS}/src/ai_reactions_logic.cpp
     ${FM4_AI_DRIVERS}/src/ai_reactions_overlay.cpp
@@ -220,6 +223,7 @@ if(FM4_BUILD_TESTS)
         ${FM4_AI_DRIVERS}/src/ai_field.cpp
         ${FM4_AI_DRIVERS}/src/ai_drama.cpp
         ${FM4_AI_DRIVERS}/src/ai_lines.cpp
+        ${FM4_AI_DRIVERS}/src/ai_names.cpp
         ${FM4_CAR_RADAR}/tests/car_radar_test.cpp
         ${FM4_CAR_RADAR}/src/car_radar.cpp
         ${FM4_LENS_EFFECTS}/tests/lens_effects_test.cpp

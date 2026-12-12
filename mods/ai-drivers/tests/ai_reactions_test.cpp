@@ -1,6 +1,8 @@
 #include <catch2/catch_test_macros.hpp>
 
+#include <algorithm>
 #include <array>
+#include <cctype>
 #include <cmath>
 #include <filesystem>
 #include <fstream>
@@ -13,6 +15,7 @@
 #include "ai_pressure.h"
 #include "ai_drama.h"
 #include "ai_lines.h"
+#include "ai_names.h"
 #include "ai_field.h"
 #include "ai_racecraft.h"
 #include "ai_reactions_logic.h"
@@ -498,6 +501,28 @@ TEST_CASE("A reply soon after another is less likely to be shown", "[ai_reaction
   }
   REQUIRE(shown > 600);
   REQUIRE(shown < 800);
+}
+
+TEST_CASE("Every AI driver has a one-word name that fits its personality", "[ai_reactions]") {
+  std::set<std::string_view> names;
+  std::set<uint16_t> keys;
+  for (const DriverAlias& alias : DriverAliases()) {
+    INFO(alias.name);
+    REQUIRE(names.insert(alias.name).second);
+    REQUIRE(keys.insert(alias.key).second);
+    REQUIRE(alias.name.size() <= 9);
+    REQUIRE(std::ranges::all_of(alias.name, [](char c) { return std::isalpha(uint8_t(c)); }));
+    REQUIRE(PersonalityFor(alias.original).temperament == alias.temperament);
+    REQUIRE(OriginalName(alias.name) == alias.original);
+    REQUIRE(IsDriverNameKey(alias.key));
+  }
+  REQUIRE(names.size() == 109);
+  const DriverAlias& first = DriverAliases().front();
+  REQUIRE(AliasForText(first.key, u"J.Davis") == std::u16string(first.name.begin(), first.name.end()));
+  // Another table's string under the same key, and another key.
+  REQUIRE_FALSE(AliasForText(first.key, u"Hood scoop").has_value());
+  REQUIRE_FALSE(AliasForText(0x0001, u"J.Davis").has_value());
+  REQUIRE(OriginalName("Player One") == "Player One");
 }
 
 TEST_CASE("A driver's name gives the same personality every time", "[ai_reactions]") {

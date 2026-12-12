@@ -102,6 +102,7 @@ Race g_race;
 std::mutex g_shown_mutex;
 RadarShown g_shown;
 RadarDebug g_debug;
+std::optional<PilotView> g_pilot;  // under g_shown_mutex
 
 std::mutex g_host_mutex;
 std::function<void(bool)> g_overlay_host;
@@ -307,6 +308,23 @@ void Tick(const uint8_t* base, double step_seconds, bool driving) {
       }
     }
   }
+  {
+    std::optional<PilotView> pilot;
+    if (cars_ok) {
+      pilot.emplace();
+      pilot->player = ReadPose(base, g_race.player_dynamics);
+      pilot->velocity = LoadVec3(base, g_race.player_dynamics + kDynVelocity);
+      pilot->driving = driving;
+      for (const uint32_t dynamics : g_race.others) {
+        if (DynamicsValid(base, dynamics)) {
+          pilot->others.push_back({LoadVec3(base, dynamics + kDynPosition),
+                                   LoadVec3(base, dynamics + kDynVelocity)});
+        }
+      }
+    }
+    const std::lock_guard lock(g_shown_mutex);
+    g_pilot = std::move(pilot);
+  }
   // The furthest first, so the nearest draws on top.
   std::sort(shown.cars.begin(), shown.cars.end(),
             [](const Blip& a, const Blip& b) { return a.distance > b.distance; });
@@ -329,6 +347,11 @@ void Tick(const uint8_t* base, double step_seconds, bool driving) {
   const bool visible = fade > 0;
   Publish(std::move(shown), debug);
   ShowOverlay(visible);
+}
+
+std::optional<PilotView> Pilot() {
+  const std::lock_guard lock(g_shown_mutex);
+  return g_pilot;
 }
 
 void SetOverlayHost(std::function<void(bool show)> host) {

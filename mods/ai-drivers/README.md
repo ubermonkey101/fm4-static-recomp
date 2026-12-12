@@ -16,6 +16,11 @@ Everything the AI drivers do because of the player, as one mod: one switch on th
   rival. Both carry over between career races.
 - **Memory (career only):** grudges, rivalries and the player's reputation carry between career
   races (`data/profiles/<profile>/ai-drivers.txt`). A Quick Race starts neutral and saves nothing.
+- **One-word names** (`--fm4_ai_custom_names`, on): all 109 named AI drivers go by a short name that
+  tells their personality: Fury is a hothead, Duke a gentleman, Sprout a rookie, Sage a veteran,
+  Gloom a sulker. Each driver keeps its name in every race and every screen (opponents, grid, HUD,
+  results, speech bubbles). The pool is the table in `src/ai_names.cpp`; personalities and what
+  drivers remember still go by the game's own names. Changes take effect at the next race load.
 - **Driving changes** (`--fm4_ai_reactions_behaviour`): moods, nerves, stress and brake-point
   mistakes, fatigue, defending, giving places back, blue flags, the pack, rivals' boosts, the rubber
   band and corners learned from the player change pace, aggression, room and torque.
