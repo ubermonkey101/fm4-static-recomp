@@ -117,6 +117,7 @@ struct RadioContext {
   int car_count = 0;
   float stress = 0;
   bool rival = false;       // a rival of the player's
+  bool talks = true;        // one of those who chat
 };
 
 struct RadioCall {
@@ -138,8 +139,7 @@ class Radio {
   explicit Radio(Options options, uint32_t seed = 0);
 
   void Reset(double time);
-  // When a line is due: a driver near the player says something in character, or, with nobody
-  // near, anyone.
+  // When a line is due: a driver who talks says something in character, one near the player first.
   std::optional<RadioCall> Update(double time, const std::vector<RadioContext>& cars);
   // The topics `context` allows.
   static std::vector<RadioTopic> Topics(const RadioContext& context);

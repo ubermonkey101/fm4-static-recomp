@@ -5,15 +5,21 @@ Everything the AI drivers do because of the player, as one mod: one switch on th
 
 - **Reactions:** AI drivers answer rams, passes and near misses with a line and an emoji, in the
   feed and in a speech bubble over the car (driver's name, words, trimmed in the car's colour;
-  rivals get a jagged frame and a RIVAL tab). Radio chatter and moments between AI drivers. At most
+  rivals get a jagged frame and a RIVAL tab). Only rivals and friends chat (the radio, gestures, words
+  between drivers, their own mistakes); everyone else speaks only to what the player does to them or
+  they do to the player. Nothing is said once the player has taken the flag. At most
   one reply to the player every 2.5 s however many drivers are near (`--fm4_ai_reactions_spacing`);
   replies to the player's contact and crashes always show.
-- **Rivals and friends:** a driver who races the player enough becomes a rival or a friend, at
-  random, the odds set by its temperament (gentlemen and rookies lean friend, hotheads and sulkers
-  rival), how clean the racing was and the player's reputation. At most two of each a race. A
+- **Rivals and friends:** at most three rivals and one friend. One new rivalry or friendship every
+  two to four finished career races, after the flag, with the driver the player raced the most
+  (passes, contact, time spent close) in two of them or more. Which of the two is random, the odds
+  set by its temperament (gentlemen and rookies lean friend, hotheads and sulkers rival), how clean
+  the racing was and the player's reputation. A notice says so at the flag and at the top of the
+  result: the driver's own words, then what changes. Races without any racing between them cool a
+  rivalry or friendship until it ends (also told), and a cooled rival gives way to a new one. A
   friend compliments the player in its own voice, answers a clean pass with praise, and usually
-  moves over when the player closes in (green frame, handshake). Wronged enough, a friend turns
-  rival. Both carry over between career races.
+  moves over when the player closes in (green frame, handshake). Wronged enough, it is a friend no
+  longer. Rivals and friends have their names beside their marks, over the cars and on the radar.
 - **Memory (career only):** grudges, rivalries and the player's reputation carry between career
   races (`data/profiles/<profile>/ai-drivers.txt`). A Quick Race starts neutral and saves nothing.
 - **One-word names** (`--fm4_ai_custom_names`, on): all 109 named AI drivers go by a short name that
@@ -42,7 +48,7 @@ Everything the AI drivers do because of the player, as one mod: one switch on th
   mistakes; `--fm4_ai_band_*`, `--fm4_ai_mistake_*`), and a table of each driver now: its gap, the
   rubber band's and the mod's settings, the braking and cornering skill held in the car against
   the game's roll, its torque, and how often the game changed them back.
-- **Career season** (`--fm4_ai_career`, on; career races only, a Quick Race stays neutral): the career is
+- **Career season** (`--fm4_ai_career`, on; career races only): the career is
   one long season against the same named drivers. A briefing card beside the pre-race menu, a 6 s
   start banner, a results card beside the post-race menu and a line on the winnings screen each say
   it in the paddock's words first (`assets/career-lines.txt`), then list every change in plain
@@ -67,6 +73,11 @@ Everything the AI drivers do because of the player, as one mod: one switch on th
   - Kept in `data/profiles/<profile>/career-season.txt`, with a log of the last 20 races. A race
     counts when its winnings are paid: restarting or quitting changes nothing. Delete the file to
     start a new season.
+
+- **Quick Race briefing** (`--fm4_ai_quick_race`, on): the same card before a Quick Race. Three drivers
+  at random are the rivals (the usual rival driving, dagger and reticle; the D-pad swaps them) and one
+  more is the player's friend (moves over, compliments, handshake, a green ring on the radar). The
+  results card says who was beaten. No credits, and neither the season nor the drivers' memory changes.
 
 ## Files
 

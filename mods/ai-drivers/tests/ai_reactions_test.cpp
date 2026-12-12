@@ -688,41 +688,116 @@ TEST_CASE("The reputation meter shows at the start and after a change", "[ai_rea
 }
 
 TEST_CASE("Drivers remember the player between races", "[ai_reactions]") {
+  std::mt19937 random(1);
   Paddock paddock;
   paddock.reputation = -12.5f;
-  paddock.Record({{"M. Collins", 2.0f, 0.0f, 3, true}, {"R. Reich", 0.0f, 3.0f, 0, false},
-                  {"", 1.0f, 0.0f, 1, true}});
+  paddock.drivers["M. Collins"].rivalry = 4.0f;
+  // Left before the flag: grudges are kept, rivalries stay as they were.
+  REQUIRE(paddock.Record({{"M. Collins", 2.0f, 0.0f, true}, {"R. Reich", 0.0f, 3.0f, false},
+                          {"", 1.0f, 0.0f, true}}, false, random).empty());
   REQUIRE(paddock.races == 1);
+  REQUIRE(paddock.bond_wait == 0);
   REQUIRE(paddock.drivers.size() == 2);
   const DriverRecord* collins = paddock.Find("M. Collins");
   REQUIRE(collins);
   REQUIRE(std::abs(collins->grudge - 1.2f) < 1e-4f);
-  REQUIRE(collins->rivalry == 3.0f);
   REQUIRE(paddock.Rival(*collins));
   REQUIRE(collins->beaten_last);
   REQUIRE(collins->player_ahead == 1);
   REQUIRE_FALSE(paddock.Rival(*paddock.Find("R. Reich")));
 
   // Through the file and back.
+  paddock.bond_wait = 1;
+  paddock.bond_due = 3;
+  paddock.drivers["R. Reich"].closeness = 2.5f;
+  paddock.drivers["R. Reich"].contested = 1;
+  paddock.drivers["R. Reich"].tone = -1.0f;
   const Paddock loaded = Paddock::Parse(paddock.Serialize());
   REQUIRE(loaded.reputation == -12.5f);
   REQUIRE(loaded.races == 1);
-  REQUIRE(*loaded.Find("M. Collins") == DriverRecord{1.2f, 0.0f, 3.0f, 1, 1, 0, true});
-  REQUIRE(loaded.Find("R. Reich")->player_behind == 1);
+  REQUIRE(loaded.bond_wait == 1);
+  REQUIRE(loaded.bond_due == 3);
+  REQUIRE(*loaded.Find("M. Collins") == *paddock.Find("M. Collins"));
+  REQUIRE(*loaded.Find("R. Reich") == *paddock.Find("R. Reich"));
 
-  // A clean race later: the rivalry fades.
+  // Quiet races: the rivalry fades and, in the end, is told to be over.
   Paddock later = loaded;
-  later.Record({{"M. Collins", 0.0f, 1.0f, 0, false}});
-  REQUIRE(std::abs(later.Find("M. Collins")->rivalry - 2.1f) < 1e-4f);
-  later.Record({{"M. Collins", 0.0f, 1.0f, 0, false}});
+  std::vector<Bond> ended;
+  for (int race = 0; race < 10 && ended.empty(); ++race) {
+    ended = later.Record({{"M. Collins", 0.0f, 1.0f, false}}, true, random);
+  }
+  REQUIRE(ended.size() == 1);
+  REQUIRE(ended[0].kind == BondKind::kRivalOver);
   REQUIRE_FALSE(later.Rival(*later.Find("M. Collins")));
-  REQUIRE_FALSE(later.Find("M. Collins")->beaten_last);
 
   // Broken lines are skipped.
   const Paddock odd = Paddock::Parse("garbage\nreputation|x\ndriver||grudge=1\ndriver|A|races=2\r\n");
   REQUIRE(odd.reputation == 0.0f);
   REQUIRE(odd.drivers.size() == 1);
   REQUIRE(odd.Find("A")->races == 2);
+}
+
+TEST_CASE("One rivalry or friendship every two to four races", "[ai_reactions]") {
+  for (uint32_t seed = 1; seed <= 60; ++seed) {
+    std::mt19937 random(seed);
+    Paddock paddock;
+    int since = 0, made = 0;
+    for (int race = 0; race < 40; ++race) {
+      std::vector<Paddock::Result> results;
+      for (int i = 0; i < 11; ++i) {
+        Paddock::Result result{std::string("D") + char('a' + i)};
+        result.points = 2.0f + float(i % 5);
+        result.friend_chance = 0.4f;
+        results.push_back(result);
+      }
+      const auto bonds = paddock.Record(results, true, random);
+      ++since;
+      REQUIRE(bonds.size() <= 1);
+      if (!bonds.empty()) {
+        REQUIRE(since >= 2);
+        REQUIRE(since <= 4);
+        since = 0;
+        ++made;
+      }
+      REQUIRE(paddock.Rivals() <= 3);
+      REQUIRE(paddock.Friends() <= 1);
+      if (made == 4 || paddock.Rivals() == 3) {
+        break;  // the house is full, and everyone in it is fresh
+      }
+    }
+    REQUIRE(made >= 3);
+  }
+}
+
+TEST_CASE("A cooled rivalry gives way to a new one; older files keep the strongest", "[ai_reactions]") {
+  std::mt19937 random(3);
+  Paddock paddock = Paddock::Parse(
+      "races|9\ndriver|A|rivalry=3\ndriver|B|rivalry=2.5\ndriver|C|rivalry=2.1\n"
+      "driver|D|rivalry=3\ndriver|E|friendship=2.5\ndriver|F|friendship=2.6\n");
+  REQUIRE(paddock.Rivals() == 3);
+  REQUIRE_FALSE(paddock.Rival(*paddock.Find("C")));
+  REQUIRE(paddock.Friends() == 1);
+  REQUIRE(paddock.Friend(*paddock.Find("F")));
+  std::vector<Bond> bonds;
+  for (int race = 0; race < 4 && bonds.empty(); ++race) {
+    Paddock::Result busy{"G"};
+    busy.points = 4.0f;
+    bonds = paddock.Record({busy}, true, random);
+  }
+  REQUIRE(bonds.size() == 1);
+  REQUIRE(bonds[0].kind == BondKind::kNewRival);
+  REQUIRE(bonds[0].name == "G");
+  REQUIRE(bonds[0].replaced == "B");
+  REQUIRE(paddock.Rivals() == 3);
+}
+
+TEST_CASE("Only answers to the player are for everyone", "[ai_reactions]") {
+  REQUIRE(IdleTalk(Cause::kRadio, true));
+  REQUIRE(IdleTalk(Cause::kGesture, false));
+  REQUIRE(IdleTalk(Cause::kMistake, true));
+  REQUIRE(IdleTalk(Cause::kContact, false));  // between two others
+  REQUIRE_FALSE(IdleTalk(Cause::kContact, true));
+  REQUIRE_FALSE(IdleTalk(Cause::kCleanPass, true));
 }
 
 TEST_CASE("A rival greets the player, and comes back sharper after losing", "[ai_reactions]") {
@@ -1323,12 +1398,13 @@ TEST_CASE("The held skill: the game's range, a floor, the setting and the pace",
   REQUIRE(HeldSkill(1.0f, 1.0f, false, 0.0f, 1.3f, 1.2f) == 1.5f);
 }
 
-TEST_CASE("At most two rivals a race, and their changes are stronger", "[ai_reactions]") {
+TEST_CASE("At most three rivals a race, and their changes are stronger", "[ai_reactions]") {
   RaceRivals rivals;
   REQUIRE(!rivals.Add(0));  // never the player
   REQUIRE(rivals.Add(4));
   REQUIRE(!rivals.Add(4));
   REQUIRE(rivals.Add(7));
+  REQUIRE(rivals.Add(9));
   REQUIRE(!rivals.Add(2));
   REQUIRE(rivals.Is(7));
   REQUIRE(!rivals.Is(2));
@@ -1681,36 +1757,6 @@ TEST_CASE("Drivers close behind learn corners the player takes faster", "[ai_rea
   REQUIRE(learning.Gain(2) == 0.0f);
 }
 
-TEST_CASE("Rivalry builds from racing, and a busier driver takes over a spot", "[ai_reactions]") {
-  RaceRivals rivals;
-  const RivalryOptions options;
-  // Clean passes alone make a rival.
-  std::optional<RivalChange> change;
-  for (int i = 0; i < 10 && !change; ++i) {
-    change = rivals.Note(1, options.clean_pass);
-  }
-  REQUIRE(change);
-  REQUIRE(change->car == 1);
-  REQUIRE(change->replaced < 0);
-  // Staying close makes another.
-  change.reset();
-  for (int i = 0; i < 2000 && !change; ++i) {
-    change = rivals.Note(2, options.close * 0.1f);
-  }
-  REQUIRE(change);
-  REQUIRE(rivals.Cars().size() == 2);
-  // A third with much more going on takes the quieter one's spot; never more than two.
-  change.reset();
-  for (int i = 0; i < 20 && !change; ++i) {
-    change = rivals.Note(3, options.dirty_pass);
-  }
-  REQUIRE(change);
-  REQUIRE(change->car == 3);
-  REQUIRE(change->replaced > 0);
-  REQUIRE(rivals.Cars().size() == 2);
-  REQUIRE(rivals.Is(3));
-}
-
 TEST_CASE("Every car has a colour, and its name reads on it", "[ai_reactions]") {
   REQUIRE(FallbackColor("Ana Silva", 3) == FallbackColor("Ana Silva", 7));
   REQUIRE(FallbackColor("", 3) != 0u);
@@ -1735,32 +1781,39 @@ TEST_CASE("Friends: the odds follow temperament, the racing and the reputation",
   RaceFriends friends;
   REQUIRE(friends.Add(3));
   REQUIRE(!friends.Add(3));
-  REQUIRE(!friends.Add(0));  // never the player
-  REQUIRE(friends.Add(5));
   REQUIRE(friends.Full());
-  REQUIRE(!friends.Add(7));
+  REQUIRE(!friends.Add(0));  // never the player
+  REQUIRE(!friends.Add(5));  // one at most
   friends.Remove(3);
   REQUIRE(!friends.Is(3));
   REQUIRE(friends.Add(7));
 }
 
 TEST_CASE("Friends are remembered between races, and a friend is not a rival", "[ai_reactions]") {
+  std::mt19937 random(5);
   Paddock paddock;
   Paddock::Result ana{"Ana"};
-  ana.race_friend = true;
-  paddock.Record({ana});
+  ana.points = 4.0f;
+  ana.friend_chance = 1.0f;
+  std::vector<Bond> bonds;
+  for (int race = 0; race < 4 && bonds.empty(); ++race) {
+    bonds = paddock.Record({ana}, true, random);
+  }
+  REQUIRE(bonds.size() == 1);
+  REQUIRE(bonds[0].kind == BondKind::kNewFriend);
   const DriverRecord* record = paddock.Find("Ana");
   REQUIRE(record);
   REQUIRE(paddock.Friend(*record));
   REQUIRE(!paddock.Rival(*record));
   const Paddock loaded = Paddock::Parse(paddock.Serialize());
   REQUIRE(std::abs(loaded.Find("Ana")->friendship - record->friendship) < 0.01f);
-  // Wronged a lot: the friendship gives way to a rivalry.
-  Paddock::Result wronged{"Ana"};
-  wronged.wrongs = 6;
-  paddock.Record({wronged});
+  // Wronged a lot: the friendship is over, and nothing replaces it at once.
+  ana.friend_lost = true;
+  bonds = paddock.Record({ana}, true, random);
+  REQUIRE(bonds.size() == 1);
+  REQUIRE(bonds[0].kind == BondKind::kFriendOver);
   REQUIRE(!paddock.Friend(*paddock.Find("Ana")));
-  REQUIRE(paddock.Rival(*paddock.Find("Ana")));
+  REQUIRE(!paddock.Rival(*paddock.Find("Ana")));
 }
 
 TEST_CASE("Player-facing replies are spaced out; contact and crashes always show", "[ai_reactions]") {

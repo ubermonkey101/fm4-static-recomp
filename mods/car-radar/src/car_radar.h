@@ -3,6 +3,7 @@
 #pragma once
 
 #include <optional>
+#include <string>
 #include <vector>
 
 // The car radar mod's logic (no game code): where the cars near the player sit in the player's
@@ -38,6 +39,9 @@ struct Blip {
   int heat = 0;
   bool target = false;
   int upgrades = 0;
+  bool friendly = false;  // the player's friend this race
+  bool rival = false;     // a rival of the player's
+  std::string name;       // of a friend or a rival, beside its car
 };
 
 // The player's car and the others, as the radar shows them; nullopt for a car that is on another

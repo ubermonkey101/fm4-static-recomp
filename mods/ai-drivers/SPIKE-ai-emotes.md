@@ -786,3 +786,11 @@ Found while building it (`src/ai_career.cpp`), on the copied test profile, muted
   the draw (no new `isUsed` updates). Season: one heat = one race.
 - First prize from the table, scaled by laps: 5,100 for a heat the game pays 4,500 for.
 - Track Day and 1-on-1 events (CareerTypeId 11, 41, 15, 16) are not position races: left out.
+
+### Reactions after the race (2026-12-11)
+
+- The player's log of an older build: a World Tour race whose laps were not known never "finished" for
+  the mod. The post-race menu came up and reactions went on for 14 s, until the next grid. A finish by
+  the post-race menu needed a season plan (`WantsFinish`); now CPostRace ends any race, and no race
+  starts while it is up (the cars still roll behind it).
+- Scripted input takes the triggers with a value: `RT=1`. One unknown control drops the whole file.

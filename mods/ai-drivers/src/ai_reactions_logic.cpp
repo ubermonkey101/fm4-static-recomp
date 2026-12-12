@@ -561,14 +561,29 @@ std::string_view SituationFor(Cause cause) {
     case Cause::kFairFight: return "fairfight";
     case Cause::kShakeItOff: return "shake";
     case Cause::kComingForYou: return "charge";
-    case Cause::kNewRival: return "rival.new";
     case Cause::kLetBy: return "letby";
     case Cause::kStressed: return "stress";
     case Cause::kLearned: return "learn";
-    case Cause::kNewFriend: return "friend.new";
     case Cause::kFriendCompliment: return "friend.compliment";
     case Cause::kFriendLetBy: return "friend.letby";
     default: return {};  // the field, the radio and gestures name their own
+  }
+}
+
+bool IdleTalk(Cause cause, bool to_player) {
+  switch (cause) {
+    case Cause::kRadio:
+    case Cause::kGesture:
+    case Cause::kShakeItOff:
+    case Cause::kLearned:
+    case Cause::kMistake:
+    case Cause::kFieldHit:
+    case Cause::kFieldPayback:
+    case Cause::kComingForYou:
+    case Cause::kFlareUp:
+      return true;
+    default:
+      return !to_player;
   }
 }
 

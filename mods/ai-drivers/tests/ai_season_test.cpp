@@ -3,6 +3,7 @@
 #include <cmath>
 #include <filesystem>
 #include <fstream>
+#include <random>
 #include <set>
 #include <sstream>
 #include <string>
@@ -103,6 +104,54 @@ TEST_CASE("A bounty doubles for every two places ahead, and has a floor", "[ai_s
   plan = season.Plan(field, tuning, 605, 2797, 2, 5000);
   REQUIRE(Near(plan.drivers[0].bounty_times, 10.0));
   REQUIRE(plan.drivers[0].bounty == 5000);
+}
+
+TEST_CASE("A Quick Race has three rivals and a friend at random, and pays nothing", "[ai_season]") {
+  std::mt19937 random(7);
+  std::set<std::string> rivals, friends;
+  for (int race = 0; race < 200; ++race) {
+    RacePlan plan = QuickPlan(kField, 3, random);
+    REQUIRE(plan.quick);
+    REQUIRE(plan.Targets() == 3);
+    REQUIRE(std::ranges::count_if(plan.drivers, &DriverPlan::friendly) == 1);
+    for (size_t i = 0; i < plan.drivers.size(); ++i) {
+      const DriverPlan& d = plan.drivers[i];
+      REQUIRE_FALSE((d.target && d.friendly));
+      REQUIRE(d.skill == 1.0f);
+      REQUIRE(d.torque == 1.0f);
+      if (d.target) {
+        rivals.insert(d.name);
+      }
+      if (d.friendly) {
+        friends.insert(d.name);
+        REQUIRE_FALSE(plan.ToggleTarget(i));
+      }
+    }
+  }
+  REQUIRE(rivals.size() == kField.size());  // anyone can be drawn for either
+  REQUIRE(friends.size() == kField.size());
+
+  // Small fields: the friend is kept, with fewer rivals; one opponent is a rival.
+  const auto small_field = [&](size_t n) {
+    return QuickPlan({kField.begin(), kField.begin() + long(n)}, 3, random);
+  };
+  REQUIRE(small_field(3).Targets() == 2);
+  REQUIRE(small_field(1).Targets() == 1);
+  REQUIRE(std::ranges::count_if(small_field(1).drivers, &DriverPlan::friendly) == 0);
+  REQUIRE(small_field(0).drivers.empty());
+
+  const RacePlan plan = QuickPlan(kField, 3, random);
+  const RaceOutcome won = QuickFinish(plan, Order(1));
+  REQUIRE(won.place == 1);
+  REQUIRE(won.credits == 0);
+  REQUIRE(won.bounties.size() == 3);
+  for (const BountyResult& rival : won.bounties) {
+    REQUIRE(rival.hit);
+    REQUIRE(rival.credits == 0);
+  }
+  for (const BountyResult& rival : QuickFinish(plan, Order(int(kField.size()) + 1)).bounties) {
+    REQUIRE_FALSE(rival.hit);
+  }
 }
 
 TEST_CASE("Beating every target pays a sweep, and a win its bonus", "[ai_season]") {
@@ -358,7 +407,9 @@ TEST_CASE("The career lines read cleanly and cover every situation", "[ai_season
         "result.good", "result.expected", "result.poor", "bounty.sweep", "bounty.some",
         "bounty.none", "grudge.up", "grudge.down", "grudge.fade", "studied", "field.up",
         "momentum.up", "momentum.down", "momentum.settle", "garage.up", "garage.ahead",
-        "standings.lead", "standings.chase"}) {
+        "standings.lead", "standings.chase", "quick.briefing", "quick.friend", "quick.rival",
+        "quick.other", "quick.sweep", "quick.some", "quick.none",
+        "bond.rivalover", "bond.friendover"}) {
     INFO(situation);
     const auto* lines = book.Find(situation, Voice::kAny);
     REQUIRE(lines);

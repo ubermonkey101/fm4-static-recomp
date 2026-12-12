@@ -11,9 +11,12 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 #include "ai_drama.h"
+#include "ai_paddock.h"
+#include "ai_reactions_logic.h"
 #include "ai_season.h"
 
 namespace fm4_static_recomp::aicareer {
@@ -30,8 +33,12 @@ void SetSeasonFile(const std::filesystem::path& path);
 // An SQL statement the game prepares (any thread): the race, its drivers, upgrades bought.
 void NoteSql(const uint8_t* base, uint32_t sql);
 // The start grid's slots are written ([begin, end): 12-byte entries): the season's order.
-// `quick`: a Quick Race, left alone.
+// `quick`: a Quick Race: its briefing with rivals and a friend by chance, outside the season.
 void AssignGrid(uint8_t* base, uint32_t begin, uint32_t end, bool quick);
+// A Quick Race's grid is written before its drivers have names: once they do, every car's original
+// name ("" the player) and start place.
+bool QuickWaits();
+void QuickField(const std::vector<std::pair<std::string, int>>& grid);
 // The race's menu scenes (pre-race, post-race, pause) come and go.
 void SceneCreated(uint32_t scene);
 void SceneDestroyed(uint32_t scene);
@@ -42,15 +49,17 @@ void PadRead(uint8_t* base, uint32_t state, uint32_t result, bool menus);
 // --- From the AI drivers (ai_reactions.cpp, the game thread) ---
 // Once a tick: tells the scenes apart.
 void Tick(const uint8_t* base, double wall_seconds);
-// A career race with a plan is being run (from its grid to its payout).
+// A race with a plan is being run (from its grid to its payout).
 bool Active();
+// The last grid was a Quick Race's (a restart of one included).
+bool Quick();
 // The race's laps, 0 when not known.
 int Laps();
 // The game built a start grid since the last call: a new race, or a restart.
 bool TakeNewGrid();
 // The post-race menu is up.
 bool PostRace();
-// What the season does to a driver, by the game's name; nothing outside a career race.
+// What the plan does to a driver, by the game's name; nothing in a race without one.
 std::optional<DriverPlan> PlanFor(std::string_view name);
 // Momentum's part in easing off when the player is far back.
 BandOptions AdjustBand(BandOptions band);
@@ -63,6 +72,15 @@ void Finish(std::vector<FinishEntry> order);
 uint32_t Payout(uint32_t amount, double wall_seconds);
 // The race's cars are gone.
 void RaceOver();
+// Rivalries and friendships that began or ended with the race, with a new one's own words: told
+// at the flag, and at the top of the result.
+struct BondNotice {
+  aireactions::Bond bond;
+  aireactions::SpokenLine line;
+};
+void TellBonds(std::vector<BondNotice> notices, double wall_seconds);
+// A driver's name as the player sees it, by the game's.
+std::string Label(std::string_view name);
 
 // --- The overlay (the UI thread) ---
 struct CardCell {

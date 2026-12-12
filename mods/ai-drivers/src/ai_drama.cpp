@@ -336,59 +336,12 @@ DriveSettings RubberBand(int player_position, double gap, bool rival, bool slow_
 
 // --- Rivals ---
 
-float& RaceRivals::PointsOf(int car) {
-  if (size_t(car) >= points_.size()) {
-    points_.resize(size_t(car) + 1, 0.0f);
-  }
-  return points_[size_t(car)];
-}
-
-float RaceRivals::Points(int car) const {
-  return car > 0 && size_t(car) < points_.size() ? points_[size_t(car)] : 0.0f;
-}
-
 bool RaceRivals::Add(int car) {
-  if (car <= 0) {
-    return false;
-  }
-  float& points = PointsOf(car);
-  points = std::max(points, options_.threshold);
-  if (cars_.size() >= kMax || Is(car)) {
+  if (car <= 0 || Is(car) || cars_.size() >= kMax) {
     return false;
   }
   cars_.push_back(car);
   return true;
-}
-
-std::optional<RivalChange> RaceRivals::Note(int car, float points) {
-  if (car <= 0) {
-    return std::nullopt;
-  }
-  float& total = PointsOf(car);
-  total += points;
-  if (Is(car) || total < options_.threshold) {
-    return std::nullopt;
-  }
-  if (cars_.size() < kMax) {
-    cars_.push_back(car);
-    return RivalChange{car, -1, total};
-  }
-  // Full: the quieter rival gives way to a driver with clearly more going on.
-  auto quieter = std::min_element(cars_.begin(), cars_.end(), [&](int a, int b) {
-    return Points(a) < Points(b);
-  });
-  if (total < Points(*quieter) + options_.takeover_margin) {
-    return std::nullopt;
-  }
-  const int replaced = *quieter;
-  *quieter = car;
-  return RivalChange{car, replaced, total};
-}
-
-void RaceRivals::Fade(double dt) {
-  for (float& points : points_) {
-    points = std::max(0.0f, points - options_.fade * float(dt));
-  }
 }
 
 bool RaceRivals::Is(int car) const {

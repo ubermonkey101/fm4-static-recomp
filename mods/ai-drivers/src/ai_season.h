@@ -8,6 +8,7 @@
 
 #include <cstdint>
 #include <map>
+#include <random>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -108,9 +109,11 @@ struct DriverPlan {
   int bounty = 0;          // CR
   bool suggested = false;
   bool target = false;
+  bool friendly = false;  // a Quick Race's friend of the player
 };
 
 struct RacePlan {
+  bool quick = false;  // a Quick Race: rivals and a friend by chance, no season and no credits
   int event = 0, race = 0, laps = 0;
   int prize = 0;
   int base_bounty = 0, win_bonus = 0;
@@ -124,7 +127,7 @@ struct RacePlan {
 
   const DriverPlan* Find(std::string_view name) const;
   int Targets() const;
-  // Picks a driver or drops it; false when there are three already.
+  // Picks a driver or drops it; false when there are three already, or for a friend.
   bool ToggleTarget(size_t driver);
   // With every target beaten (two or more of them).
   int SweepBonus(const SeasonTuning& tuning) const;
@@ -233,6 +236,12 @@ class Season {
  private:
   const SeasonDriver* Find(std::string_view name) const;
 };
+
+// A Quick Race: three drivers at random are the rivals to beat and one more is the player's friend
+// (a small field has fewer rivals). Nobody's driving changes but by those roles.
+RacePlan QuickPlan(const std::vector<FieldEntry>& field, int laps, std::mt19937& random);
+// Its result: the place and which rivals were beaten; no points and no credits.
+RaceOutcome QuickFinish(const RacePlan& plan, const std::vector<FinishEntry>& order);
 
 // What a level of heat does, as the cards list it.
 std::string GrudgeEffect(int heat, const SeasonTuning& tuning);

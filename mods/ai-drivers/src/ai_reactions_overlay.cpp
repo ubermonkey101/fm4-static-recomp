@@ -354,7 +354,8 @@ class ReactionsOverlay final : public rex::ui::ImGuiDialog {
   // Each emote in a round bubble over its car, its tail pointing down at the car.
   void DrawFloating(ImGuiIO& io, ImFont* font, ImDrawList* draw) {
     const float width = io.DisplaySize.x, height = io.DisplaySize.y;
-    for (const FloatingEmote& emote : FloatingEmotes()) {
+    const std::vector<FloatingEmote> emotes = FloatingEmotes();
+    for (const FloatingEmote& emote : emotes) {
       const float x = emote.placement.x * width;
       const float y = emote.placement.y * height;
       const float size = emote.placement.size * height * emote.scale;
@@ -404,6 +405,80 @@ class ReactionsOverlay final : public rex::ui::ImGuiDialog {
         continue;
       }
       DrawSpeech(io, font, draw, emote, x, y, size);
+    }
+    DrawMarkNames(io, font, draw, emotes);
+  }
+
+  // Every mark's driver's name beside it, over everything else; nearest first, each where it
+  // covers no other mark or name.
+  void DrawMarkNames(ImGuiIO& io, ImFont* font, ImDrawList* draw,
+                     const std::vector<FloatingEmote>& emotes) {
+    const float width = io.DisplaySize.x, height = io.DisplaySize.y;
+    struct Mark {
+      const FloatingEmote* emote;
+      ImVec2 at;
+      float reach;  // to its edge
+    };
+    std::vector<Mark> marks;
+    std::vector<ImVec4> taken;
+    for (const FloatingEmote& emote : emotes) {
+      if (!emote.friend_marker && !emote.rival_marker && !emote.target_marker) {
+        continue;
+      }
+      const float size = emote.placement.size * height * emote.scale;
+      const float reach = std::max(9.0f, size * 0.22f) * (emote.target ? 1.95f : 1.2f);
+      const ImVec2 at{emote.placement.x * width, emote.placement.y * height - size * 0.95f};
+      marks.push_back({&emote, at, reach});
+      taken.push_back({at.x - reach * 0.7f, at.y - reach * 0.7f, at.x + reach * 0.7f, at.y + reach * 0.7f});
+    }
+    for (auto mark = marks.rbegin(); mark != marks.rend(); ++mark) {
+      const FloatingEmote& emote = *mark->emote;
+      if (emote.name.empty()) {
+        continue;
+      }
+      const float size = emote.placement.size * height * emote.scale;
+      const float px = std::clamp(std::round(size * 0.3f), std::round(height * 0.02f),
+                                  std::round(height * 0.028f));
+      Text* const text = TextFor(Face::kCondensed, px);
+      if (text) {
+        Prepare(*text, emote.name);
+      }
+      const float pad = px * 0.3f, h = px * 1.24f;
+      const float w = (text ? text->atlas->Measure(hostui::DecodeUtf8(emote.name))
+                            : font->CalcTextSizeA(px, 1e9f, 0.0f, emote.name.c_str()).x) + pad * 2;
+      const float gap = px * 0.2f;
+      // Right, left, above, below; then beside it, further and further up.
+      const float right = mark->at.x + mark->reach + gap, left = mark->at.x - mark->reach - gap - w;
+      const float middle = mark->at.y - h * 0.5f, centre = mark->at.x - w * 0.5f;
+      std::vector<ImVec2> places{{right, middle}, {left, middle},
+                                 {centre, mark->at.y - mark->reach - gap - h},
+                                 {centre, mark->at.y + mark->reach + gap}};
+      for (int step = 1; step <= 4; ++step) {
+        places.push_back({right, middle - float(step) * h * 1.05f});
+        places.push_back({left, middle - float(step) * h * 1.05f});
+      }
+      ImVec2 spot = places.front();
+      for (const ImVec2& place : places) {
+        if (place.x >= 0 && place.x + w <= width &&
+            std::ranges::none_of(taken, [&](const ImVec4& box) {
+              return place.x < box.z && place.x + w > box.x && place.y < box.w && place.y + h > box.y;
+            })) {
+          spot = place;
+          break;
+        }
+      }
+      taken.push_back({spot.x, spot.y, spot.x + w, spot.y + h});
+      const int alpha = int(255.0f * emote.alpha);
+      const ImU32 color = emote.friend_marker  ? IM_COL32(150, 240, 170, alpha)
+                          : emote.rival_marker ? IM_COL32(255, 255, 255, alpha)
+                                               : IM_COL32(255, 150, 130, alpha);
+      draw->AddRectFilled(spot, {spot.x + w, spot.y + h}, IM_COL32(10, 12, 16, alpha * 3 / 4), pad);
+      if (text) {
+        DrawGameText(draw, *text, emote.name, spot.x + pad,
+                     spot.y + (h + text->atlas->ascent() * 0.72f) * 0.5f, color);
+      } else {
+        draw->AddText(font, px, {spot.x + pad, spot.y + (h - px) * 0.5f}, color, emote.name.c_str());
+      }
     }
   }
 

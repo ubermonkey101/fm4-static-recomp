@@ -14,6 +14,7 @@
 #include <iterator>
 #include <map>
 #include <mutex>
+#include <random>
 #include <set>
 #include <sstream>
 #include <utility>
@@ -32,6 +33,9 @@ REXCVAR_DEFINE_BOOL(fm4_ai_career, true, "Forza Motorsport 4",
                     "AI drivers, career season (Rev 1): the career is one long season against "
                     "named drivers who hold grudges, learn and upgrade; bounties on rivals pay "
                     "real credits. Needs the AI drivers mod with its driving changes");
+REXCVAR_DEFINE_BOOL(fm4_ai_quick_race, true, "Forza Motorsport 4",
+                    "AI drivers, Quick Race (Rev 1): a briefing with three rivals to beat and one "
+                    "friend, picked at random; nothing is kept and nothing is paid");
 REXCVAR_DEFINE_BOOL(fm4_ai_career_grid, true, "Forza Motorsport 4",
                     "Career season: the grid is the championship upside down (the leader starts "
                     "last, the player included)");
@@ -71,6 +75,8 @@ FM4_SEASON_NUMBER(torque_cap, 2.5, "the most the torque changes multiply by");
 REXCVAR_DECLARE(bool, fm4_ai_reactions);
 REXCVAR_DECLARE(bool, fm4_ai_reactions_behaviour);
 REXCVAR_DECLARE(bool, fm4_ai_custom_names);
+
+REXCVAR_DECLARE(double, fm4_ai_torque_cap);
 
 namespace fm4_static_recomp::aicareer {
 namespace {
@@ -218,10 +224,13 @@ std::set<int> g_new_cars;          // garage rows made this session: their parts
 Phase g_phase = Phase::kNone;
 std::atomic<bool> g_active{false};
 std::atomic<bool> g_new_grid{false};
+std::atomic<bool> g_quick{false};  // the last grid was a Quick Race's
+std::atomic<bool> g_quick_waits{false};  // and its briefing waits for the drivers' names
 SeasonTuning g_tuning;  // as of the plan
 RacePlan g_plan;
 Season g_next;          // the season with the finished race in it
 RaceOutcome g_outcome;
+std::vector<FinishEntry> g_order;  // the finish, for a Quick Race's card
 
 struct Scene {
   uint32_t vtable = 0;
@@ -242,6 +251,9 @@ bool g_card_hidden = false;
 
 std::optional<Card> g_briefing, g_results, g_banner, g_paid;
 double g_banner_at = -1e9, g_paid_at = -1e9;
+std::optional<Card> g_notice;  // a rivalry or a friendship began or ended
+double g_notice_at = -1e9;
+constexpr double kNoticeSeconds = 12.0;
 constexpr double kBannerSeconds = 6.0;
 constexpr double kPaidSeconds = 14.0;
 
@@ -410,6 +422,9 @@ std::vector<std::string> Icons(const DriverPlan& d) {
   if (d.target) {
     icons.push_back("1f3af");
   }
+  if (d.friendly) {
+    icons.push_back("1f91d");
+  }
   icons.insert(icons.end(), size_t(d.heat), "1f525");
   if (d.garage_gap > 0) {
     icons.push_back("1f527");
@@ -423,6 +438,12 @@ const SpokenLine& About(size_t driver) {
     return it->second;
   }
   const DriverPlan& d = g_plan.drivers[driver];
+  if (g_plan.quick) {
+    return g_about
+        .emplace(driver, Say(d.friendly ? "quick.friend" : d.target ? "quick.rival" : "quick.other",
+                             d.label))
+        .first->second;
+  }
   const int ahead = g_plan.player_expected - d.expected;
   const char* situation = d.heat >= 2   ? "target.feud"
                           : ahead >= 2  ? "target.ahead"
@@ -431,9 +452,112 @@ const SpokenLine& About(size_t driver) {
   return g_about.emplace(driver, Say(situation, d.label)).first->second;
 }
 
+// What a Quick Race's rivals do, as the race will apply it at the F3 sliders now.
+std::string RivalEffect() {
+  const Intensity k = GetIntensity();
+  const float strength = std::max(0.0f, k.rivals * k.boosts);
+  const float much = 1.0f + 0.5f * std::max(0.0f, k.rivals);
+  const auto torque = [&](double gap) {
+    const float boost = (RivalSettings(gap, false).torque - 1.0f) * strength * much;
+    return std::min(boost, float(REXCVAR_GET(fm4_ai_torque_cap)) - 1.0f) * 100;
+  };
+  return std::format("Rivals: {:+.0f}% torque 1 s behind you, {:+.0f}% at 8 s; they race you hard "
+                     "up close; every other boost x{:.1f}",
+                     torque(1.01), torque(8.0), much);
+}
+
+std::string FriendEffect(const std::string& name) {
+  const float chance = std::clamp(
+      FriendYieldChance(PersonalityFor(name)) * std::max(0.0f, GetIntensity().friends), 0.0f,
+      0.95f);
+  return std::format("Friend: moves over {:.0f}% of the times you close in, and slows 7% to do it",
+                     chance * 100);
+}
+
+void BuildQuickBriefing() {
+  Card card{0.29f, 0.045f, 0.69f, 0.91f};
+  auto& rows = card.rows;
+  const RacePlan& plan = g_plan;
+  std::string rivals;
+  const DriverPlan* ally = nullptr;
+  for (const DriverPlan& d : plan.drivers) {
+    if (d.target) {
+      rivals += (rivals.empty() ? "" : ", ") + d.label;
+    }
+    ally = d.friendly ? &d : ally;
+  }
+  rows.push_back(Line(Kind::kTitle, "RACE BRIEFING", kWhite));
+  rows.back().cells.push_back({1.0f, "QUICK RACE", kDim, {}, true});
+  rows.push_back(Flavor(g_briefing_line));
+  if (!g_picker_open) {
+    card.h = 0.2f;
+    rows.push_back(Line(Kind::kText, "Beat: " + (rivals.empty() ? "no rivals picked" : rivals) +
+                                         (ally ? ".  Friend: " + ally->label : std::string()),
+                        kWhite, {"1f3af"}));
+    rows.push_back(Line(Kind::kHint, "D-pad right: open the briefing and pick rivals", kDim));
+    g_briefing = std::move(card);
+    return;
+  }
+  rows.push_back(Line(Kind::kText, RivalEffect(), kRed, {"1f5e1"}));
+  if (ally) {
+    rows.push_back(Flavor(g_grid_line));
+    rows.push_back(Line(Kind::kText, FriendEffect(ally->name), kGreen, {"1f91d"}));
+  }
+  rows.push_back(Gap());
+  rows.push_back({Kind::kHeader, {{0.0f, "GRID", kDim}, {0.08f, "DRIVER", kDim},
+                                  {0.45f, "TEMPERAMENT", kDim}, {1.0f, "TODAY", kDim, {}, true}}});
+  bool you = false;
+  const auto player_row = [&] {
+    you = true;
+    rows.push_back({Kind::kTable, {{0.0f, std::format("P{}", plan.player_grid), kBlue},
+                                   {0.08f, "YOU", kBlue}}});
+  };
+  for (size_t i = 0; i < g_listed.size(); ++i) {
+    const DriverPlan& d = plan.drivers[g_listed[i]];
+    if (!you && d.grid > plan.player_grid) {
+      player_row();
+    }
+    const uint32_t color = d.target ? kWhite : d.friendly ? kGreen : 0xC8CCD4;
+    CardRow row{Kind::kTable,
+                {{0.0f, std::format("P{}", d.grid), color},
+                 {0.08f, d.label, color, Icons(d)},
+                 {0.45f, std::string(TemperamentName(PersonalityFor(d.name).temperament)), color},
+                 {1.0f, d.target ? "Rival" : d.friendly ? "Friend" : "",
+                  d.target ? kRed : kGreen, {}, true}}};
+    row.selected = i == g_picker;
+    rows.push_back(std::move(row));
+  }
+  if (!you) {
+    player_row();
+  }
+  rows.push_back(Gap());
+  if (g_picker < g_listed.size()) {
+    const DriverPlan& d = plan.drivers[g_listed[g_picker]];
+    rows.push_back(Flavor(About(g_listed[g_picker])));
+    rows.push_back(Line(Kind::kText, d.target     ? "Finish ahead of " + d.label + " to beat them"
+                                     : d.friendly ? d.label + " is your friend today, so not a rival"
+                                     : plan.Targets() >= kMaxTargets
+                                         ? "Drop a rival to pick " + d.label + " instead"
+                                         : "Not a rival: drives as usual"));
+  }
+  rows.push_back(Line(Kind::kText,
+                      std::format("{} of {} rivals.  For fun: no credits, and nothing is kept.",
+                                  plan.Targets(), kMaxTargets),
+                      kGold));
+  rows.push_back(Line(Kind::kHint,
+                      "D-pad up/down: driver    right: pick or drop    left: close, back to the "
+                      "menu    A: start the race",
+                      kDim));
+  g_briefing = std::move(card);
+}
+
 void BuildBriefing() {
   if (!REXCVAR_GET(fm4_ai_career_cards)) {
     g_briefing.reset();
+    return;
+  }
+  if (g_plan.quick) {
+    BuildQuickBriefing();
     return;
   }
   Card card{0.29f, 0.045f, 0.69f, 0.91f};  // right of the menu
@@ -548,9 +672,47 @@ void BuildBriefing() {
   g_briefing = std::move(card);
 }
 
+void BuildQuickResults() {
+  const RaceOutcome& out = g_outcome;
+  Card card{0.29f, 0.215f, 0.69f, 0.76f};
+  auto& rows = card.rows;
+  rows.push_back(Line(Kind::kTitle, "QUICK RACE RESULT"));
+  rows.back().cells.push_back({1.0f, std::format("{} OF {}", Ordinal(out.place), out.cars), kDim,
+                               {}, true});
+  const auto hits = std::ranges::count_if(out.bounties, &BountyResult::hit);
+  rows.push_back(Flavor(Say(out.bounties.empty() ? (out.place == 1 ? "result.win" : "start.even")
+                            : hits == 0          ? "quick.none"
+                            : size_t(hits) == out.bounties.size() ? "quick.sweep"
+                                                                  : "quick.some")));
+  if (!out.bounties.empty()) {
+    rows.push_back(Line(Kind::kText,
+                        std::format("{} of {} rivals beaten", hits, out.bounties.size())));
+  }
+  for (const BountyResult& bounty : out.bounties) {
+    rows.push_back({Kind::kTable,
+                    {{0.0f, bounty.label, bounty.hit ? kGreen : kRed,
+                      {bounty.hit ? "2705" : "1f6ab"}},
+                     {0.30f, std::format("finished {}", Ordinal(bounty.place)), kWhite},
+                     {0.60f, bounty.hit ? "beaten" : "missed", bounty.hit ? kGreen : kRed, {}, true}}});
+  }
+  for (size_t i = 0; i < g_order.size(); ++i) {
+    if (const DriverPlan* d = g_plan.Find(g_order[i].name); d && d->friendly) {
+      rows.push_back({Kind::kTable, {{0.0f, d->label, kGreen, {"1f91d"}},
+                                     {0.30f, std::format("finished {}", Ordinal(int(i) + 1)), kWhite},
+                                     {0.60f, "friend", kGreen, {}, true}}});
+    }
+  }
+  rows.push_back(Line(Kind::kText, "A Quick Race: no credits, and nothing is kept", kDim));
+  g_results = std::move(card);
+}
+
 void BuildResults() {
   if (!REXCVAR_GET(fm4_ai_career_cards)) {
     g_results.reset();
+    return;
+  }
+  if (g_plan.quick) {
+    BuildQuickResults();
     return;
   }
   const RaceOutcome& out = g_outcome;
@@ -641,6 +803,19 @@ float FadeAlpha(double age, double seconds) {
   return float(std::clamp(std::min(age / 0.25, (seconds - age) / 0.6), 0.0, 1.0));
 }
 
+// A restart keeps the targets picked, and a Quick Race's friend. (A Quick Race draws its drivers
+// anew, so the same ones mean a restart.)
+void KeepPicks(RacePlan& plan) {
+  if ((plan.quick || (g_phase != Phase::kNone && g_phase != Phase::kPaid)) &&
+      plan.race == g_plan.race && plan.quick == g_plan.quick &&
+      std::ranges::equal(plan.drivers, g_plan.drivers, {}, &DriverPlan::name, &DriverPlan::name)) {
+    for (size_t i = 0; i < plan.drivers.size(); ++i) {
+      plan.drivers[i].target = g_plan.drivers[i].target;
+      plan.drivers[i].friendly = g_plan.drivers[i].friendly;
+    }
+  }
+}
+
 // The next race's plan, from the grid.
 void MakePlan(const std::vector<int>& ids) {
   g_tuning = Tuning();
@@ -663,14 +838,46 @@ void MakePlan(const std::vector<int>& ids) {
   }
   RacePlan plan = g_season.Plan(field, g_tuning, known ? race->event : g_next_event, g_next_race,
                                 laps, prize);
-  // A restart keeps the targets picked.
-  if (g_phase != Phase::kNone && g_phase != Phase::kPaid && plan.race == g_plan.race &&
-      std::ranges::equal(plan.drivers, g_plan.drivers, {}, &DriverPlan::name, &DriverPlan::name)) {
-    for (size_t i = 0; i < plan.drivers.size(); ++i) {
-      plan.drivers[i].target = g_plan.drivers[i].target;
+  KeepPicks(plan);
+  g_plan = std::move(plan);
+}
+
+// A fresh briefing: its words, its list in start order, the picker on a target.
+void ListDrivers() {
+  Lines().NewRace();
+  g_about.clear();
+  g_results.reset();
+  g_paid.reset();
+  g_notice.reset();
+  g_banner.reset();
+  g_listed.resize(g_plan.drivers.size());
+  for (size_t i = 0; i < g_listed.size(); ++i) {
+    g_listed[i] = i;
+  }
+  std::ranges::sort(g_listed, {}, [](size_t i) { return g_plan.drivers[i].grid; });
+  g_picker_open = true;
+  g_picker = 0;
+  for (size_t i = 0; i < g_listed.size(); ++i) {
+    const DriverPlan& d = g_plan.drivers[g_listed[i]];
+    if (d.target && (!g_plan.drivers[g_listed[g_picker]].target ||
+                     d.bounty > g_plan.drivers[g_listed[g_picker]].bounty)) {
+      g_picker = i;
     }
   }
-  g_plan = std::move(plan);
+}
+
+void LogPlan(bool by_name, bool same_order, const std::string& list) {
+  REXLOG_INFO("AI career: season race {}: event {} race {}, {} laps, first prize {} CR, drivers "
+              "from {}; field level {}, momentum {:+d}, expected {}; grid{}{}",
+              g_season.races + 1, g_plan.event, g_plan.race, g_plan.laps, g_plan.prize,
+              by_name ? "their names" : "the draw", g_plan.field_level, g_plan.momentum,
+              Ordinal(g_plan.player_expected), same_order ? " (the game's order):" : ":", list);
+  for (const DriverPlan& d : g_plan.drivers) {
+    REXLOG_INFO("AI career:   {} (#{}): rating {:.0f}, expected {}, grudge {}, garage +{}; {}; "
+                "torque x{:.2f}; bounty {} CR{}",
+                d.label, d.id, d.rating, Ordinal(d.expected), d.heat, d.garage,
+                Receipt(d, g_plan.field_level), d.torque, d.bounty, d.target ? " (target)" : "");
+  }
 }
 
 }  // namespace
@@ -679,6 +886,14 @@ bool Enabled() {
   return REXCVAR_GET(fm4_ai_career) && REXCVAR_GET(fm4_ai_reactions) &&
          REXCVAR_GET(fm4_ai_reactions_behaviour);
 }
+
+// Quick Races have rivals and a friend.
+bool QuickEnabled() {
+  return REXCVAR_GET(fm4_ai_quick_race) && REXCVAR_GET(fm4_ai_reactions) &&
+         REXCVAR_GET(fm4_ai_reactions_behaviour);
+}
+
+bool Quick() { return g_quick.load(std::memory_order_relaxed); }
 
 void SetSeasonFile(const std::filesystem::path& path) { g_path = path; }
 
@@ -794,15 +1009,23 @@ void AssignGrid(uint8_t* base, uint32_t begin, uint32_t end, bool quick) {
     g_briefing.reset();
     g_results.reset();
   };
+  // A restart of a Quick Race is not set up again: no career event since tells it.
+  quick |= g_quick.load() && g_next_event == 0 && g_next_race == 0;
+  g_quick.store(quick);
   if (quick) {
     g_next_race = g_next_event = 0;  // a restart of it is no career race either
   }
   g_drawn = true;
+  const uint32_t settings = Word(base, begin + 8);
+  const uint32_t laps =
+      InGuest(settings, kSettingsLaps + 4) ? Word(base, settings + kSettingsLaps) : 0;
+  g_next_laps = laps <= 200 ? int(laps) : 0;
+  g_quick_waits.store(quick && QuickEnabled() && end - begin > kEntrySize);
   const bool solo = std::ranges::find(kSoloEvents, g_next_event) != std::end(kSoloEvents);
   if (!Enabled() || quick || solo || (g_next_event == 0 && g_next_race == 0) ||
       !g_season.readable()) {
-    off(!Enabled()         ? "switched off"
-        : quick            ? "a Quick Race"
+    off(quick              ? "a Quick Race"
+        : !Enabled()       ? "switched off"
         : solo             ? "a Track Day or 1-on-1 event"
         : g_next_event == 0 && g_next_race == 0 ? "no career race was set up"
                            : "the season file cannot be used");
@@ -859,9 +1082,6 @@ void AssignGrid(uint8_t* base, uint32_t begin, uint32_t end, bool quick) {
     }
   }
   std::ranges::sort(ids);
-  const uint32_t settings = Word(base, begin + 8);
-  const uint32_t laps = InGuest(settings, kSettingsLaps + 4) ? Word(base, settings + kSettingsLaps) : 0;
-  g_next_laps = laps <= 200 ? int(laps) : 0;
   MakePlan(ids);
 
   // The grid: the championship upside down.
@@ -890,38 +1110,9 @@ void AssignGrid(uint8_t* base, uint32_t begin, uint32_t end, bool quick) {
   }
   g_phase = Phase::kGrid;
   g_active.store(true);
-  REXLOG_INFO("AI career: season race {}: event {} race {}, {} laps, first prize {} CR, drivers "
-              "from {}; field level {}, momentum {:+d}, expected {}; grid{}{}",
-              g_season.races + 1, g_plan.event, g_plan.race, g_plan.laps, g_plan.prize,
-              by_name ? "their names" : "the draw", g_plan.field_level, g_plan.momentum,
-              Ordinal(g_plan.player_expected), wanted == order ? " (the game's order):" : ":", list);
-  for (const DriverPlan& d : g_plan.drivers) {
-    REXLOG_INFO("AI career:   {} (#{}): rating {:.0f}, expected {}, grudge {}, garage +{}; {}; "
-                "torque x{:.2f}; bounty {} CR{}",
-                d.label, d.id, d.rating, Ordinal(d.expected), d.heat, d.garage,
-                Receipt(d, g_plan.field_level), d.torque, d.bounty, d.target ? " (target)" : "");
-  }
+  LogPlan(by_name, wanted == order, list);
 
-  // The briefing.
-  Lines().NewRace();
-  g_about.clear();
-  g_results.reset();
-  g_paid.reset();
-  g_banner.reset();
-  g_listed.resize(g_plan.drivers.size());
-  for (size_t i = 0; i < g_listed.size(); ++i) {
-    g_listed[i] = i;
-  }
-  std::ranges::sort(g_listed, {}, [](size_t i) { return g_plan.drivers[i].grid; });
-  g_picker_open = true;
-  g_picker = 0;
-  for (size_t i = 0; i < g_listed.size(); ++i) {
-    const DriverPlan& d = g_plan.drivers[g_listed[i]];
-    if (d.target && (!g_plan.drivers[g_listed[g_picker]].target ||
-                     d.bounty > g_plan.drivers[g_listed[g_picker]].bounty)) {
-      g_picker = i;
-    }
-  }
+  ListDrivers();
   const DriverPlan* worst = nullptr;
   for (const DriverPlan& d : g_plan.drivers) {
     if (d.heat >= 2 && (!worst || d.heat > worst->heat)) {
@@ -937,6 +1128,51 @@ void AssignGrid(uint8_t* base, uint32_t begin, uint32_t end, bool quick) {
                     : g_plan.player_grid <= 2 ? "grid.front"
                                               : "grid.middle");
   BuildBriefing();
+}
+
+bool QuickWaits() { return g_quick_waits.load(std::memory_order_relaxed); }
+
+void QuickField(const std::vector<std::pair<std::string, int>>& grid) {
+  const std::lock_guard lock(g_mutex);
+  g_quick_waits.store(false);
+  std::vector<FieldEntry> field;
+  std::map<std::string, int> places;
+  int player = 0;
+  for (const auto& [name, place] : grid) {
+    if (name.empty()) {
+      player = place;
+    } else if (places.emplace(name, place).second) {
+      field.push_back({name, LabelOf(name), IdOf(name)});
+    }
+  }
+  if (field.empty()) {
+    return;
+  }
+  std::ranges::sort(field, {}, &FieldEntry::name);
+  static std::mt19937 random{std::random_device{}()};
+  RacePlan plan = QuickPlan(field, g_next_laps, random);
+  KeepPicks(plan);
+  g_plan = std::move(plan);
+  g_plan.cars = int(grid.size());
+  g_plan.player_grid = player;
+  std::string roles;
+  for (DriverPlan& d : g_plan.drivers) {
+    d.grid = places[d.name];
+    if (d.target || d.friendly) {
+      roles += std::format(" {} P{} ({})", d.label, d.grid, d.target ? "rival" : "friend");
+    }
+  }
+  REXLOG_INFO("AI career: a Quick Race, {} laps, {} cars, you P{}:{}", g_plan.laps, g_plan.cars,
+              player, roles);
+  ListDrivers();
+  g_briefing_line = Say("quick.briefing");
+  const auto ally = std::ranges::find(g_plan.drivers, true, &DriverPlan::friendly);
+  if (ally != g_plan.drivers.end()) {
+    g_grid_line = Say("quick.friend", ally->label);
+  }
+  BuildBriefing();
+  g_phase = Phase::kGrid;
+  g_active.store(true);
 }
 
 // --- The scenes ---
@@ -1027,10 +1263,13 @@ void PadRead(uint8_t* base, uint32_t state, uint32_t result, bool menus) {
     const DriverPlan& d = g_plan.drivers[g_listed[g_picker]];
     const bool changed = g_plan.ToggleTarget(g_listed[g_picker]);
     REXLOG_INFO("AI career: {} {} ({} targets)", d.label,
-                !changed   ? "not picked: three targets already"
+                !changed   ? "not picked: three targets already, or a friend"
                 : d.target ? "picked"
                            : "dropped",
                 g_plan.Targets());
+    if (g_plan.quick && changed) {
+      g_about.erase(g_listed[g_picker]);  // a Quick Race's words go by the role
+    }
   }
   if (pressed & kLeft) {
     g_picker_open = false;
@@ -1095,6 +1334,26 @@ void SetOff(double wall_seconds) {
   }
   g_phase = Phase::kRacing;
   Card card{0.19f, 0.115f, 0.36f, 0.175f};  // beside the reputation, over the feed
+  std::string targets;
+  const DriverPlan* ally = nullptr;
+  for (const DriverPlan& d : g_plan.drivers) {
+    if (d.target) {
+      targets += (targets.empty() ? "" : ", ") + d.label;
+    }
+    ally = d.friendly ? &d : ally;
+  }
+  if (g_plan.quick) {
+    card.rows.push_back(Flavor(Say("start.even")));
+    if (!targets.empty()) {
+      card.rows.push_back(Line(Kind::kText, "Beat " + targets, kWhite, {"1f3af"}));
+    }
+    if (ally) {
+      card.rows.push_back(Line(Kind::kText, "Friend: " + ally->label, kGreen, {"1f91d"}));
+    }
+    g_banner = std::move(card);
+    g_banner_at = wall_seconds;
+    return;
+  }
   card.rows.push_back(Flavor(Say(g_plan.momentum > 0   ? "start.hot"
                                  : g_plan.momentum < 0 ? "start.cold"
                                                        : "start.even")));
@@ -1102,12 +1361,6 @@ void SetOff(double wall_seconds) {
                            std::format("Momentum {} {:+d}: {}", MomentumLabel(g_plan.momentum),
                                        g_plan.momentum, MomentumEffect(g_plan.momentum, g_tuning))));
   card.rows.push_back(Line(Kind::kText, FieldText(g_plan)));
-  std::string targets;
-  for (const DriverPlan& d : g_plan.drivers) {
-    if (d.target) {
-      targets += (targets.empty() ? "" : ", ") + d.label;
-    }
-  }
   if (!targets.empty()) {
     card.rows.push_back(Line(Kind::kText, "Beat " + targets, kWhite, {"1f3af"}));
   }
@@ -1134,7 +1387,7 @@ void Finish(std::vector<FinishEntry> order) {
   }
   bool player = false;
   for (FinishEntry& entry : order) {
-    if (entry.name == "?") {
+    if (entry.name == "?" && !g_plan.quick) {
       if (left.empty()) {
         REXLOG_WARN("AI career: a car in the finish is nobody's; the race is not counted");
         return;
@@ -1147,8 +1400,13 @@ void Finish(std::vector<FinishEntry> order) {
   if (!player) {
     return;
   }
-  g_next = g_season;
-  g_outcome = g_next.Finish(g_plan, order, g_tuning);
+  if (g_plan.quick) {
+    g_outcome = QuickFinish(g_plan, order);
+  } else {
+    g_next = g_season;
+    g_outcome = g_next.Finish(g_plan, order, g_tuning);
+  }
+  g_order = order;
   g_phase = Phase::kFinished;
   std::string list;
   for (const FinishEntry& entry : order) {
@@ -1173,6 +1431,12 @@ void Finish(std::vector<FinishEntry> order) {
 uint32_t Payout(uint32_t amount, double wall_seconds) {
   const std::lock_guard lock(g_mutex);
   if (g_phase != Phase::kFinished) {
+    return amount;
+  }
+  if (g_plan.quick) {
+    g_phase = Phase::kNone;
+    g_active.store(false);
+    REXLOG_INFO("AI career: a Quick Race: {} CR from the game, nothing added or kept", amount);
     return amount;
   }
   g_season = std::move(g_next);
@@ -1207,11 +1471,72 @@ uint32_t Payout(uint32_t amount, double wall_seconds) {
   return total;
 }
 
+std::string Label(std::string_view name) { return LabelOf(name); }
+
+void TellBonds(std::vector<BondNotice> notices, double wall_seconds) {
+  if (notices.empty()) {
+    return;
+  }
+  const std::lock_guard lock(g_mutex);
+  std::vector<CardRow> rows;
+  for (const BondNotice& notice : notices) {
+    const std::string name = LabelOf(notice.bond.name);
+    const bool rival = notice.bond.kind == BondKind::kNewRival;
+    std::string title, effect;
+    uint32_t color = kDim;
+    SpokenLine line = notice.line;
+    switch (notice.bond.kind) {
+      case BondKind::kNewRival:
+      case BondKind::kNewFriend:
+        title = std::format("NEW {}: {}", rival ? "RIVAL" : "FRIEND", name);
+        line.text = std::format("{}: \"{}\"", name, line.text);
+        effect = rival ? RivalEffect() : FriendEffect(notice.bond.name);
+        if (!notice.bond.replaced.empty()) {
+          effect += std::format(". {} is no longer your rival", LabelOf(notice.bond.replaced));
+        }
+        color = rival ? kRed : kGreen;
+        break;
+      case BondKind::kRivalOver:
+        title = "RIVALRY OVER: " + name;
+        line = Say("bond.rivalover", name);
+        effect = name + " races you like anyone else again";
+        break;
+      case BondKind::kFriendOver:
+        title = "FRIENDSHIP OVER: " + name;
+        line = Say("bond.friendover", name);
+        effect = name + " no longer moves over for you";
+        break;
+    }
+    REXLOG_INFO("AI career: {}: {} / {}", title, line.text, effect);
+    rows.push_back(Line(Kind::kTable, title, color,
+                        {notice.bond.kind == BondKind::kNewRival    ? "1f5e1"
+                         : notice.bond.kind == BondKind::kNewFriend ? "1f91d"
+                                                                    : "1f44b"}));
+    rows.push_back(Flavor(line));
+    rows.push_back(Line(Kind::kText, effect));
+  }
+  if (!REXCVAR_GET(fm4_ai_career_cards)) {
+    return;
+  }
+  if (g_phase == Phase::kFinished && g_results) {
+    // Under the result's title, as well.
+    auto& result = g_results->rows;
+    result.insert(result.begin() + 1, Gap());
+    result.insert(result.begin() + 1, rows.begin(), rows.end());
+  }
+  Card card{0.19f, 0.115f, 0.5f, 0.45f};
+  card.rows = std::move(rows);
+  g_notice = std::move(card);
+  g_notice_at = wall_seconds;
+}
+
 void RaceOver() {
   const std::lock_guard lock(g_mutex);
   // A restart has its new grid already (kGrid); a race left without its payout does not count.
   if (g_phase == Phase::kRacing || g_phase == Phase::kFinished) {
-    REXLOG_INFO("AI career: the race ended without being booked: the season stays as it was");
+    REXLOG_INFO("AI career: {}", g_plan.quick ? "the Quick Race is over: nothing is kept"
+                                              : "the race ended without being booked: the season "
+                                                "stays as it was");
     g_phase = Phase::kNone;
     g_active.store(false);
   }
@@ -1219,6 +1544,9 @@ void RaceOver() {
 }
 
 // --- The overlay ---
+
+// The notice has its own card until the result shows it.
+bool NoticeAlone() { return !(g_phase == Phase::kFinished && g_postrace && g_results); }
 
 std::vector<Card> VisibleCards(double wall_seconds) {
   const std::lock_guard lock(g_mutex);
@@ -1230,7 +1558,8 @@ std::vector<Card> VisibleCards(double wall_seconds) {
     cards.push_back(*g_results);
   } else if (g_phase == Phase::kFinished && g_postrace && g_results) {
     Card hint{0.29f, 0.9f, 0.24f, 0.05f};
-    hint.rows.push_back(Line(Kind::kHint, "B: back to the season result", kDim));
+    hint.rows.push_back(Line(Kind::kHint, g_plan.quick ? "B: back to the race result"
+                                                : "B: back to the season result", kDim));
     cards.push_back(std::move(hint));
   }
   const auto fading = [&](const std::optional<Card>& card, double at, double seconds) {
@@ -1241,6 +1570,9 @@ std::vector<Card> VisibleCards(double wall_seconds) {
   };
   fading(g_banner, g_banner_at, kBannerSeconds);
   fading(g_paid, g_paid_at, kPaidSeconds);
+  if (NoticeAlone()) {
+    fading(g_notice, g_notice_at, kNoticeSeconds);
+  }
   return cards;
 }
 
@@ -1249,7 +1581,8 @@ bool Showing(double wall_seconds) {
   return (g_phase == Phase::kGrid && g_prerace && g_briefing && !g_card_hidden) ||
          (g_phase == Phase::kFinished && g_postrace && g_results) ||
          (g_banner && wall_seconds - g_banner_at < kBannerSeconds) ||
-         (g_paid && wall_seconds - g_paid_at < kPaidSeconds);
+         (g_paid && wall_seconds - g_paid_at < kPaidSeconds) ||
+         (g_notice && NoticeAlone() && wall_seconds - g_notice_at < kNoticeSeconds);
 }
 
 void DrawSection() {

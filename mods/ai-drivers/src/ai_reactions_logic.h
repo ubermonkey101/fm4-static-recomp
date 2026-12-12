@@ -202,19 +202,19 @@ enum class Cause : uint8_t {
   kGesture,          // a gesture over the car, no words
   kShakeItOff,       // high on stress: shakes it off
   kComingForYou,     // clear road behind the player: charges
-  kNewRival,         // becomes a rival in this race
   kLetBy,            // scared, the player close behind: moves aside
   kStressed,         // stress high: says so
   kMistake,          // a stressed driver gets a braking point wrong
   kLearned,          // took a corner faster after seeing the player do it
-  kRivalTakeover,    // takes the rival spot from another driver
-  kNewFriend,        // becomes a friend of the player's in this race
   kFriendCompliment, // a friend compliments the player
   kFriendLetBy,      // a friend moves over for the player
 };
 
 // What the player did, for their reputation: every one, replied to or not.
 enum class Conduct : uint8_t { kCleanPass, kRam, kHardRam, kDirtyPass, kGiveBack, kFairFight };
+// Talk that answers nothing the player did: only rivals and friends do that. `to_player` false is
+// between other drivers.
+bool IdleTalk(Cause cause, bool to_player);
 struct ConductEvent {
   double time = 0;
   int car = -1;
