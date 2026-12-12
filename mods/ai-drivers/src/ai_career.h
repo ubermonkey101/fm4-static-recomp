@@ -1,0 +1,92 @@
+// Copyright (c) 2026, i2kiselev
+// BSD 3-Clause License: see LICENSE in the repository root.
+// The career season in the game (--fm4_ai_career, Rev 1): which race and drivers come next from
+// the game's own SQL, the start grid, the briefing with its target picker, the bounty in the
+// race's payout, and what the cards and tags show. The rules are ai_season.h's. Nothing here
+// runs per frame: the work is at the grid, at the finish and when a picker button is pressed.
+#pragma once
+
+#include <cstdint>
+#include <filesystem>
+#include <optional>
+#include <string>
+#include <string_view>
+#include <vector>
+
+#include "ai_drama.h"
+#include "ai_season.h"
+
+namespace fm4_static_recomp::aicareer {
+
+using aireactions::BandOptions;
+using aireactions::DriverPlan;
+using aireactions::FinishEntry;
+
+bool Enabled();
+// Where the season is kept (career-season.txt). Set once at start-up.
+void SetSeasonFile(const std::filesystem::path& path);
+
+// --- From the game hooks (src/game_hooks.cpp) ---
+// An SQL statement the game prepares (any thread): the race, its drivers, upgrades bought.
+void NoteSql(const uint8_t* base, uint32_t sql);
+// The start grid's slots are written ([begin, end): 12-byte entries): the season's order.
+// `quick`: a Quick Race, left alone.
+void AssignGrid(uint8_t* base, uint32_t begin, uint32_t end, bool quick);
+// The race's menu scenes (pre-race, post-race, pause) come and go.
+void SceneCreated(uint32_t scene);
+void SceneDestroyed(uint32_t scene);
+// After XInputGetState: the briefing's picker takes the D-pad and the left stick while it is
+// open. `menus`: the pad drives menus now.
+void PadRead(uint8_t* base, uint32_t state, uint32_t result, bool menus);
+
+// --- From the AI drivers (ai_reactions.cpp, the game thread) ---
+// Once a tick: tells the scenes apart.
+void Tick(const uint8_t* base, double wall_seconds);
+// A career race with a plan is being run (from its grid to its payout).
+bool Active();
+// The race's laps, 0 when not known.
+int Laps();
+// The game built a start grid since the last call: a new race, or a restart.
+bool TakeNewGrid();
+// The post-race menu is up.
+bool PostRace();
+// What the season does to a driver, by the game's name; nothing outside a career race.
+std::optional<DriverPlan> PlanFor(std::string_view name);
+// Momentum's part in easing off when the player is far back.
+BandOptions AdjustBand(BandOptions band);
+// The player set off: the start banner.
+void SetOff(double wall_seconds);
+// The player took the flag: the cars in finishing order.
+bool WantsFinish();
+void Finish(std::vector<FinishEntry> order);
+// The race is booked: the season is written; returns `amount` with the bounties added.
+uint32_t Payout(uint32_t amount, double wall_seconds);
+// The race's cars are gone.
+void RaceOver();
+
+// --- The overlay (the UI thread) ---
+struct CardCell {
+  float x = 0;  // a share of the card's width
+  std::string text;
+  uint32_t color = 0xEEEEEE;
+  std::vector<std::string> icons;  // Twemoji code points, before the text
+  bool right = false;              // the text ends at x
+};
+struct CardRow {
+  enum class Kind { kTitle, kFlavor, kHeader, kText, kTable, kGap, kHint };
+  Kind kind = Kind::kText;
+  std::vector<CardCell> cells;
+  bool selected = false;
+};
+struct Card {
+  // Shares of the screen; the card is as tall as its rows, at most `h`.
+  float x = 0, y = 0, w = 0, h = 0;
+  float alpha = 1;
+  std::vector<CardRow> rows;
+};
+bool Showing(double wall_seconds);
+std::vector<Card> VisibleCards(double wall_seconds);
+// The CAREER section of the F3 overlay: the standings, the receipt and the sliders.
+void DrawSection();
+
+}  // namespace fm4_static_recomp::aicareer

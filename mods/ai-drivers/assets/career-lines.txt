@@ -1,0 +1,201 @@
+# What the paddock says about the career season (the AI drivers mod, src/ai_career.cpp). The
+# cards show one of these first, then the plain list of what changed.
+#
+# The format is ai-lines.txt's: [situation voice], then an emoji's code point and the words.
+#   {name}: the driver. {n}: the number the situation is about. Voices other than "any" come up
+#   when the driver named is of that temperament.
+
+# ===== The briefing =============================================================================
+
+# The first race of a season.
+[briefing.first any]
+1f3c1 New season, clean sheet. Nobody in this paddock knows your name yet.
+1f4e2 The teams are unloading. Somebody just asked who you are.
+1f4cb First race of the year. Everyone is fast until the flag drops.
+
+[briefing.hot any]
+1f525 Nobody is giving you an inch now. The whole pit lane watches your lap times.
+1f4c8 You're the one they talk about at breakfast. They're coming for you.
+1f440 Crews stop working when you roll past. You've made them nervous.
+1f4e3 The announcer says your name first today. The others noticed.
+
+[briefing.cold any]
+1f9ca It's been quiet around your garage. Some teams have stopped watching.
+1f4c9 The paddock has you down as an easy pass. Use that.
+1f327 Rough few weeks. The front runners are already planning their next event.
+2615 Somebody left you a coffee and a pat on the back. They think you're done.
+
+[briefing.even any]
+1f3c1 Engines are warming up. Nobody in the paddock will pick a winner out loud.
+1f4fb The radio crews say this one is wide open.
+1f6e3 Dry line, cold tires, the usual faces. Anybody's race.
+1f3df The stands are filling up. They came to see a fight.
+
+# The driver with the worst grudge is here.
+[briefing.feud any]
+1f5e1 {name} walked past your garage twice this morning and didn't say a word.
+1f624 {name} asked the marshals which car was yours. Nobody thinks that was small talk.
+1f4a2 They moved your garage away from {name}'s. Everyone knows why.
+1f94a {name}'s crew has your number taped to the dash.
+[briefing.feud hothead]
+1f92c {name} kicked a tire across the pit lane when your name came up.
+[briefing.feud gentleman]
+1f3a9 {name} nodded at you this morning. It was not a friendly nod.
+[briefing.feud veteran]
+1f9d0 {name} has seen drivers like you come and go, and says so to anybody who asks.
+[briefing.feud rookie]
+1f62c {name} has been practicing on your line all week, and it isn't out of admiration.
+[briefing.feud sulker]
+1f612 {name} still brings up the last race. Every time. To everyone.
+
+# Where the player starts.
+[grid.back any]
+1f451 Championship leaders start from the back. Earn it again.
+1f3c3 The stewards turned the points table upside down. You're looking at a lot of taillights.
+1f62b Good results come with a long walk down the grid.
+[grid.front any]
+1f680 Clear road ahead of you. Everybody behind you has more points.
+1f3af The stewards put the hungry ones at the front. That's you today.
+1f440 You start up front. The fast ones will be in your mirrors by turn one.
+[grid.middle any]
+1f9f1 You start in the thick of it. Elbows in.
+1f697 Cars ahead, cars behind, and one narrow first corner.
+1f3b2 Middle of the grid. Turn one sorts it out.
+
+# About the driver picked in the list: expected ahead of the player, level, or behind.
+[target.ahead any]
+1f4b8 {name} is favored to finish well ahead. {name}'s sponsor is offering a purse to anyone who beats them.
+1f3c6 The bookmakers laughed when somebody put money on you over {name}.
+1f988 {name} has been quickest all week. Beat that and people will pay.
+[target.level any]
+2696 Nothing between you and {name} on paper. The paddock has split the bets.
+1f91d You and {name} are always on the same piece of road. Settle it.
+1f94a {name} says it will be close. {name} also says you'll blink first.
+[target.behind any]
+1f40c {name} isn't expected to trouble you. Easy money, if you don't slip.
+1f9f8 Nobody has {name} near the front. A small purse, but it's yours to lose.
+1f4a4 {name} had a slow week. Don't be the one who gets caught sleeping.
+[target.feud any]
+1f5e1 {name} has a score to settle with you. The purse went up when word got around.
+1f525 You and {name} again. The stands are already picking sides.
+1f4a2 {name} told the press this is personal. The sponsors loved it.
+
+# ===== The start banner =========================================================================
+
+[start.hot any]
+1f525 They've all seen your results. Nobody is lifting today.
+1f440 Every mirror on the grid has you in it.
+1f4c8 You're the car to beat, and they know it.
+[start.cold any]
+1f9ca They're not worried about you. Change that.
+1f327 A quiet week behind you. A race in front of you.
+1f422 The field thinks it has time. Show them.
+[start.even any]
+1f3c1 Visor down. Here we go.
+1f6a8 Lights in a moment. Nobody owes you anything.
+1f697 Same road for everyone. Go and take it.
+
+# ===== The results ==============================================================================
+
+[result.win any]
+1f3c6 You won it. The cheering reached the far end of the pit lane.
+1f947 First across the line. They're playing your song.
+1f389 The whole paddock came out to look at your car.
+[result.podium any]
+1f37f On the podium. The photographers finally learned how to spell your name.
+1f44f Top three. A few team bosses wrote something down.
+1f929 Champagne in your boots. Worth it.
+[result.good any]
+1f4aa Better than anybody expected. The bookmakers had a bad afternoon.
+1f440 People stopped calling that luck today.
+1f4c8 You finished well above the odds. The garages are talking.
+[result.expected any]
+1f44c About where they had you. Solid work, no headlines.
+1f4cb A tidy race. The paddock shrugs and packs up.
+2615 Nothing lost, nothing proved. There's always the next one.
+[result.poor any]
+1f4c9 A long afternoon. Your crew is loading the truck without talking.
+1f62c That one won't make the highlights.
+1f327 They expected more from you. So did you.
+
+[bounty.sweep any]
+1f4b8 Every name on your list, crossed off. The sponsors are paying up.
+1f3af You called your shots and made them all.
+1f9fe They're counting out the purse now. All of it.
+[bounty.some any]
+1f3af You got some of them. The envelope is lighter than it could have been.
+1f9fe One sponsor pays, another keeps the checkbook shut.
+1f44c Not a clean sweep, but it pays for tires.
+[bounty.none any]
+1f6ab No purse today. The names on your list drove home happy.
+1f4b8 The sponsors put the checkbook away.
+1f6aa The purse goes back in the safe.
+
+# Why the next race will be different.
+[grudge.up any]
+1f624 {name} didn't shake your hand after the race. {name} has been watching your onboard footage.
+1f5e1 {name} told a reporter there's unfinished business with you.
+1f4a2 {name} slammed a door loud enough for your whole crew to hear.
+1f441 {name} stood at the end of your garage for a long minute, then left.
+[grudge.up hothead]
+1f92c {name} had to be held back from your garage.
+1f525 {name} threw a helmet. It was aimed in your general direction.
+[grudge.up gentleman]
+1f9d0 {name} sent a very polite note. It did not feel polite.
+[grudge.up rookie]
+1f630 {name} swears it won't happen again. {name} looks like they mean it.
+[grudge.up veteran]
+231b {name} just smiled and said the season is long.
+[grudge.up sulker]
+1f612 {name} sat in the truck and wouldn't come out. Your name came up a lot.
+[grudge.down any]
+1f91d {name} gave you a nod in the paddock. That's a start.
+1f610 {name} had nothing to say after that one. You made your point.
+1f44c {name} admits it was fair. Grudgingly.
+[grudge.fade any]
+1f4a8 {name} has other things on their mind these days.
+1f971 {name} has stopped bringing you up.
+1f9d8 Time passed. {name} waved at your crew last week.
+
+[studied any]
+1f913 {name} has your race on a laptop, paused at every corner.
+1f4dd {name}'s engineer filled a notebook about you.
+1f9e0 {name} asked for a copy of your telemetry. Politely. Twice.
+[field.up any]
+1f4c8 The paddock is getting faster. Teams are copying your lines.
+1f9e0 Everyone went home with notes. Everyone will use them.
+1f50d Somebody is selling your onboard videos, and business is good.
+
+[momentum.up any]
+1f525 You're on a run. Nobody is going to give you an inch.
+1f680 Your name is moving up the odds board, and the others are reading it.
+1f4e3 The press wants you. The field wants you beaten.
+[momentum.down any]
+1f9ca The paddock thinks you've gone off the boil. They're relaxing.
+1f4c9 You slid down the odds board. The field is breathing easier.
+1f327 The calls from reporters have dried up. So has the pressure.
+[momentum.settle any]
+2696 The excitement has settled. Back to ordinary racing.
+1f610 The paddock has found someone else to talk about.
+1f9d8 Things are calmer around your garage.
+
+[garage.up any]
+1f527 {name}'s crew worked through the night. There's a new sound coming out of that garage.
+2699 {name}'s team was seen hauling something heavy into the garage under a sheet.
+1f527 A truck full of parts stopped at {name}'s garage this week.
+1f4a8 {name}'s car left black lines all the way down the pit lane.
+[garage.ahead any]
+1f527 Your car hasn't changed in {n} races. Theirs have.
+1f422 The fast teams are spending, and you're running the same parts as {n} races ago.
+1f9f9 Your toolbox has dust on it. The front runners' don't.
+
+# ===== The standings ============================================================================
+
+[standings.lead any]
+1f451 Your name is at the top of the board. Everyone checks it on the way in.
+1f3c6 You lead the season. Heavy thing to carry.
+1f947 Top of the table. The only way is down, so don't look.
+[standings.chase any]
+1f3c3 There are names above yours on the board. Go and get them.
+1f4cb Somebody else is leading the season. For now.
+1f43a You're in the hunt. The leaders have started checking the board.
