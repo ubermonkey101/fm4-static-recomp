@@ -225,6 +225,7 @@ class Season {
   int since_upgrade = 0;    // races since the player's last upgrade
   int64_t bounty_bank = 0;  // CR earned from bounties and win bonuses
   SeasonRacer player;
+  std::map<int, double> car_pi;  // the player's cars by garage row: PI when last upgraded
   std::map<std::string, SeasonDriver, std::less<>> drivers;
   std::vector<RaceLogEntry> log;  // the latest last
 

@@ -628,6 +628,9 @@ std::string Season::Serialize() const {
   out += std::format("season|races={}|field_level={}|momentum={}|since_upgrade={}|bounty_bank={}\n",
                      races, field_level, momentum, since_upgrade, bounty_bank);
   out += "player|" + WriteRacer(player) + "\n";
+  for (const auto& [id, pi] : car_pi) {
+    out += std::format("car|id={}|pi={:.4f}\n", id, pi);
+  }
   for (const auto& [name, driver] : drivers) {
     out += std::format("driver|name={}|id={}|{}|heat={}|untouched={}|studied={:.4f}\n", name,
                        driver.id, WriteRacer(driver), driver.heat, driver.untouched,
@@ -697,6 +700,19 @@ Season Season::Parse(std::string_view text) {
       season.player = SeasonRacer{};
       for (const auto& [key, value] : fields) {
         ReadRacer(season.player, key, value);
+      }
+    } else if (parts[0] == "car") {
+      int id = 0;
+      float pi = 0;
+      for (const auto& [key, value] : fields) {
+        if (key == "id") {
+          id = Number<int>(value);
+        } else if (key == "pi") {
+          pi = Number<float>(value);
+        }
+      }
+      if (id > 0 && pi > 0 && pi < 10) {
+        season.car_pi[id] = pi;
       }
     } else if (parts[0] == "driver") {
       std::string name;

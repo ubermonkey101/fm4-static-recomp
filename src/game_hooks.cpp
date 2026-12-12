@@ -194,11 +194,11 @@ REXCVAR_DEFINE_BOOL(fm4_tonemap_controls, true, "Forza Motorsport 4",
 REXCVAR_DEFINE_BOOL(fm4_head_motion, true, "Forza Motorsport 4",
                     "Head motion mod: the cockpit camera's motion layers use the head motion "
                     "window's settings (backslash); false leaves the game's own camera motion");
-REXCVAR_DEFINE_INT32(fm4_exposure_offset, 0, "Forza Motorsport 4",
+REXCVAR_DEFINE_INT32(fm4_exposure_offset, -8, "Forza Motorsport 4",
                      "Exposure offset in tenths of a stop, -30 to 30 (10: one stop brighter), "
                      "added to the game's auto-exposure in its own tonemap; Rev 1. Applies at "
                      "once");
-REXCVAR_DEFINE_INT32(fm4_contrast_offset, 0, "Forza Motorsport 4",
+REXCVAR_DEFINE_INT32(fm4_contrast_offset, -50, "Forza Motorsport 4",
                      "Contrast in percent, -50 to 50, on the game's own filmic tonemap curve "
                      "(its linear section), middle grey kept; Rev 1. Applies at once");
 REXCVAR_DEFINE_STRING(fm4_tonemap_override, "", "Forza Motorsport 4",

@@ -287,6 +287,7 @@ TEST_CASE("The season file reads back what it wrote", "[ai_season]") {
     season.Finish(plan, Order(1 + i % 8), tuning);
   }
   REQUIRE(season.log.size() == Season::kLogRaces);
+  season.car_pi[10] = 0.5277;
   const std::string text = season.Serialize();
   const Season read = Season::Parse(text);
   REQUIRE(read.readable());
@@ -303,6 +304,7 @@ TEST_CASE("The season file reads back what it wrote", "[ai_season]") {
   REQUIRE(read.log.back().grid.back().empty());
   REQUIRE(read.log.back().targets == season.log.back().targets);
   REQUIRE(read.Serialize() == text);
+  REQUIRE(read.car_pi.at(10) > 0.527);
 
   // Broken lines are skipped; a newer file is left alone.
   const Season odd = Season::Parse("junk\r\nseason|races=x|momentum=99\nplayer|rating=nan\n"
