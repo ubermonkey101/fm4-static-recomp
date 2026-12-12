@@ -8,23 +8,26 @@ MODS page (**LENS EFFECTS**, game option `--fm4_lens_effects`), with these setti
 
 | Setting | Option | Default |
 |---|---|---|
-| Distortion | `fm4_lens_distortion` | 50 % (0 to 100; a fisheye, the corners stay filled) |
-| Colour fringe | `fm4_lens_fringe` | 25 % |
+| Distortion | `fm4_lens_distortion` | 25 % (0 to 100; a fisheye, the corners stay filled) |
+| Colour fringe | `fm4_lens_fringe` | 40 % |
 | Sharp distortion | `fm4_lens_sharp` | on: DLSS or FSR 2/3/4 upscale up to 1.25x larger than the screen while distorting |
-| Streaks | `fm4_lens_streaks` | 100 % (0 to 200) |
-| Streak length | `fm4_lens_streak_length` | 60 % of the screen width |
+| Streaks | `fm4_lens_streaks` | 0 % (0 to 200) |
+| Streak length | `fm4_lens_streak_length` | 10 % of the screen width |
 | Streak threshold | `fm4_lens_streak_threshold` | 85 % (the brightest channel; the brightest streak furthest) |
-| Glow | `fm4_lens_glow` | 50 % (0 to 200) |
-| Glow size | `fm4_lens_glow_size` | 30 % (of a quarter of the screen's height) |
-| Glow falloff | `fm4_lens_glow_falloff` | 50 % (0: wide and even, 100: tight) |
-| Dirty lens | `fm4_lens_dirt` | 50 % (0 to 200) |
+| Glow | `fm4_lens_glow` | 111 % (0 to 200) |
+| Glow size | `fm4_lens_glow_size` | 13 % (of a quarter of the screen's height) |
+| Glow falloff | `fm4_lens_glow_falloff` | 11 % (0: wide and even, 100: tight) |
+| Dirty lens | `fm4_lens_dirt` | 0 % (0 to 200) |
 | Dirt amount | `fm4_lens_dirt_amount` | 100 % (0 to 200) |
 | Dirt size | `fm4_lens_dirt_size` | 100 % (50 to 200) |
 | Camera shake | `fm4_lens_shake` | 50 % |
-| Dark corners | `fm4_lens_vignette` | 30 % |
-| Sharpening | `fm4_lens_sharpen` | 40 % |
-| Contrast | `fm4_lens_contrast` | 25 % |
+| Dark corners | `fm4_lens_vignette` | 29 % |
+| Sharpening | `fm4_lens_sharpen` | 0 % |
+| Contrast | `fm4_lens_contrast` | 0 % |
 | Ghosts | `fm4_lens_ghosts` | 0 % |
+
+The defaults are as tuned in the game on 2026-12-12: streaks and dirt are off, so with them at 0
+the streak and dirt settings do nothing.
 
 The debug overlay (F3) has a **Lens effects** section with the settings as sliders and a view of
 only what streaks, to tune the threshold. A change there is saved half a second after the last one,

@@ -19,37 +19,37 @@
 REXCVAR_DEFINE_BOOL(fm4_lens_effects, true, "Forza Motorsport 4",
                     "Lens effects mod: barrel distortion and horizontal streaks from bright pixels "
                     "(false: the picture as the game draws it)");
-REXCVAR_DEFINE_DOUBLE(fm4_lens_distortion, 50.0, "Forza Motorsport 4",
+REXCVAR_DEFINE_DOUBLE(fm4_lens_distortion, 25.0, "Forza Motorsport 4",
                       "Lens effects mod: an action camera's fisheye, 0 (off) to 100 %");
-REXCVAR_DEFINE_DOUBLE(fm4_lens_fringe, 25.0, "Forza Motorsport 4",
+REXCVAR_DEFINE_DOUBLE(fm4_lens_fringe, 40.0, "Forza Motorsport 4",
                       "Lens effects mod: colour fringe towards the edges, 0 to 100 %");
 REXCVAR_DEFINE_BOOL(fm4_lens_sharp, true, "Forza Motorsport 4",
                     "Lens effects mod: with DLSS or FSR 2, 3 or 4, upscale larger than the screen "
                     "while distorting so the magnified centre stays sharp (false: faster)");
-REXCVAR_DEFINE_DOUBLE(fm4_lens_streaks, 100.0, "Forza Motorsport 4",
+REXCVAR_DEFINE_DOUBLE(fm4_lens_streaks, 0.0, "Forza Motorsport 4",
                       "Lens effects mod: intensity of the horizontal streaks from bright pixels, 0 "
                       "(off) to 200 %");
-REXCVAR_DEFINE_DOUBLE(fm4_lens_streak_length, 60.0, "Forza Motorsport 4",
+REXCVAR_DEFINE_DOUBLE(fm4_lens_streak_length, 10.0, "Forza Motorsport 4",
                       "Lens effects mod: how far the streaks reach, 10 to 100 % of the screen width");
 REXCVAR_DEFINE_DOUBLE(fm4_lens_streak_threshold, 85.0, "Forza Motorsport 4",
                       "Lens effects mod: how bright a pixel must be to streak, 50 to 100 %");
-REXCVAR_DEFINE_DOUBLE(fm4_lens_glow, 50.0, "Forza Motorsport 4",
+REXCVAR_DEFINE_DOUBLE(fm4_lens_glow, 111.0, "Forza Motorsport 4",
                       "Lens effects mod: a soft glow around the bright pixels, 0 (off) to 200 %");
-REXCVAR_DEFINE_DOUBLE(fm4_lens_glow_size, 30.0, "Forza Motorsport 4",
+REXCVAR_DEFINE_DOUBLE(fm4_lens_glow_size, 13.0, "Forza Motorsport 4",
                       "Lens effects mod: how far the glow spreads, 0 to 100 %");
-REXCVAR_DEFINE_DOUBLE(fm4_lens_glow_falloff, 50.0, "Forza Motorsport 4",
+REXCVAR_DEFINE_DOUBLE(fm4_lens_glow_falloff, 11.0, "Forza Motorsport 4",
                       "Lens effects mod: how fast the glow fades, 0 (wide) to 100 % (tight)");
-REXCVAR_DEFINE_DOUBLE(fm4_lens_dirt, 50.0, "Forza Motorsport 4",
+REXCVAR_DEFINE_DOUBLE(fm4_lens_dirt, 0.0, "Forza Motorsport 4",
                       "Lens effects mod: how strongly bright pixels light up dirt, 0 to 200 %");
 REXCVAR_DEFINE_DOUBLE(fm4_lens_dirt_amount, 100.0, "Forza Motorsport 4",
                       "Lens effects mod: how much dirt is on the lens, 0 to 200 %");
 REXCVAR_DEFINE_DOUBLE(fm4_lens_dirt_size, 100.0, "Forza Motorsport 4",
                       "Lens effects mod: how large the dust on the lens is, 50 to 200 %");
-REXCVAR_DEFINE_DOUBLE(fm4_lens_sharpen, 40.0, "Forza Motorsport 4",
+REXCVAR_DEFINE_DOUBLE(fm4_lens_sharpen, 0.0, "Forza Motorsport 4",
                       "Lens effects mod: action camera sharpening, 0 to 100 %");
-REXCVAR_DEFINE_DOUBLE(fm4_lens_contrast, 25.0, "Forza Motorsport 4",
+REXCVAR_DEFINE_DOUBLE(fm4_lens_contrast, 0.0, "Forza Motorsport 4",
                       "Lens effects mod: action camera contrast and colour, 0 to 100 %");
-REXCVAR_DEFINE_DOUBLE(fm4_lens_vignette, 30.0, "Forza Motorsport 4",
+REXCVAR_DEFINE_DOUBLE(fm4_lens_vignette, 29.0, "Forza Motorsport 4",
                       "Lens effects mod: darker corners, 0 to 100 %");
 REXCVAR_DEFINE_DOUBLE(fm4_lens_shake, 50.0, "Forza Motorsport 4",
                       "Lens effects mod: mount shake, growing with speed and over kerbs, 0 to 100 %");

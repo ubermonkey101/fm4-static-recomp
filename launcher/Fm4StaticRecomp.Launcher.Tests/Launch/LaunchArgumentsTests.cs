@@ -277,12 +277,17 @@ public class LaunchArgumentsTests
 
         // One the game puts back to its default.
         File.WriteAllText(layout.LauncherToml, File.ReadAllText(layout.LauncherToml)
-            .Replace("mod_lens_effects_dirt = 120", "mod_lens_effects_dirt = 50"));
+            .Replace("mod_lens_effects_dirt = 120", "mod_lens_effects_dirt = 0"));
         settings.ReloadModValues();
-        Assert.Equal(50, settings.ModValue(lens, Lens("dirt")));
+        Assert.Equal(0, settings.ModValue(lens, Lens("dirt")));
         settings.Save();
         Assert.DoesNotContain("mod_lens_effects_dirt =", File.ReadAllText(layout.LauncherToml));
     }
+
+    // DEFAULTS on the MODS page puts back the exact default, also one between the slider's steps.
+    [Fact]
+    public void A_mod_settings_default_survives_the_steps() =>
+        Assert.All(Mods.All.SelectMany(m => m.Options), s => Assert.Equal(s.Default, s.Snap(s.Default)));
 
     // The game finds a lens setting's line by its option's name (LauncherKey in mods/lens-effects).
     [Fact]

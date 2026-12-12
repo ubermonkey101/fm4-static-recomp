@@ -9,16 +9,18 @@ using Catch::Matchers::WithinAbs;
 using fm4_static_recomp::lens::Options;
 using fm4_static_recomp::lens::ToSdk;
 
-TEST_CASE("Lens effects: the defaults distort and streak", "[lens_effects]") {
+TEST_CASE("Lens effects: the defaults are as tuned in the game", "[lens_effects]") {
   const auto values = ToSdk(Options{});
-  CHECK_THAT(values.distortion, WithinAbs(0.5, 1e-9));
-  CHECK_THAT(values.streaks, WithinAbs(1.0, 1e-9));
+  CHECK_THAT(values.distortion, WithinAbs(0.25, 1e-9));
+  CHECK_THAT(values.fringe, WithinAbs(0.4, 1e-9));
+  CHECK_THAT(values.vignette, WithinAbs(0.29, 1e-9));
+  CHECK_THAT(values.streaks, WithinAbs(0.0, 1e-9));
   CHECK_THAT(values.overscan, WithinAbs(1.25, 1e-9));
   CHECK_THAT(values.ghosts, WithinAbs(0.0, 1e-9));
-  CHECK_THAT(values.glow, WithinAbs(0.5, 1e-9));
-  CHECK_THAT(values.glow_size, WithinAbs(0.3, 1e-9));
-  CHECK_THAT(values.glow_falloff, WithinAbs(0.5, 1e-9));
-  CHECK_THAT(values.dirt, WithinAbs(0.5, 1e-9));
+  CHECK_THAT(values.glow, WithinAbs(1.11, 1e-9));
+  CHECK_THAT(values.glow_size, WithinAbs(0.13, 1e-9));
+  CHECK_THAT(values.glow_falloff, WithinAbs(0.11, 1e-9));
+  CHECK_THAT(values.dirt, WithinAbs(0.0, 1e-9));
   CHECK_THAT(values.streak_threshold, WithinAbs(0.85, 1e-9));
 }
 

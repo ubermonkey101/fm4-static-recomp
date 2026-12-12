@@ -26,7 +26,8 @@ public sealed record ModSetting(string Key, string Title, string Summary, string
     // A value from the file or a slider, snapped to a Step and kept within Low..High.
     public double Snap(double value)
     {
-        if (double.IsNaN(value)) return Default;
+        // The default may lie between steps.
+        if (double.IsNaN(value) || IsDefault(value)) return Default;
         var snapped = Low + Math.Round((value - Low) / Step) * Step;
         return Math.Round(Math.Clamp(snapped, Low, High), 6);
     }
@@ -136,42 +137,42 @@ public static class Mods
             ]),
         new("lens_effects", "LENS EFFECTS",
             "A camera lens in races and replays: an action camera's fisheye, shake and look, " +
-            "horizontal streaks from bright pixels (the sun, glints on cars and glass), as in Forza Horizon 5, a soft glow and a dirty lens. " +
+            "a soft glow around bright pixels (the sun, glints on cars and glass), and, for those who turn them up, horizontal streaks and a dirty lens. " +
             "Drawn under the HUD; the debug overlay (F3) has the same settings as sliders, saved here. Off: the picture as the game draws it.",
             "fm4_lens_effects",
             [
                 new("distortion", "DISTORTION",
                     "An action camera's fisheye: straight lines bend more towards the edges. The corners stay filled. 0 turns it off.",
-                    "fm4_lens_distortion", 50, Low: 0, High: 100, Step: 5, Unit: " %", Format: "0"),
+                    "fm4_lens_distortion", 25, Low: 0, High: 100, Step: 5, Unit: " %", Format: "0"),
                 new("fringe", "COLOUR FRINGE",
                     "Red and blue edges towards the corners.",
-                    "fm4_lens_fringe", 25, Low: 0, High: 100, Step: 5, Unit: " %", Format: "0"),
+                    "fm4_lens_fringe", 40, Low: 0, High: 100, Step: 5, Unit: " %", Format: "0"),
                 ModSetting.Toggle("sharp", "SHARP DISTORTION",
                     "With DLSS or FSR 2, 3 or 4: upscale a little larger than the screen while distorting, so the " +
                     "middle of the picture keeps its detail. Off: a little faster.",
                     "fm4_lens_sharp"),
                 new("streaks", "STREAKS",
                     "How bright the horizontal streaks from bright pixels are. 0 turns them off.",
-                    "fm4_lens_streaks", 100, Low: 0, High: 200, Step: 10, Unit: " %", Format: "0"),
+                    "fm4_lens_streaks", 0, Low: 0, High: 200, Step: 10, Unit: " %", Format: "0"),
                 new("streak_length", "STREAK LENGTH",
                     "How far the streaks reach, as a share of the screen's width.",
-                    "fm4_lens_streak_length", 60, Low: 10, High: 100, Step: 5, Unit: " %", Format: "0"),
+                    "fm4_lens_streak_length", 10, Low: 10, High: 100, Step: 5, Unit: " %", Format: "0"),
                 new("streak_threshold", "STREAK THRESHOLD",
                     "How bright a pixel must be to streak. The brightest streak furthest, dimmer ones stay short. " +
                     "Lower: more things streak.",
                     "fm4_lens_streak_threshold", 85, Low: 50, High: 100, Step: 1, Unit: " %", Format: "0"),
                 new("glow", "GLOW",
                     "A soft glow around bright pixels, with the streaks. 0 turns it off.",
-                    "fm4_lens_glow", 50, Low: 0, High: 200, Step: 10, Unit: " %", Format: "0"),
+                    "fm4_lens_glow", 111, Low: 0, High: 200, Step: 10, Unit: " %", Format: "0"),
                 new("glow_size", "GLOW SIZE",
                     "How far the glow spreads from a bright pixel.",
-                    "fm4_lens_glow_size", 30, Low: 0, High: 100, Step: 5, Unit: " %", Format: "0"),
+                    "fm4_lens_glow_size", 13, Low: 0, High: 100, Step: 5, Unit: " %", Format: "0"),
                 new("glow_falloff", "GLOW FALLOFF",
                     "How fast the glow fades. Low: wide and even. High: tight around the bright pixel.",
-                    "fm4_lens_glow_falloff", 50, Low: 0, High: 100, Step: 5, Unit: " %", Format: "0"),
+                    "fm4_lens_glow_falloff", 11, Low: 0, High: 100, Step: 5, Unit: " %", Format: "0"),
                 new("dirt", "DIRTY LENS",
                     "How strongly bright pixels light up the dust and smears on the lens. 0 turns it off.",
-                    "fm4_lens_dirt", 50, Low: 0, High: 200, Step: 10, Unit: " %", Format: "0"),
+                    "fm4_lens_dirt", 0, Low: 0, High: 200, Step: 10, Unit: " %", Format: "0"),
                 new("dirt_amount", "DIRT AMOUNT",
                     "How much dirt is on the lens.",
                     "fm4_lens_dirt_amount", 100, Low: 0, High: 200, Step: 10, Unit: " %", Format: "0"),
@@ -183,13 +184,13 @@ public static class Mods
                     "fm4_lens_shake", 50, Low: 0, High: 100, Step: 5, Unit: " %", Format: "0"),
                 new("vignette", "DARK CORNERS",
                     "Darkens the picture towards its corners.",
-                    "fm4_lens_vignette", 30, Low: 0, High: 100, Step: 5, Unit: " %", Format: "0"),
+                    "fm4_lens_vignette", 29, Low: 0, High: 100, Step: 5, Unit: " %", Format: "0"),
                 new("sharpen", "SHARPENING",
                     "The crisp look of an action camera.",
-                    "fm4_lens_sharpen", 40, Low: 0, High: 100, Step: 5, Unit: " %", Format: "0"),
+                    "fm4_lens_sharpen", 0, Low: 0, High: 100, Step: 5, Unit: " %", Format: "0"),
                 new("contrast", "CONTRAST",
                     "Stronger contrast and colour, as from an action camera.",
-                    "fm4_lens_contrast", 25, Low: 0, High: 100, Step: 5, Unit: " %", Format: "0"),
+                    "fm4_lens_contrast", 0, Low: 0, High: 100, Step: 5, Unit: " %", Format: "0"),
                 new("ghosts", "GHOSTS",
                     "Faint reflections of the bright pixels mirrored through the middle of the screen.",
                     "fm4_lens_ghosts", 0, Low: 0, High: 100, Step: 5, Unit: " %", Format: "0"),
