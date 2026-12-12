@@ -10,6 +10,7 @@
 #include <vector>
 
 #include "ai_drama.h"
+#include "ai_paddock.h"
 #include "ai_reactions_logic.h"
 #include "ai_season.h"
 
@@ -103,6 +104,9 @@ struct FloatingEmote {
 std::vector<FloatingEmote> FloatingEmotes();
 // The overlay's drawing time, for the log's perf lines.
 void NoteOverlayDraw(double milliseconds);
+// What the drivers remember of the player, as of the last finished race (any thread): the briefing's
+// rivals and friends, and the races before the season.
+Paddock PastMemory();
 // The behaviour intensity sliders, in the F3 overlay's AI section (any thread).
 Intensity GetIntensity();
 void SetIntensity(const Intensity& intensity);

@@ -87,14 +87,16 @@ struct CardCell {
   float x = 0;  // a share of the card's width
   std::string text;
   uint32_t color = 0xEEEEEE;
-  std::vector<std::string> icons;  // Twemoji code points, before the text
+  std::vector<std::string> icons;  // Twemoji, before the text: a rival's or a friend's, no others
   bool right = false;              // the text ends at x
+  bool pill = false;               // a filled tag in the color, the text dark
 };
 struct CardRow {
   enum class Kind { kTitle, kFlavor, kHeader, kText, kTable, kGap, kHint };
   Kind kind = Kind::kText;
   std::vector<CardCell> cells;
   bool selected = false;
+  uint32_t tint = 0;  // a band behind the row, and a bar at its left; 0: none
 };
 struct Card {
   // Shares of the screen; the card is as tall as its rows, at most `h`.

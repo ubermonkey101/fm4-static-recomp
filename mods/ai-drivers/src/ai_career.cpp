@@ -34,14 +34,14 @@ REXCVAR_DEFINE_BOOL(fm4_ai_career, true, "Forza Motorsport 4",
                     "named drivers who hold grudges, learn and upgrade; bounties on rivals pay "
                     "real credits. Needs the AI drivers mod with its driving changes");
 REXCVAR_DEFINE_BOOL(fm4_ai_quick_race, true, "Forza Motorsport 4",
-                    "AI drivers, Quick Race (Rev 1): a briefing with three rivals to beat and one "
-                    "friend, picked at random; nothing is kept and nothing is paid");
+                    "AI drivers, Quick Race (Rev 1): a briefing with three rivals and one friend, "
+                    "picked at random, and one target to beat; nothing is kept and nothing is paid");
 REXCVAR_DEFINE_BOOL(fm4_ai_career_grid, true, "Forza Motorsport 4",
                     "Career season: the grid is the championship upside down (the leader starts "
                     "last, the player included)");
 REXCVAR_DEFINE_BOOL(fm4_ai_career_cards, true, "Forza Motorsport 4",
                     "Career season: show the briefing before a race and the results card after "
-                    "it; without them the suggested targets are used");
+                    "it; without them the suggested target is used");
 
 // The season's numbers (SeasonTuning), each also a slider in the F3 CAREER section.
 #define FM4_SEASON_NUMBER(name, value, text) \
@@ -67,7 +67,8 @@ FM4_SEASON_NUMBER(bounty_share, 10.0, "the base bounty, in percent of first priz
 FM4_SEASON_NUMBER(bounty_floor, 0.5, "the smallest bounty, times the base");
 FM4_SEASON_NUMBER(bounty_most, 10.0, "the largest bounty before a grudge, times the base");
 FM4_SEASON_NUMBER(bounty_grudge, 25.0, "bounty per grudge level, in percent");
-FM4_SEASON_NUMBER(bounty_sweep, 50.0, "bonus for beating every target, in percent");
+FM4_SEASON_NUMBER(bounty_rival, 1.5, "the bounty on a rival, times this");
+FM4_SEASON_NUMBER(bounty_friend, 0.5, "the bounty on a friend, times this");
 FM4_SEASON_NUMBER(win_share, 10.0, "the win bonus, in percent of first prize");
 FM4_SEASON_NUMBER(skill_cap, 1.15, "the most all skill changes together multiply by");
 FM4_SEASON_NUMBER(torque_cap, 2.5, "the most the torque changes multiply by");
@@ -170,8 +171,10 @@ constexpr Slider kSliders[] = {
      &SeasonTuning::bounty_most},
     {nullptr, "More per grudge level", FM4_SEASON_SLIDER(bounty_grudge), 0, 100, "+%.0f%%", 0.01f,
      &SeasonTuning::bounty_grudge},
-    {nullptr, "Every target beaten", FM4_SEASON_SLIDER(bounty_sweep), 0, 200, "+%.0f%%", 0.01f,
-     &SeasonTuning::bounty_sweep},
+    {nullptr, "On a rival", FM4_SEASON_SLIDER(bounty_rival), 1, 5, "x%.2f", 1,
+     &SeasonTuning::bounty_rival},
+    {nullptr, "On a friend", FM4_SEASON_SLIDER(bounty_friend), 0, 1, "x%.2f", 1,
+     &SeasonTuning::bounty_friend},
     {nullptr, "Win bonus (of first prize)", FM4_SEASON_SLIDER(win_share), 0, 50, "%.0f%%", 0.01f,
      &SeasonTuning::win_share},
     {"Caps on everything together", "Skill cap", FM4_SEASON_SLIDER(skill_cap), 1, 1.4f, "x%.2f",
@@ -243,7 +246,7 @@ bool g_picker_open = true;
 size_t g_picker = 0;                  // in g_listed
 std::vector<size_t> g_listed;         // drivers, in start order
 std::map<size_t, SpokenLine> g_about;  // what the paddock says of a driver, once picked
-SpokenLine g_briefing_line, g_grid_line;
+SpokenLine g_briefing_line, g_grid_line, g_odds_line;
 uint16_t g_pad_previous = 0;
 // A was pressed on the menu: what it opened (a question, a list) must not be covered. B or the
 // next menu brings the card back.
@@ -376,7 +379,8 @@ CardRow Line(Kind kind, std::string text, uint32_t color = kWhite,
              std::vector<std::string> icons = {}) {
   return {kind, {{0.0f, std::move(text), color, std::move(icons)}}};
 }
-CardRow Flavor(const SpokenLine& line) { return Line(Kind::kFlavor, line.text, kGold, {line.emoji}); }
+// Words only: on the cards an emoji means a rival or a friend.
+CardRow Flavor(const SpokenLine& line) { return Line(Kind::kFlavor, line.text, kGold); }
 CardRow Gap() { return {Kind::kGap, {}}; }
 
 std::string FormText(const std::vector<int>& form) {
@@ -417,19 +421,93 @@ std::string FieldText(const RacePlan& plan) {
                            Percent(plan.field_skill));
 }
 
-std::vector<std::string> Icons(const DriverPlan& d) {
-  std::vector<std::string> icons;
+// The player's rival or friend: the one thing the cards' icons show, with its colour.
+struct Bonded {
+  bool rival = false, friendly = false;
+  explicit Bonded(const DriverPlan& d) : rival(d.rival), friendly(d.friendly) {}
+  explicit Bonded(const BountyResult& b) : rival(b.rival), friendly(b.friendly) {}
+  explicit operator bool() const { return rival || friendly; }
+  std::vector<std::string> icons() const {
+    return rival      ? std::vector<std::string>{"1f5e1"}
+           : friendly ? std::vector<std::string>{"1f91d"}
+                      : std::vector<std::string>{};
+  }
+  uint32_t color(uint32_t other) const { return rival ? kRed : friendly ? kGreen : other; }
+  std::string words() const { return rival ? ", your rival" : friendly ? ", your friend" : ""; }
+  // RIVAL or FRIEND
+  CardCell Tag(float x) const {
+    return {x, rival ? "RIVAL" : "FRIEND", color(kWhite), icons(), false, true};
+  }
+};
+
+CardCell TargetTag(float x) { return {x, "TARGET", kGold, {}, false, true}; }
+
+// A driver's tags on a row of the grid.
+void AddTags(CardRow& row, const DriverPlan& d) {
+  if (const Bonded bond(d); bond) {
+    row.cells.push_back(bond.Tag(0.20f));
+    row.tint = bond.color(kWhite);
+  }
   if (d.target) {
-    icons.push_back("1f3af");
+    row.cells.push_back(TargetTag(0.295f));
+    row.tint = row.tint ? row.tint : kGold;
   }
-  if (d.friendly) {
-    icons.push_back("1f91d");
+}
+
+std::string NamesOf(const RacePlan& plan, bool DriverPlan::*role) {
+  std::string out;
+  for (const DriverPlan& d : plan.drivers) {
+    if (d.*role) {
+      out += (out.empty() ? "" : ", ") + d.label;
+    }
   }
-  icons.insert(icons.end(), size_t(d.heat), "1f525");
-  if (d.garage_gap > 0) {
-    icons.push_back("1f527");
+  return out;
+}
+
+CardRow TargetRow(const RacePlan& plan) {
+  const DriverPlan* const d = plan.Target();
+  if (!d) {
+    return Line(Kind::kText, "Nobody to beat today");
   }
-  return icons;
+  const Bonded bond(*d);
+  return Line(Kind::kText,
+              std::format("Your target: {}{}. Finish ahead{}", d->label, bond.words(),
+                          plan.quick ? std::string(" of them")
+                                     : std::format(" for {}", Credits(d->bounty))),
+              bond.color(kWhite), bond.icons());
+}
+
+CardRow EstimateRow(const RacePlan& plan) {
+  const auto& e = plan.estimate;
+  return Line(Kind::kTable,
+              std::format("Estimated finish: {} of {}{}", Ordinal(e.place), plan.cars,
+                          e.low == e.high ? std::string()
+                                          : std::format("   (likely {} to {})", Ordinal(e.low),
+                                                        Ordinal(e.high))),
+              kBlue);
+}
+
+// What the estimate rests on.
+std::string EstimateSource(const RacePlan& plan) {
+  const int races = plan.estimate.races;
+  if (races == 0) {
+    return "No past career races to go by yet, so this is only the middle of the field";
+  }
+  const std::string count = std::format("{} past career race{}", races, races == 1 ? "" : "s");
+  if (races < 3) {
+    return std::format("A rough guess: only {} to go by so far", count);
+  }
+  return std::format("From {}: where you finished, how often you beat these drivers, and their "
+                     "ratings", count);
+}
+
+SpokenLine Odds(const RacePlan& plan) {
+  const auto& e = plan.estimate;
+  return Say(e.races == 0                   ? "odds.unknown"
+             : e.place == 1                 ? "odds.win"
+             : e.place <= 3                 ? "odds.podium"
+             : e.place * 2 <= plan.cars + 1 ? "odds.middle"
+                                            : "odds.back");
 }
 
 const SpokenLine& About(size_t driver) {
@@ -440,19 +518,21 @@ const SpokenLine& About(size_t driver) {
   const DriverPlan& d = g_plan.drivers[driver];
   if (g_plan.quick) {
     return g_about
-        .emplace(driver, Say(d.friendly ? "quick.friend" : d.target ? "quick.rival" : "quick.other",
+        .emplace(driver, Say(d.friendly ? "quick.friend" : d.rival ? "quick.rival" : "quick.other",
                              d.label))
         .first->second;
   }
   const int ahead = g_plan.player_expected - d.expected;
-  const char* situation = d.heat >= 2   ? "target.feud"
+  const char* situation = d.rival       ? "target.rival"
+                          : d.friendly  ? "target.friend"
+                          : d.heat >= 2 ? "target.feud"
                           : ahead >= 2  ? "target.ahead"
                           : ahead >= -1 ? "target.level"
                                         : "target.behind";
   return g_about.emplace(driver, Say(situation, d.label)).first->second;
 }
 
-// What a Quick Race's rivals do, as the race will apply it at the F3 sliders now.
+// What rivals do, as the race will apply it at the F3 sliders now.
 std::string RivalEffect() {
   const Intensity k = GetIntensity();
   const float strength = std::max(0.0f, k.rivals * k.boosts);
@@ -461,7 +541,7 @@ std::string RivalEffect() {
     const float boost = (RivalSettings(gap, false).torque - 1.0f) * strength * much;
     return std::min(boost, float(REXCVAR_GET(fm4_ai_torque_cap)) - 1.0f) * 100;
   };
-  return std::format("Rivals: {:+.0f}% torque 1 s behind you, {:+.0f}% at 8 s; they race you hard "
+  return std::format("{:+.0f}% torque 1 s behind you, {:+.0f}% at 8 s; they race you hard "
                      "up close; every other boost x{:.1f}",
                      torque(1.01), torque(8.0), much);
 }
@@ -470,42 +550,68 @@ std::string FriendEffect(const std::string& name) {
   const float chance = std::clamp(
       FriendYieldChance(PersonalityFor(name)) * std::max(0.0f, GetIntensity().friends), 0.0f,
       0.95f);
-  return std::format("Friend: moves over {:.0f}% of the times you close in, and slows 7% to do it",
+  return std::format("Moves over {:.0f}% of the times you close in, and slows 7% to do it",
                      chance * 100);
+}
+
+// Who the rivals and the friend are, and what that does.
+void AddBonds(std::vector<CardRow>& rows, const RacePlan& plan) {
+  const std::string rivals = NamesOf(plan, &DriverPlan::rival);
+  const std::string friends = NamesOf(plan, &DriverPlan::friendly);
+  const auto pays = [&](float times, const char* why) {
+    return plan.quick ? std::string()
+                      : std::format(". Bounty x{:.2g} as your target ({})", times, why);
+  };
+  if (!rivals.empty()) {
+    rows.push_back(Line(Kind::kText,
+                        std::format("{}: {}{}", rivals.contains(',') ? "Rivals" : "Rival", rivals,
+                                    pays(g_tuning.bounty_rival, "rival bonus")),
+                        kRed, {"1f5e1"}));
+    rows.push_back(Line(Kind::kText, RivalEffect()));
+  }
+  if (!friends.empty()) {
+    const auto ally = std::ranges::find(plan.drivers, true, &DriverPlan::friendly);
+    rows.push_back(Line(Kind::kText,
+                        std::format("Friend: {}{}", friends,
+                                    pays(g_tuning.bounty_friend, "they help you")),
+                        kGreen, {"1f91d"}));
+    rows.push_back(Line(Kind::kText, FriendEffect(ally->name)));
+  }
+  if (rivals.empty() && friends.empty()) {
+    rows.push_back(Line(Kind::kText, "No rivals or friends on this grid. Both come from racing "
+                                     "someone closely over a few races", kDim));
+  }
+}
+
+CardRow PickerHint() {
+  return Line(Kind::kHint,
+              "D-pad up/down: driver    right: make them your target    left: close, back to the "
+              "menu    A: start the race",
+              kDim);
 }
 
 void BuildQuickBriefing() {
   Card card{0.29f, 0.045f, 0.69f, 0.91f};
   auto& rows = card.rows;
   const RacePlan& plan = g_plan;
-  std::string rivals;
-  const DriverPlan* ally = nullptr;
-  for (const DriverPlan& d : plan.drivers) {
-    if (d.target) {
-      rivals += (rivals.empty() ? "" : ", ") + d.label;
-    }
-    ally = d.friendly ? &d : ally;
-  }
   rows.push_back(Line(Kind::kTitle, "RACE BRIEFING", kWhite));
   rows.back().cells.push_back({1.0f, "QUICK RACE", kDim, {}, true});
   rows.push_back(Flavor(g_briefing_line));
   if (!g_picker_open) {
-    card.h = 0.2f;
-    rows.push_back(Line(Kind::kText, "Beat: " + (rivals.empty() ? "no rivals picked" : rivals) +
-                                         (ally ? ".  Friend: " + ally->label : std::string()),
-                        kWhite, {"1f3af"}));
-    rows.push_back(Line(Kind::kHint, "D-pad right: open the briefing and pick rivals", kDim));
+    card.h = 0.24f;
+    rows.push_back(TargetRow(plan));
+    rows.push_back(EstimateRow(plan));
+    rows.push_back(Line(Kind::kHint, "D-pad right: open the briefing and pick your target", kDim));
     g_briefing = std::move(card);
     return;
   }
-  rows.push_back(Line(Kind::kText, RivalEffect(), kRed, {"1f5e1"}));
-  if (ally) {
-    rows.push_back(Flavor(g_grid_line));
-    rows.push_back(Line(Kind::kText, FriendEffect(ally->name), kGreen, {"1f91d"}));
-  }
+  AddBonds(rows, plan);
+  rows.push_back(Flavor(g_odds_line));
+  rows.push_back(EstimateRow(plan));
+  rows.push_back(Line(Kind::kText, EstimateSource(plan), kDim));
   rows.push_back(Gap());
   rows.push_back({Kind::kHeader, {{0.0f, "GRID", kDim}, {0.08f, "DRIVER", kDim},
-                                  {0.45f, "TEMPERAMENT", kDim}, {1.0f, "TODAY", kDim, {}, true}}});
+                                  {0.45f, "TEMPERAMENT", kDim}}});
   bool you = false;
   const auto player_row = [&] {
     you = true;
@@ -517,13 +623,12 @@ void BuildQuickBriefing() {
     if (!you && d.grid > plan.player_grid) {
       player_row();
     }
-    const uint32_t color = d.target ? kWhite : d.friendly ? kGreen : 0xC8CCD4;
+    const uint32_t color = Bonded(d).color(d.target ? kWhite : 0xC8CCD4);
     CardRow row{Kind::kTable,
                 {{0.0f, std::format("P{}", d.grid), color},
-                 {0.08f, d.label, color, Icons(d)},
-                 {0.45f, std::string(TemperamentName(PersonalityFor(d.name).temperament)), color},
-                 {1.0f, d.target ? "Rival" : d.friendly ? "Friend" : "",
-                  d.target ? kRed : kGreen, {}, true}}};
+                 {0.08f, d.label, color},
+                 {0.45f, std::string(TemperamentName(PersonalityFor(d.name).temperament)), color}}};
+    AddTags(row, d);
     row.selected = i == g_picker;
     rows.push_back(std::move(row));
   }
@@ -534,20 +639,12 @@ void BuildQuickBriefing() {
   if (g_picker < g_listed.size()) {
     const DriverPlan& d = plan.drivers[g_listed[g_picker]];
     rows.push_back(Flavor(About(g_listed[g_picker])));
-    rows.push_back(Line(Kind::kText, d.target     ? "Finish ahead of " + d.label + " to beat them"
-                                     : d.friendly ? d.label + " is your friend today, so not a rival"
-                                     : plan.Targets() >= kMaxTargets
-                                         ? "Drop a rival to pick " + d.label + " instead"
-                                         : "Not a rival: drives as usual"));
+    rows.push_back(d.target ? TargetRow(plan)
+                            : Line(Kind::kText, std::format("Press right to make {} your target",
+                                                            d.label)));
   }
-  rows.push_back(Line(Kind::kText,
-                      std::format("{} of {} rivals.  For fun: no credits, and nothing is kept.",
-                                  plan.Targets(), kMaxTargets),
-                      kGold));
-  rows.push_back(Line(Kind::kHint,
-                      "D-pad up/down: driver    right: pick or drop    left: close, back to the "
-                      "menu    A: start the race",
-                      kDim));
+  rows.push_back(Line(Kind::kText, "One target. For fun: no credits, and nothing is kept.", kGold));
+  rows.push_back(PickerHint());
   g_briefing = std::move(card);
 }
 
@@ -568,17 +665,11 @@ void BuildBriefing() {
                                                  g_season.races + 1, Credits(plan.prize)),
                                kDim, {}, true});
   if (!g_picker_open) {
-    card.h = 0.2f;
+    card.h = 0.24f;
     rows.push_back(Flavor(g_briefing_line));
-    std::string targets;
-    for (const DriverPlan& d : plan.drivers) {
-      if (d.target) {
-        targets += std::format("{}{} {}", targets.empty() ? "" : ",  ", d.label, Credits(d.bounty));
-      }
-    }
-    rows.push_back(Line(Kind::kText, "Beat: " + (targets.empty() ? "no targets picked" : targets),
-                        kWhite, {"1f3af"}));
-    rows.push_back(Line(Kind::kHint, "D-pad right: open the briefing and pick targets", kDim));
+    rows.push_back(TargetRow(plan));
+    rows.push_back(EstimateRow(plan));
+    rows.push_back(Line(Kind::kHint, "D-pad right: open the briefing and pick your target", kDim));
     g_briefing = std::move(card);
     return;
   }
@@ -591,28 +682,29 @@ void BuildBriefing() {
   rows.push_back(Flavor(g_grid_line));
   rows.push_back(Line(
       Kind::kText,
-      std::format("You start P{} of {}{}. You are expected to finish {}.", plan.player_grid,
+      std::format("You start P{} of {}{}.", plan.player_grid,
                   plan.cars,
                   g_season.races > 0 ? std::format(" ({} in the championship with {} points)",
                                                    Ordinal(plan.player_standing), plan.player_points)
-                                     : std::string(),
-                  Ordinal(plan.player_expected))));
+                                     : std::string())));
+  rows.push_back(Flavor(g_odds_line));
+  rows.push_back(EstimateRow(plan));
+  rows.push_back(Line(Kind::kText, EstimateSource(plan), kDim));
+  AddBonds(rows, plan);
   rows.push_back(Gap());
 
   rows.push_back({Kind::kHeader, {{0.0f, "GRID", kDim}, {0.08f, "DRIVER", kDim},
-                                  {0.41f, "POINTS", kDim, {}, true}, {0.50f, "RATING", kDim, {}, true},
-                                  {0.60f, "EXPECTED", kDim, {}, true}, {0.69f, "FORM", kDim, {}, true},
-                                  {0.77f, "SKILL", kDim, {}, true}, {0.86f, "TORQUE", kDim, {}, true},
-                                  {1.0f, "BOUNTY", kDim, {}, true}}});
+                                  {0.48f, "EXPECTED", kDim, {}, true}, {0.56f, "POINTS", kDim, {}, true},
+                                  {0.66f, "FORM", kDim, {}, true}, {0.75f, "SKILL", kDim, {}, true},
+                                  {0.85f, "TORQUE", kDim, {}, true}, {1.0f, "BOUNTY", kDim, {}, true}}});
   bool you = false;
   const auto player_row = [&] {
     you = true;
     rows.push_back({Kind::kTable, {{0.0f, std::format("P{}", plan.player_grid), kBlue},
                                    {0.08f, "YOU", kBlue},
-                                   {0.41f, std::to_string(plan.player_points), kBlue, {}, true},
-                                   {0.50f, std::format("{:.0f}", plan.player_rating), kBlue, {}, true},
-                                   {0.60f, Ordinal(plan.player_expected), kBlue, {}, true},
-                                   {0.69f, FormText(g_season.player.form), kBlue, {}, true},
+                                   {0.48f, Ordinal(plan.player_expected), kBlue, {}, true},
+                                   {0.56f, std::to_string(plan.player_points), kBlue, {}, true},
+                                   {0.66f, FormText(g_season.player.form), kBlue, {}, true},
                                    {1.0f, std::format("win {}", Credits(plan.win_bonus)), kBlue, {}, true}}});
   };
   for (size_t i = 0; i < g_listed.size(); ++i) {
@@ -620,18 +712,18 @@ void BuildBriefing() {
     if (!you && d.grid > plan.player_grid) {
       player_row();
     }
-    const uint32_t color = d.target ? kWhite : 0xC8CCD4;
+    const uint32_t color = Bonded(d).color(d.target ? kWhite : 0xC8CCD4);
     const auto share = [&](float factor) { return factor > 1.0005f ? kRed : factor < 0.9995f ? kGreen : kDim; };
     CardRow row{Kind::kTable,
                 {{0.0f, std::format("P{}", d.grid), color},
-                 {0.08f, d.label, color, Icons(d)},
-                 {0.41f, std::to_string(d.points), color, {}, true},
-                 {0.50f, std::format("{:.0f}", d.rating), color, {}, true},
-                 {0.60f, Ordinal(d.expected), color, {}, true},
-                 {0.69f, FormText(d.form), color, {}, true},
-                 {0.77f, Percent(d.skill - 1), share(d.skill), {}, true},
-                 {0.86f, Percent(d.torque - 1), share(d.torque), {}, true},
+                 {0.08f, d.label, color},
+                 {0.48f, Ordinal(d.expected), color, {}, true},
+                 {0.56f, std::to_string(d.points), color, {}, true},
+                 {0.66f, FormText(d.form), color, {}, true},
+                 {0.75f, Percent(d.skill - 1), share(d.skill), {}, true},
+                 {0.85f, Percent(d.torque - 1), share(d.torque), {}, true},
                  {1.0f, Credits(d.bounty), d.target ? kGold : kDim, {}, true}}};
+    AddTags(row, d);
     row.selected = i == g_picker;
     rows.push_back(std::move(row));
   }
@@ -644,9 +736,17 @@ void BuildBriefing() {
     const DriverPlan& d = plan.drivers[g_listed[g_picker]];
     rows.push_back(Flavor(About(g_listed[g_picker])));
     rows.push_back(Line(Kind::kText,
-                        std::format("Beat {}: {} ({:.1f}x the base bounty of {}{})", d.label,
-                                    Credits(d.bounty), d.bounty_times, Credits(plan.base_bounty),
-                                    d.heat ? std::format(", grudge {}", d.heat) : std::string())));
+                        std::format("{} {}: {} = base {} x{:.2g} for how strong they are{}{}",
+                                    d.target ? "Your target: beat" : "Press right to target",
+                                    d.label, Credits(d.bounty), Credits(plan.base_bounty),
+                                    d.bounty_strength,
+                                    d.heat ? std::format(" x{:.2f} for grudge {}", d.bounty_grudge,
+                                                         d.heat)
+                                           : std::string(),
+                                    d.rival      ? std::format(" x{:.2g} rival bonus", d.bounty_bond)
+                                    : d.friendly ? std::format(" x{:.2g} as your friend", d.bounty_bond)
+                                                 : std::string()),
+                        d.target ? kGold : kWhite));
     std::string effects = Receipt(d, plan.field_level);
     if (d.garage_gap > 0) {
       effects += std::format(".  Garage +{} (you +{}): {} torque{}", d.garage, plan.player_garage,
@@ -658,18 +758,33 @@ void BuildBriefing() {
                                                    GrudgeEffect(d.heat, g_tuning))));
     }
   }
-  const int sweep = plan.SweepBonus(g_tuning);
   rows.push_back(Line(Kind::kText,
-                      std::format("{} of {} targets{}.  Win bonus {}.", plan.Targets(), kMaxTargets,
-                                  sweep ? std::format("; beat them all for {} more", Credits(sweep))
-                                        : std::string(),
+                      std::format("One target. Winning the race pays another {}, whoever your target is.",
                                   Credits(plan.win_bonus)),
                       kGold));
-  rows.push_back(Line(Kind::kHint,
-                      "D-pad up/down: driver    right: pick or drop    left: close, back to the "
-                      "menu    A: start the race",
-                      kDim));
+  rows.push_back(PickerHint());
   g_briefing = std::move(card);
+}
+
+// How it went with the target.
+CardRow TargetResult(const BountyResult& bounty, std::string pays) {
+  const Bonded bond(bounty);
+  CardRow row{Kind::kTable,
+              {{0.0f, bounty.label, bond.color(kWhite)},
+               TargetTag(0.26f),
+               {0.40f, std::format("finished {}", Ordinal(bounty.place)), kWhite},
+               {0.80f, std::move(pays), bounty.hit ? kGold : kDim, {}, true}}};
+  if (bond) {
+    row.cells.push_back(bond.Tag(0.16f));
+  }
+  return row;
+}
+
+std::string_view HitSituation(const BountyResult& bounty) {
+  return !bounty.hit       ? "bounty.none"
+         : bounty.rival    ? "bounty.rival"
+         : bounty.friendly ? "bounty.friend"
+                           : "bounty.hit";
 }
 
 void BuildQuickResults() {
@@ -677,29 +792,26 @@ void BuildQuickResults() {
   Card card{0.29f, 0.215f, 0.69f, 0.76f};
   auto& rows = card.rows;
   rows.push_back(Line(Kind::kTitle, "QUICK RACE RESULT"));
-  rows.back().cells.push_back({1.0f, std::format("{} OF {}", Ordinal(out.place), out.cars), kDim,
-                               {}, true});
-  const auto hits = std::ranges::count_if(out.bounties, &BountyResult::hit);
-  rows.push_back(Flavor(Say(out.bounties.empty() ? (out.place == 1 ? "result.win" : "start.even")
-                            : hits == 0          ? "quick.none"
-                            : size_t(hits) == out.bounties.size() ? "quick.sweep"
-                                                                  : "quick.some")));
-  if (!out.bounties.empty()) {
-    rows.push_back(Line(Kind::kText,
-                        std::format("{} of {} rivals beaten", hits, out.bounties.size())));
-  }
+  rows.back().cells.push_back({1.0f, std::format("{} OF {}   ESTIMATED {}", Ordinal(out.place),
+                                                 out.cars, Ordinal(out.expected)),
+                               kDim, {}, true});
+  rows.push_back(Flavor(Say(out.bounties.empty()       ? (out.place == 1 ? "result.win" : "start.even")
+                            : out.bounties.front().hit ? "quick.hit"
+                                                       : "quick.none",
+                            out.bounties.empty() ? std::string() : out.bounties.front().label)));
   for (const BountyResult& bounty : out.bounties) {
-    rows.push_back({Kind::kTable,
-                    {{0.0f, bounty.label, bounty.hit ? kGreen : kRed,
-                      {bounty.hit ? "2705" : "1f6ab"}},
-                     {0.30f, std::format("finished {}", Ordinal(bounty.place)), kWhite},
-                     {0.60f, bounty.hit ? "beaten" : "missed", bounty.hit ? kGreen : kRed, {}, true}}});
+    rows.push_back(TargetResult(bounty, bounty.hit ? "beaten" : "missed"));
   }
   for (size_t i = 0; i < g_order.size(); ++i) {
-    if (const DriverPlan* d = g_plan.Find(g_order[i].name); d && d->friendly) {
-      rows.push_back({Kind::kTable, {{0.0f, d->label, kGreen, {"1f91d"}},
-                                     {0.30f, std::format("finished {}", Ordinal(int(i) + 1)), kWhite},
-                                     {0.60f, "friend", kGreen, {}, true}}});
+    if (const DriverPlan* d = g_plan.Find(g_order[i].name);
+        d && !d->target && (d->rival || d->friendly)) {
+      const Bonded bond(*d);
+      rows.push_back({Kind::kTable,
+                      {{0.0f, d->label, bond.color(kWhite)},
+                       bond.Tag(0.16f),
+                       {0.40f, std::format("finished {}, {} you", Ordinal(int(i) + 1),
+                                           int(i) + 1 < out.place ? "ahead of" : "behind"),
+                        kWhite}}});
     }
   }
   rows.push_back(Line(Kind::kText, "A Quick Race: no credits, and nothing is kept", kDim));
@@ -719,7 +831,7 @@ void BuildResults() {
   Card card{0.29f, 0.215f, 0.69f, 0.76f};  // under the place the menu shows
   auto& rows = card.rows;
   rows.push_back(Line(Kind::kTitle, "SEASON RESULT"));
-  rows.back().cells.push_back({1.0f, std::format("{} OF {}   EXPECTED {}", Ordinal(out.place),
+  rows.back().cells.push_back({1.0f, std::format("{} OF {}   ESTIMATED {}", Ordinal(out.place),
                                                  out.cars, Ordinal(out.expected)),
                                kDim, {}, true});
   const int better = out.expected - out.place;
@@ -735,27 +847,20 @@ void BuildResults() {
                                       ? std::string()
                                       : std::format(" (from {})", Ordinal(out.standing_before)))));
   if (!out.bounties.empty()) {
-    const auto hits = std::ranges::count_if(out.bounties, &BountyResult::hit);
+    const BountyResult& bounty = out.bounties.front();
     rows.push_back(Gap());
-    rows.push_back(Flavor(Say(hits == 0                              ? "bounty.none"
-                              : size_t(hits) == out.bounties.size() ? "bounty.sweep"
-                                                                     : "bounty.some")));
-    for (const BountyResult& bounty : out.bounties) {
-      rows.push_back({Kind::kTable,
-                      {{0.0f, bounty.label, bounty.hit ? kGreen : kRed,
-                        {bounty.hit ? "2705" : "1f6ab"}},
-                       {0.30f, std::format("finished {}", Ordinal(bounty.place)), kWhite},
-                       {0.60f, bounty.hit ? Credits(bounty.credits) : "no purse",
-                        bounty.hit ? kGold : kDim, {}, true}}});
-    }
-    if (out.sweep) {
-      rows.push_back({Kind::kTable, {{0.0f, "Every target beaten", kWhite, {"1f3af"}},
-                                     {0.60f, Credits(out.sweep), kGold, {}, true}}});
+    rows.push_back(Flavor(Say(HitSituation(bounty), bounty.label)));
+    rows.push_back(TargetResult(bounty, bounty.hit ? Credits(bounty.credits) : "no purse"));
+    if (bounty.hit && bounty.bond_times != 1.0f) {
+      rows.push_back(Line(Kind::kText,
+                          std::format("{}: bounty x{:.2g}", bounty.rival ? "Rival bonus" : "A friend",
+                                      bounty.bond_times),
+                          Bonded(bounty).color(kWhite)));
     }
   }
   if (out.win_bonus) {
-    rows.push_back({Kind::kTable, {{0.0f, "Win bonus", kWhite, {"1f3c6"}},
-                                   {0.60f, Credits(out.win_bonus), kGold, {}, true}}});
+    rows.push_back({Kind::kTable, {{0.0f, "Win bonus", kWhite},
+                                   {0.80f, Credits(out.win_bonus), kGold, {}, true}}});
   }
   rows.push_back(Line(Kind::kText,
                       out.credits ? std::format("{} goes on top of the race winnings when you "
@@ -803,7 +908,7 @@ float FadeAlpha(double age, double seconds) {
   return float(std::clamp(std::min(age / 0.25, (seconds - age) / 0.6), 0.0, 1.0));
 }
 
-// A restart keeps the targets picked, and a Quick Race's friend. (A Quick Race draws its drivers
+// A restart keeps the target picked, and a Quick Race's rivals and friend. (A Quick Race draws its drivers
 // anew, so the same ones mean a restart.)
 void KeepPicks(RacePlan& plan) {
   if ((plan.quick || (g_phase != Phase::kNone && g_phase != Phase::kPaid)) &&
@@ -811,19 +916,50 @@ void KeepPicks(RacePlan& plan) {
       std::ranges::equal(plan.drivers, g_plan.drivers, {}, &DriverPlan::name, &DriverPlan::name)) {
     for (size_t i = 0; i < plan.drivers.size(); ++i) {
       plan.drivers[i].target = g_plan.drivers[i].target;
-      plan.drivers[i].friendly = g_plan.drivers[i].friendly;
+      if (plan.quick) {
+        plan.drivers[i].rival = g_plan.drivers[i].rival;
+        plan.drivers[i].friendly = g_plan.drivers[i].friendly;
+      }
     }
   }
+}
+
+// A driver of the field, with what their memory says of the player.
+FieldEntry Entry(const Paddock& past, const std::string& name) {
+  FieldEntry entry{name, LabelOf(name), IdOf(name)};
+  if (const auto* record = past.Find(name)) {
+    entry.rival = past.Rival(*record);
+    entry.friendly = past.Friend(*record);
+    entry.beaten = record->player_ahead;
+    entry.lost = record->player_behind;
+  }
+  return entry;
+}
+
+PastRaces RacesIn(const Paddock& past) {
+  PastRaces out;
+  int ahead = 0, behind = 0;
+  for (const auto& [name, record] : past.drivers) {
+    ahead += record.player_ahead;
+    behind += record.player_behind;
+  }
+  if (ahead + behind > 0) {
+    out.races = past.races;
+    out.behind = double(behind) / double(ahead + behind);
+  }
+  return out;
 }
 
 // The next race's plan, from the grid.
 void MakePlan(const std::vector<int>& ids) {
   g_tuning = Tuning();
+  const Paddock past = aireactions::PastMemory();
   std::vector<FieldEntry> field;
   for (const int id : ids) {
     if (const DriverAlias* alias = AliasOf(id)) {
       const std::string name(alias->original);
-      field.push_back({name, LabelOf(name), id});
+      field.push_back(Entry(past, name));
+      field.back().id = id;
     }
   }
   const auto race = std::ranges::find(kRaces, g_next_race, &RaceRow::id);
@@ -837,12 +973,12 @@ void MakePlan(const std::vector<int>& ids) {
     prize = std::max(500, int(std::lround(double(prize) * laps / table_laps / 100.0)) * 100);
   }
   RacePlan plan = g_season.Plan(field, g_tuning, known ? race->event : g_next_event, g_next_race,
-                                laps, prize);
+                                laps, prize, RacesIn(past));
   KeepPicks(plan);
   g_plan = std::move(plan);
 }
 
-// A fresh briefing: its words, its list in start order, the picker on a target.
+// A fresh briefing: its words, its list in start order, the picker on the target.
 void ListDrivers() {
   Lines().NewRace();
   g_about.clear();
@@ -855,15 +991,20 @@ void ListDrivers() {
     g_listed[i] = i;
   }
   std::ranges::sort(g_listed, {}, [](size_t i) { return g_plan.drivers[i].grid; });
+  g_odds_line = Odds(g_plan);
   g_picker_open = true;
   g_picker = 0;
   for (size_t i = 0; i < g_listed.size(); ++i) {
-    const DriverPlan& d = g_plan.drivers[g_listed[i]];
-    if (d.target && (!g_plan.drivers[g_listed[g_picker]].target ||
-                     d.bounty > g_plan.drivers[g_listed[g_picker]].bounty)) {
+    if (g_plan.drivers[g_listed[i]].target) {
       g_picker = i;
     }
   }
+}
+
+void LogEstimate() {
+  REXLOG_INFO("AI career: estimated finish {} (likely {} to {}) of {}, from {} past races",
+              Ordinal(g_plan.estimate.place), Ordinal(g_plan.estimate.low),
+              Ordinal(g_plan.estimate.high), g_plan.cars, g_plan.estimate.races);
 }
 
 void LogPlan(bool by_name, bool same_order, const std::string& list) {
@@ -874,10 +1015,13 @@ void LogPlan(bool by_name, bool same_order, const std::string& list) {
               Ordinal(g_plan.player_expected), same_order ? " (the game's order):" : ":", list);
   for (const DriverPlan& d : g_plan.drivers) {
     REXLOG_INFO("AI career:   {} (#{}): rating {:.0f}, expected {}, grudge {}, garage +{}; {}; "
-                "torque x{:.2f}; bounty {} CR{}",
+                "torque x{:.2f}; bounty {} CR (x{:.2f} x{:.2f} x{:.2f}){}{}",
                 d.label, d.id, d.rating, Ordinal(d.expected), d.heat, d.garage,
-                Receipt(d, g_plan.field_level), d.torque, d.bounty, d.target ? " (target)" : "");
+                Receipt(d, g_plan.field_level), d.torque, d.bounty,
+                d.bounty_strength, d.bounty_grudge, d.bounty_bond,
+                d.rival ? " (rival)" : d.friendly ? " (friend)" : "", d.target ? " (target)" : "");
   }
+  LogEstimate();
 }
 
 }  // namespace
@@ -1133,6 +1277,7 @@ void AssignGrid(uint8_t* base, uint32_t begin, uint32_t end, bool quick) {
 bool QuickWaits() { return g_quick_waits.load(std::memory_order_relaxed); }
 
 void QuickField(const std::vector<std::pair<std::string, int>>& grid) {
+  const Paddock past = aireactions::PastMemory();
   const std::lock_guard lock(g_mutex);
   g_quick_waits.store(false);
   std::vector<FieldEntry> field;
@@ -1142,7 +1287,7 @@ void QuickField(const std::vector<std::pair<std::string, int>>& grid) {
     if (name.empty()) {
       player = place;
     } else if (places.emplace(name, place).second) {
-      field.push_back({name, LabelOf(name), IdOf(name)});
+      field.push_back(Entry(past, name));
     }
   }
   if (field.empty()) {
@@ -1154,22 +1299,24 @@ void QuickField(const std::vector<std::pair<std::string, int>>& grid) {
   KeepPicks(plan);
   g_plan = std::move(plan);
   g_plan.cars = int(grid.size());
+  // No part of the season, but its past races tell how it may go.
+  Load();
+  g_plan.estimate = (g_season.readable() ? g_season : Season{}).Estimate(field, RacesIn(past));
+  g_plan.player_expected = g_plan.estimate.place;
   g_plan.player_grid = player;
   std::string roles;
   for (DriverPlan& d : g_plan.drivers) {
     d.grid = places[d.name];
-    if (d.target || d.friendly) {
-      roles += std::format(" {} P{} ({})", d.label, d.grid, d.target ? "rival" : "friend");
+    if (d.rival || d.friendly) {
+      roles += std::format(" {} P{} ({}{})", d.label, d.grid, d.rival ? "rival" : "friend",
+                           d.target ? ", target" : "");
     }
   }
   REXLOG_INFO("AI career: a Quick Race, {} laps, {} cars, you P{}:{}", g_plan.laps, g_plan.cars,
               player, roles);
   ListDrivers();
+  LogEstimate();
   g_briefing_line = Say("quick.briefing");
-  const auto ally = std::ranges::find(g_plan.drivers, true, &DriverPlan::friendly);
-  if (ally != g_plan.drivers.end()) {
-    g_grid_line = Say("quick.friend", ally->label);
-  }
   BuildBriefing();
   g_phase = Phase::kGrid;
   g_active.store(true);
@@ -1261,14 +1408,9 @@ void PadRead(uint8_t* base, uint32_t state, uint32_t result, bool menus) {
   }
   if (pressed & kRight) {
     const DriverPlan& d = g_plan.drivers[g_listed[g_picker]];
-    const bool changed = g_plan.ToggleTarget(g_listed[g_picker]);
-    REXLOG_INFO("AI career: {} {} ({} targets)", d.label,
-                !changed   ? "not picked: three targets already, or a friend"
-                : d.target ? "picked"
-                           : "dropped",
-                g_plan.Targets());
-    if (g_plan.quick && changed) {
-      g_about.erase(g_listed[g_picker]);  // a Quick Race's words go by the role
+    if (g_plan.PickTarget(g_listed[g_picker])) {
+      REXLOG_INFO("AI career: {} is the target{}", d.label,
+                  d.rival ? " (a rival)" : d.friendly ? " (a friend)" : "");
     }
   }
   if (pressed & kLeft) {
@@ -1333,22 +1475,16 @@ void SetOff(double wall_seconds) {
     return;
   }
   g_phase = Phase::kRacing;
-  Card card{0.19f, 0.115f, 0.36f, 0.175f};  // beside the reputation, over the feed
-  std::string targets;
-  const DriverPlan* ally = nullptr;
-  for (const DriverPlan& d : g_plan.drivers) {
-    if (d.target) {
-      targets += (targets.empty() ? "" : ", ") + d.label;
-    }
-    ally = d.friendly ? &d : ally;
-  }
+  Card card{0.19f, 0.115f, 0.36f, 0.2f};  // beside the reputation, over the feed
   if (g_plan.quick) {
     card.rows.push_back(Flavor(Say("start.even")));
-    if (!targets.empty()) {
-      card.rows.push_back(Line(Kind::kText, "Beat " + targets, kWhite, {"1f3af"}));
+    card.rows.push_back(TargetRow(g_plan));
+    card.rows.push_back(EstimateRow(g_plan));
+    if (const std::string rivals = NamesOf(g_plan, &DriverPlan::rival); !rivals.empty()) {
+      card.rows.push_back(Line(Kind::kText, "Rivals: " + rivals, kRed, {"1f5e1"}));
     }
-    if (ally) {
-      card.rows.push_back(Line(Kind::kText, "Friend: " + ally->label, kGreen, {"1f91d"}));
+    if (const std::string ally = NamesOf(g_plan, &DriverPlan::friendly); !ally.empty()) {
+      card.rows.push_back(Line(Kind::kText, "Friend: " + ally, kGreen, {"1f91d"}));
     }
     g_banner = std::move(card);
     g_banner_at = wall_seconds;
@@ -1361,9 +1497,8 @@ void SetOff(double wall_seconds) {
                            std::format("Momentum {} {:+d}: {}", MomentumLabel(g_plan.momentum),
                                        g_plan.momentum, MomentumEffect(g_plan.momentum, g_tuning))));
   card.rows.push_back(Line(Kind::kText, FieldText(g_plan)));
-  if (!targets.empty()) {
-    card.rows.push_back(Line(Kind::kText, "Beat " + targets, kWhite, {"1f3af"}));
-  }
+  card.rows.push_back(TargetRow(g_plan));
+  card.rows.push_back(EstimateRow(g_plan));
   g_banner = std::move(card);
   g_banner_at = wall_seconds;
 }
@@ -1448,15 +1583,18 @@ uint32_t Payout(uint32_t amount, double wall_seconds) {
   REXLOG_INFO("AI career: race booked: {} CR winnings + {} CR bounties = {} CR", amount,
               g_outcome.credits, total);
   Card card{0.225f, 0.845f, 0.53f, 0.14f};
-  const auto hits = std::ranges::count_if(g_outcome.bounties, &BountyResult::hit);
   if (g_outcome.credits > 0) {
-    card.rows.push_back(Flavor(Say(hits == 0 ? "result.win"
-                                   : size_t(hits) == g_outcome.bounties.size() ? "bounty.sweep"
-                                                                               : "bounty.some")));
+    const bool hit = !g_outcome.bounties.empty() && g_outcome.bounties.front().hit;
+    card.rows.push_back(Flavor(hit ? Say(HitSituation(g_outcome.bounties.front()),
+                                         g_outcome.bounties.front().label)
+                                   : Say("result.win")));
     card.rows.push_back(Line(Kind::kText,
-                             std::format("Bounties paid: {} on top of the race winnings",
+                             std::format("{} paid: {} on top of the race winnings",
+                                         hit && g_outcome.win_bonus ? "Bounty and win bonus"
+                                         : hit                      ? "Bounty"
+                                                                    : "Win bonus",
                                          Credits(g_outcome.credits)),
-                             kGold, {"1f4b8"}));
+                             kGold));
   } else {
     card.rows.push_back(Flavor(Say(g_outcome.standing_after == 1 ? "standings.lead"
                                                                  : "standings.chase")));
@@ -1490,7 +1628,9 @@ void TellBonds(std::vector<BondNotice> notices, double wall_seconds) {
       case BondKind::kNewFriend:
         title = std::format("NEW {}: {}", rival ? "RIVAL" : "FRIEND", name);
         line.text = std::format("{}: \"{}\"", name, line.text);
-        effect = rival ? RivalEffect() : FriendEffect(notice.bond.name);
+        effect = std::format("As your target: bounty x{:.2g}. {}",
+                             rival ? g_tuning.bounty_rival : g_tuning.bounty_friend,
+                             rival ? RivalEffect() : FriendEffect(notice.bond.name));
         if (!notice.bond.replaced.empty()) {
           effect += std::format(". {} is no longer your rival", LabelOf(notice.bond.replaced));
         }
@@ -1509,9 +1649,9 @@ void TellBonds(std::vector<BondNotice> notices, double wall_seconds) {
     }
     REXLOG_INFO("AI career: {}: {} / {}", title, line.text, effect);
     rows.push_back(Line(Kind::kTable, title, color,
-                        {notice.bond.kind == BondKind::kNewRival    ? "1f5e1"
-                         : notice.bond.kind == BondKind::kNewFriend ? "1f91d"
-                                                                    : "1f44b"}));
+                        notice.bond.kind == BondKind::kNewRival    ? std::vector<std::string>{"1f5e1"}
+                        : notice.bond.kind == BondKind::kNewFriend ? std::vector<std::string>{"1f91d"}
+                                                                   : std::vector<std::string>{}));
     rows.push_back(Flavor(line));
     rows.push_back(Line(Kind::kText, effect));
   }
@@ -1608,6 +1748,7 @@ void DrawSection() {
               g_season.since_upgrade);
 
   ImGui::SeparatorText("Standings");
+  const Paddock past = aireactions::PastMemory();
   constexpr ImGuiTableFlags kFlags =
       ImGuiTableFlags_Borders | ImGuiTableFlags_RowBg | ImGuiTableFlags_SizingFixedFit;
   if (ImGui::BeginTable("career_standings", 11, kFlags)) {
@@ -1624,7 +1765,14 @@ void DrawSection() {
         ImGui::TextUnformatted(text.c_str());
       };
       cell(std::to_string(++place));
-      cell(row.driver ? LabelOf(row.name) : "YOU");
+      const aireactions::DriverRecord* const record = row.driver ? past.Find(row.name) : nullptr;
+      const bool rival = record && past.Rival(*record), ally = record && past.Friend(*record);
+      ImGui::TableNextColumn();
+      ImGui::TextColored(rival  ? ImVec4(1.0f, 0.48f, 0.4f, 1.0f)
+                         : ally ? ImVec4(0.48f, 0.86f, 0.55f, 1.0f)
+                                : ImGui::GetStyleColorVec4(ImGuiCol_Text),
+                         "%s%s", row.driver ? LabelOf(row.name).c_str() : "YOU",
+                         rival ? " (rival)" : ally ? " (friend)" : "");
       cell(std::to_string(row.racer->points));
       cell(std::to_string(row.racer->wins));
       cell(std::to_string(row.racer->podiums));
@@ -1646,7 +1794,7 @@ void DrawSection() {
                             race->finish[i].empty() ? "YOU" : LabelOf(race->finish[i]));
       }
       for (const auto& target : race->targets) {
-        list += std::format("{} {} {}", &target == race->targets.data() ? ".  Targets:" : ",",
+        list += std::format("{} {} {}", &target == race->targets.data() ? ".  Target:" : ",",
                             LabelOf(target.name), target.hit ? Credits(target.credits) : "missed");
       }
       ImGui::BulletText("Event %d, race %d: %s", race->event, race->race, list.c_str());

@@ -94,12 +94,12 @@ void DrawSideBar(ImDrawList* draw, ImVec2 center, float radius, float angle, flo
   draw->PathStroke(bar, ImDrawFlags_None, 5.0f * scale);
 }
 
-// The race's marks on a car: a green ring round a friend, a white one round a rival, a reticle
-// round a target, an orange dot per grudge level above it, and "+n" for a car n upgrade steps ahead.
+// The race's marks on a car: a green ring round a friend, a red one round a rival, a gold reticle
+// round the target, an orange dot per grudge level above it, and "+n" for a car n upgrade steps ahead.
 void DrawCareerMarks(ImDrawList* draw, ImVec2 at, const Blip& car, float alpha, float scale) {
   if (car.target) {
-    const float ring = 15.0f * scale;
-    const ImU32 color = Rgba(255, 70, 50, alpha);
+    const float ring = (car.friendly || car.rival ? 19.0f : 15.0f) * scale;
+    const ImU32 color = Rgba(250, 200, 30, alpha);
     draw->AddCircle(at, ring, color, 24, 2.0f * scale);
     for (const auto& [dx, dy] : {std::pair{1.0f, 0.0f}, {-1.0f, 0.0f}, {0.0f, 1.0f}, {0.0f, -1.0f}}) {
       draw->AddLine({at.x + dx * ring * 0.75f, at.y + dy * ring * 0.75f},
@@ -109,8 +109,8 @@ void DrawCareerMarks(ImDrawList* draw, ImVec2 at, const Blip& car, float alpha, 
   if (car.friendly) {
     draw->AddCircle(at, 15.0f * scale, Rgba(60, 200, 95, alpha), 24, 3.0f * scale);
   }
-  if (car.rival && !car.target) {
-    draw->AddCircle(at, 15.0f * scale, Rgba(255, 255, 255, alpha), 24, 2.0f * scale);
+  if (car.rival) {
+    draw->AddCircle(at, 15.0f * scale, Rgba(255, 70, 50, alpha), 24, 3.0f * scale);
   }
   for (int i = 0; i < car.heat; ++i) {
     const float x = at.x + (float(i) - float(car.heat - 1) * 0.5f) * 7.0f * scale;
@@ -128,7 +128,7 @@ void DrawName(ImDrawList* draw, ImVec2 at, const Blip& car, float alpha, float s
   ImFont* const font = ImGui::GetFont();
   const float px = 18.0f * scale;
   const float width = font->CalcTextSizeA(px, 1e9f, 0.0f, car.name.c_str()).x;
-  const float off = (car.target ? 22.0f : 18.0f) * scale;
+  const float off = (car.target ? 26.0f : 18.0f) * scale;
   const float x = car.x < 0 ? at.x - off - width : at.x + off;
   float y = at.y - px * 0.5f;
   // Down or up, whichever is nearer, past the names already there.
@@ -146,7 +146,9 @@ void DrawName(ImDrawList* draw, ImVec2 at, const Blip& car, float alpha, float s
   draw->AddRectFilled({x - 3 * scale, y - 1 * scale}, {x + width + 3 * scale, y + px + 1 * scale},
                       Rgba(10, 12, 16, alpha * 0.75f), 3.0f * scale);
   draw->AddText(font, px, {x, y},
-                car.friendly ? Rgba(120, 235, 150, alpha) : Rgba(255, 255, 255, alpha),
+                car.friendly ? Rgba(120, 235, 150, alpha)
+                : car.rival  ? Rgba(255, 140, 120, alpha)
+                             : Rgba(255, 255, 255, alpha),
                 car.name.c_str());
 }
 

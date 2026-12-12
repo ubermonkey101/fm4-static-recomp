@@ -56,17 +56,24 @@ Everything the AI drivers do because of the player, as one mod: one switch on th
   - **Points and ratings:** 25-18-15-12-10-8-6-4-2-1, and a rating from 1500 that gives each
     driver's expected place.
   - **Grid by standing** (`--fm4_ai_career_grid`): the championship upside down, the player included.
-  - **Bounties:** pick up to 3 drivers to beat (three are suggested). On the briefing the D-pad moves:
-    up/down picks a driver, right takes or drops it, left folds the card so the menu moves again;
-    A starts the race. Harder rivals and grudges pay more, a full sweep 50 % more, a win 10 % of
-    first prize; the credits are real and are added when the race is booked (CONTINUE).
+  - **One target:** pick one driver to beat for a bounty (one is suggested). On the briefing the D-pad
+    moves: up/down goes through the drivers, right makes one the target, left folds the card so the
+    menu moves again; A starts the race. Stronger drivers and grudges pay more, a rival x1.5, a friend
+    x0.5 (they help the player), a win 10 % of first prize on top; the credits are real and are added
+    when the race is booked (CONTINUE).
+  - **Estimated finish:** the likeliest place and a range, from where the player finished in past career
+    races (the latest count most, and the drivers' memory covers those from before the season), how
+    often they beat each of these drivers, and the ratings. With few races the card says so. Momentum
+    and bounties go by the same place.
+  - On the cards an emoji means one thing: a dagger a rival, a handshake a friend, each with a RIVAL or
+    FRIEND tag and a red or green row. The target is gold. The race and the radar use the same colours.
   - **Grudges** (0 to 3 flames): beaten closely or hit, a driver comes back harder; it cools off.
   - **A field that learns:** every race raises the field level; drivers the player beats study them.
   - **Momentum** (-3 to +3) and driver **form**: beat expectations and the field wakes up, do worse and
     it relaxes.
   - **Rival upgrades:** teams upgrade on their own, when the player does, and pull ahead when the
     player does not; a driver in a better car has a wrench.
-  - In the race, icons only: a reticle on a target, flames, a wrench, on the bubbles and the radar.
+  - In the race, icons only: a gold reticle on the target, flames, a wrench, on the bubbles and the radar.
   - The F3 **Career** section has the standings, the last races and every number as a slider
     (`--fm4_ai_season_*`); **AI difficulty** lists where each driver's skill and torque come from.
     All season skill changes together stop at x1.15 and torque at x2.5.
@@ -75,9 +82,10 @@ Everything the AI drivers do because of the player, as one mod: one switch on th
     start a new season.
 
 - **Quick Race briefing** (`--fm4_ai_quick_race`, on): the same card before a Quick Race. Three drivers
-  at random are the rivals (the usual rival driving, dagger and reticle; the D-pad swaps them) and one
-  more is the player's friend (moves over, compliments, handshake, a green ring on the radar). The
-  results card says who was beaten. No credits, and neither the season nor the drivers' memory changes.
+  at random are the player's rivals (the usual rival driving, dagger) and one more is their friend
+  (moves over, compliments, handshake); any one of the field is the target. The estimated finish comes
+  from the career's past races. The results card says how it went. No credits, and neither the season
+  nor the drivers' memory changes.
 
 ## Files
 
