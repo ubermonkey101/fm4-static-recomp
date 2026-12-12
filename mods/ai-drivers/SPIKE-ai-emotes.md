@@ -757,3 +757,21 @@ every 2 m with its speed, steers to a point 8-40 m ahead on it and holds a share
 braking for slower points up to 160 m ahead. It writes the left stick and triggers in the pad
 hooks. The test car never went over about 74 km/h (why was not looked into), so it finishes
 last, but it finishes: 3 laps of Positano in 6 minutes.
+
+## Career season in the game (2026-12-11)
+
+Found while building it (`src/ai_career.cpp`), on the copied test profile, muted:
+
+- **Scenes:** the race menu constructors' hooks give the scene; its vtable (Rev 1, seen at run time)
+  is **0x82043F3C** CPreRace and **0x82044444** CPostRace, in place by the next tick.
+- **Grid entries** at `Fm4GridSlotsAssigned` are not the CPlayers the name search finds later: their
+  name is still empty there, and +0xA8 is a float (105.0), not a pointer to the AIPlayers row.
+  The sort key is the draw's order, so key n = the n-th `UPDATE AIPlayers SET isUsed = 1` id, 0 = the
+  player. Checked on the STARTING GRID screen: all 8 names as written.
+- **Laps and first prize** come from a table made from gamedb (`ai_career_data.inc`): laps x track
+  length x WinningsScalar x 0.9387, to 50 CR (4,900 CR for race 2930, as the game shows).
+- **Order of a race:** SQL, grid hook (+2 s), cars (+1 s), pre-race menu (+7 s), set off, the last
+  lap's end, the post-race menu, and the payout when CONTINUE is pressed. RESTART runs the grid hook
+  again without a payout.
+- Captures through `Save-RaceCapture` have no overlay; use `tools/capture-window.ps1` with the
+  window restored.
