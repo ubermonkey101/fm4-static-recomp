@@ -41,6 +41,7 @@ struct SeasonTuning {
   // Bounties.
   float bounty_share = 0.10f;   // the base bounty, as a share of first prize
   float bounty_floor = 0.5f;    // of the base, at least
+  float bounty_most = 10.0f;    // times the base, before a grudge: one first prize
   float bounty_grudge = 0.25f;  // more per level of heat
   float bounty_sweep = 0.5f;    // on top, for beating every target
   float win_share = 0.10f;      // the win bonus, as a share of first prize

@@ -279,7 +279,9 @@ RacePlan Season::Plan(const std::vector<FieldEntry>& field, const SeasonTuning& 
     d.catch_up = std::pow(t.grudge_catch_up, float(d.heat));
 
     const double ahead = plan.player_expected - d.expected;  // places they should finish ahead
-    d.bounty_times = float(std::max(double(t.bounty_floor), std::exp2(ahead / 2.0)) *
+    // A 12-car field has gaps of 11 places: 45 times the base without the limit.
+    const double gap = std::min(std::exp2(ahead / 2.0), double(t.bounty_most));
+    d.bounty_times = float(std::max(double(t.bounty_floor), gap) *
                            (1.0 + double(t.bounty_grudge) * d.heat));
     d.bounty = RoundCredits(plan.base_bounty * double(d.bounty_times));
     plan.drivers.push_back(std::move(d));
