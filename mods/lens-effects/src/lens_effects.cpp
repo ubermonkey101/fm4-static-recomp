@@ -31,6 +31,16 @@ REXCVAR_DEFINE_DOUBLE(fm4_lens_streak_threshold, 85.0, "Forza Motorsport 4",
                       "Lens effects mod: how bright a pixel must be to streak, 50 to 100 %");
 REXCVAR_DEFINE_DOUBLE(fm4_lens_glow, 50.0, "Forza Motorsport 4",
                       "Lens effects mod: a soft glow around the bright pixels, 0 (off) to 200 %");
+REXCVAR_DEFINE_DOUBLE(fm4_lens_glow_size, 30.0, "Forza Motorsport 4",
+                      "Lens effects mod: how far the glow spreads, 0 to 100 %");
+REXCVAR_DEFINE_DOUBLE(fm4_lens_glow_falloff, 50.0, "Forza Motorsport 4",
+                      "Lens effects mod: how fast the glow fades, 0 (wide) to 100 % (tight)");
+REXCVAR_DEFINE_DOUBLE(fm4_lens_dirt, 50.0, "Forza Motorsport 4",
+                      "Lens effects mod: how strongly bright pixels light up dirt, 0 to 200 %");
+REXCVAR_DEFINE_DOUBLE(fm4_lens_dirt_amount, 100.0, "Forza Motorsport 4",
+                      "Lens effects mod: how much dirt is on the lens, 0 to 200 %");
+REXCVAR_DEFINE_DOUBLE(fm4_lens_dirt_size, 100.0, "Forza Motorsport 4",
+                      "Lens effects mod: how large the dust on the lens is, 50 to 200 %");
 REXCVAR_DEFINE_DOUBLE(fm4_lens_ghosts, 0.0, "Forza Motorsport 4",
                       "Lens effects mod: ghosts of the bright pixels mirrored through the centre, 0 "
                       "(off) to 100 %");
@@ -65,6 +75,11 @@ Options CurrentOptions() {
   options.streak_threshold_percent = REXCVAR_GET(fm4_lens_streak_threshold);
   options.ghosts_percent = REXCVAR_GET(fm4_lens_ghosts);
   options.glow_percent = REXCVAR_GET(fm4_lens_glow);
+  options.glow_size_percent = REXCVAR_GET(fm4_lens_glow_size);
+  options.glow_falloff_percent = REXCVAR_GET(fm4_lens_glow_falloff);
+  options.dirt_percent = REXCVAR_GET(fm4_lens_dirt);
+  options.dirt_amount_percent = REXCVAR_GET(fm4_lens_dirt_amount);
+  options.dirt_size_percent = REXCVAR_GET(fm4_lens_dirt_size);
   return options;
 }
 
@@ -94,6 +109,11 @@ void Apply() {
   rex::cvar::SetFlagByName("present_lens_streak_threshold", Number(values.streak_threshold));
   rex::cvar::SetFlagByName("present_lens_ghosts", Number(values.ghosts));
   rex::cvar::SetFlagByName("present_lens_glow", Number(values.glow));
+  rex::cvar::SetFlagByName("present_lens_glow_size", Number(values.glow_size));
+  rex::cvar::SetFlagByName("present_lens_glow_falloff", Number(values.glow_falloff));
+  rex::cvar::SetFlagByName("present_lens_dirt", Number(values.dirt));
+  rex::cvar::SetFlagByName("present_lens_dirt_amount", Number(values.dirt_amount));
+  rex::cvar::SetFlagByName("present_lens_dirt_size", Number(values.dirt_size));
   // The upscalers paste the mirrors back undistorted, like the HUD: off while distorting.
   if (!state.mirrors_saved) {
     state.mirrors = rex::cvar::GetFlagByName(kMirrors);
@@ -107,9 +127,12 @@ void Apply() {
   if (!state.logged) {
     state.logged = true;
     REXLOG_INFO("Lens effects: distortion {:.2f}, fringe {:.2f}, overscan up to {:.2f}, streaks "
-                "{:.2f} (length {:.2f}, threshold {:.2f}), glow {:.2f}, ghosts {:.2f}",
+                "{:.2f} (length {:.2f}, threshold {:.2f}), glow {:.2f} (size {:.2f}, falloff {:.2f}), "
+                "dirt {:.2f} (amount {:.2f}, size {:.2f}), ghosts {:.2f}",
                 values.distortion, values.fringe, values.overscan, values.streaks,
-                values.streak_length, values.streak_threshold, values.glow, values.ghosts);
+                values.streak_length, values.streak_threshold, values.glow, values.glow_size,
+                values.glow_falloff, values.dirt, values.dirt_amount, values.dirt_size,
+                values.ghosts);
   }
 }
 
@@ -136,15 +159,25 @@ void DrawDebugSection() {
       {"Streak length", "fm4_lens_streak_length", 10, 100, "%.0f %%"},
       {"Streak threshold", "fm4_lens_streak_threshold", 50, 100, "%.0f %%"},
       {"Glow", "fm4_lens_glow", 0, 200, "%.0f %%"},
+      {"Glow size", "fm4_lens_glow_size", 0, 100, "%.0f %%"},
+      {"Glow falloff", "fm4_lens_glow_falloff", 0, 100, "%.0f %%"},
       {"Ghosts", "fm4_lens_ghosts", 0, 100, "%.0f %%"},
   };
-  for (const Slider& slider : kSliders) {
+  static constexpr Slider kDirtSliders[] = {
+      {"Dirt", "fm4_lens_dirt", 0, 200, "%.0f %%"},
+      {"Dirt amount", "fm4_lens_dirt_amount", 0, 200, "%.0f %%"},
+      {"Dirt size", "fm4_lens_dirt_size", 50, 200, "%.0f %%"},
+  };
+  const auto draw_slider = [&changed](const Slider& slider) {
     float value = std::strtof(rex::cvar::GetFlagByName(slider.name).c_str(), nullptr);
     ImGui::SetNextItemWidth(200.0f);
     if (ImGui::SliderFloat(slider.label, &value, slider.low, slider.high, slider.format)) {
       rex::cvar::SetFlagByName(slider.name, std::format("{:.1f}", value));
       changed = true;
     }
+  };
+  for (const Slider& slider : kSliders) {
+    draw_slider(slider);
   }
   bool sharp = REXCVAR_GET(fm4_lens_sharp);
   if (ImGui::Checkbox("Sharp distortion (upscale larger than the screen)", &sharp)) {
@@ -154,6 +187,10 @@ void DrawDebugSection() {
   bool bright = rex::cvar::GetFlagByName("present_lens_view") == "bright";
   if (ImGui::Checkbox("Show only what streaks (to tune the threshold)", &bright)) {
     rex::cvar::SetFlagByName("present_lens_view", bright ? "bright" : "scene");
+  }
+  ImGui::SeparatorText("Dirty lens (bright pixels light up the dirt)");
+  for (const Slider& slider : kDirtSliders) {
+    draw_slider(slider);
   }
   if (changed) {
     Apply();

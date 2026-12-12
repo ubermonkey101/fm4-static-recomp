@@ -8,13 +8,18 @@ MODS page (**LENS EFFECTS**, game option `--fm4_lens_effects`), with these setti
 
 | Setting | Option | Default |
 |---|---|---|
-| Distortion | `fm4_lens_distortion` | 30 % (0 to 100; an r^2 and an r^4 term, so straight lines bend harder towards the edges, as an action camera; 100 magnifies the centre 1.45x on 16:9) |
+| Distortion | `fm4_lens_distortion` | 30 % (0 to 100; the whole picture stays on screen; 100 magnifies the centre 1.43x) |
 | Colour fringe | `fm4_lens_fringe` | 0 % |
 | Sharp distortion | `fm4_lens_sharp` | on: DLSS or FSR 2/3/4 upscale up to 1.25x larger than the screen while distorting |
 | Streaks | `fm4_lens_streaks` | 100 % (0 to 200) |
 | Streak length | `fm4_lens_streak_length` | 60 % of the screen width |
 | Streak threshold | `fm4_lens_streak_threshold` | 85 % (the brightest channel; the brightest streak furthest) |
 | Glow | `fm4_lens_glow` | 50 % (0 to 200) |
+| Glow size | `fm4_lens_glow_size` | 30 % (of a quarter of the screen's height) |
+| Glow falloff | `fm4_lens_glow_falloff` | 50 % (0: wide and even, 100: tight) |
+| Dirty lens | `fm4_lens_dirt` | 50 % (0 to 200) |
+| Dirt amount | `fm4_lens_dirt_amount` | 100 % (0 to 200) |
+| Dirt size | `fm4_lens_dirt_size` | 100 % (50 to 200) |
 | Ghosts | `fm4_lens_ghosts` | 0 % |
 
 The debug overlay (F3) has a **Lens effects** section with the settings as sliders for the
@@ -70,9 +75,20 @@ section says the SDK lacks the effects.
   alpha. Going back up the pyramid, each level blends from its colour (every highlight) to that
   alpha in the highlights' hue (only the brightest), smoothly from the second level to the widest:
   the far part of a streak comes only from the brightest highlights, so dimmer ones stay short.
-- **Glow:** the bright pass shrunk to an eighth of the scene and blurred with a 9-tap Gaussian
-  across and then up and down (three small passes), added with the streaks.
 - **Roll-off to white:** the streaks, glow and ghosts are added per channel as
   `1 - headroom * exp(-light / headroom)`: a little light adds as it is, more brings the channel
   ever closer to 1 without clipping, so strong light turns the colour smoothly to white instead of
   clipping each channel (and shifting the hue).
+
+## Flare taper, glow shape, dirty lens, full-picture warp (2026-12-11, second round)
+
+- **Flares** no longer level off at one brightness: the soft limit sits well above white (a limit
+  of 3) and only tames large bright areas. The near pyramid levels are also spread up and down,
+  less at each wider level, so a flare is thick at its highlight and tapers to a thin line.
+- **Glow:** seven levels from an eighth of the scene's size down, summed back up with a 3x3 tent.
+  The size sets how many levels take part; the falloff shares the light between them.
+- **Dirty lens:** the dust and smears are drawn once from a fixed hash (`lens_dirt.cs.glsl`) and
+  stay put on the screen; a wide sum of the same levels lights them.
+- **Distortion:** the source offset is the output offset times `1 - c (1 - x^2)(1 - y^2)`. The
+  border maps onto itself, so nothing is cropped and nothing is empty (the radial barrel before
+  lost about 10 % off the top and bottom at 30 %).

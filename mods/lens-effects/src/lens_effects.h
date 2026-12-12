@@ -4,8 +4,8 @@
 
 #include <string>
 
-// The lens effects mod (mods/lens-effects): barrel distortion and horizontal streaks from bright
-// pixels, drawn by the ShiftGlue SDK's presenter on the scene without the HUD
+// The lens effects mod (mods/lens-effects): barrel distortion, horizontal streaks from bright
+// pixels, a glow and a dirty lens, drawn by the ShiftGlue SDK's presenter on the scene without the HUD
 // (linux/patches/sdk-0001-lens-effects.patch). The game's fm4_lens_* options, in percent, are
 // mapped onto the SDK's present_lens_* settings here.
 namespace fm4_static_recomp::lens {
@@ -35,6 +35,11 @@ struct SdkValues {
   double streak_threshold = 0.85;
   double ghosts = 0.0;
   double glow = 0.0;
+  double glow_size = 0.3;
+  double glow_falloff = 0.5;
+  double dirt = 0.0;
+  double dirt_amount = 1.0;
+  double dirt_size = 1.0;
 };
 struct Options {
   bool enabled = true;
@@ -46,6 +51,11 @@ struct Options {
   double streak_threshold_percent = 85.0;
   double ghosts_percent = 0.0;
   double glow_percent = 50.0;
+  double glow_size_percent = 30.0;
+  double glow_falloff_percent = 50.0;
+  double dirt_percent = 50.0;
+  double dirt_amount_percent = 100.0;
+  double dirt_size_percent = 100.0;
 };
 SdkValues ToSdk(const Options& options);
 
