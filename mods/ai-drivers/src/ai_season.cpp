@@ -182,7 +182,7 @@ const DriverPlan* RacePlan::Find(std::string_view name) const {
 int RacePlan::Targets() const { return int(std::ranges::count_if(drivers, &DriverPlan::target)); }
 
 bool RacePlan::ToggleTarget(size_t driver) {
-  if (driver >= drivers.size()) {
+  if (driver >= drivers.size() || drivers[driver].friendly) {
     return false;
   }
   if (!drivers[driver].target && Targets() >= kMaxTargets) {
@@ -201,6 +201,48 @@ int RacePlan::SweepBonus(const SeasonTuning& tuning) const {
     total += driver.target ? driver.bounty : 0;
   }
   return RoundCredits(total * double(tuning.bounty_sweep));
+}
+
+RacePlan QuickPlan(const std::vector<FieldEntry>& field, int laps, std::mt19937& random) {
+  RacePlan plan;
+  plan.quick = true;
+  plan.laps = laps;
+  plan.cars = int(field.size()) + 1;
+  for (const FieldEntry& entry : field) {
+    DriverPlan d;
+    d.name = entry.name;
+    d.label = entry.label.empty() ? entry.name : entry.label;
+    d.id = entry.id;
+    plan.drivers.push_back(std::move(d));
+  }
+  std::vector<size_t> drawn(field.size());
+  std::iota(drawn.begin(), drawn.end(), size_t(0));
+  std::shuffle(drawn.begin(), drawn.end(), random);
+  // Two opponents or more: the last one drawn is the friend.
+  if (drawn.size() >= 2) {
+    plan.drivers[drawn.back()].friendly = true;
+    drawn.pop_back();
+  }
+  for (size_t i = 0; i < drawn.size() && i < size_t(kMaxTargets); ++i) {
+    plan.drivers[drawn[i]].suggested = plan.drivers[drawn[i]].target = true;
+  }
+  return plan;
+}
+
+RaceOutcome QuickFinish(const RacePlan& plan, const std::vector<FinishEntry>& order) {
+  RaceOutcome out;
+  out.cars = int(order.size());
+  const auto place = [&](std::string_view name) {
+    return int(std::ranges::find(order, name, &FinishEntry::name) - order.begin()) + 1;
+  };
+  out.place = place("");
+  for (const DriverPlan& d : plan.drivers) {
+    if (d.target) {
+      const int at = place(d.name);
+      out.bounties.push_back({d.name, d.label, out.place < at, 0, at});
+    }
+  }
+  return out;
 }
 
 const SeasonDriver* Season::Find(std::string_view name) const {

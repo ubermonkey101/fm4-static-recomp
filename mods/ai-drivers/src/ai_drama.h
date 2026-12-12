@@ -311,9 +311,12 @@ class RaceRivals {
   RaceRivals() : RaceRivals(Options{}) {}
   explicit RaceRivals(Options options) : options_(options) {}
 
-  void Reset() {
+  // `most`: how many at once; `takeover`: a full house can change (a Quick Race's rivals stay).
+  void Reset(size_t most = kMax, bool takeover = true) {
     cars_.clear();
     points_.clear();
+    most_ = most;
+    takeover_ = takeover;
   }
   // Makes `car` a rival now if there is room; its points rise to the threshold either way.
   bool Add(int car);  // false when full or already one
@@ -331,6 +334,8 @@ class RaceRivals {
   Options options_;
   std::vector<int> cars_;
   std::vector<float> points_;  // by car
+  size_t most_ = kMax;
+  bool takeover_ = true;
   float& PointsOf(int car);
 };
 

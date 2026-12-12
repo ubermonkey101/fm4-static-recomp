@@ -38,6 +38,7 @@ struct Blip {
   int heat = 0;
   bool target = false;
   int upgrades = 0;
+  bool friendly = false;  // the player's friend this race
 };
 
 // The player's car and the others, as the radar shows them; nullopt for a car that is on another

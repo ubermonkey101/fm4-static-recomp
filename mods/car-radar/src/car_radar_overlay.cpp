@@ -94,7 +94,7 @@ void DrawSideBar(ImDrawList* draw, ImVec2 center, float radius, float angle, flo
   draw->PathStroke(bar, ImDrawFlags_None, 5.0f * scale);
 }
 
-// The season's marks on a car: a reticle round a target, an orange dot per grudge level above
+// The race's marks on a car: a green ring round a friend, a reticle round a target, an orange dot per grudge level above
 // it, and "+n" for a car n upgrade steps ahead.
 void DrawCareerMarks(ImDrawList* draw, ImVec2 at, const Blip& car, float alpha, float scale) {
   if (car.target) {
@@ -105,6 +105,9 @@ void DrawCareerMarks(ImDrawList* draw, ImVec2 at, const Blip& car, float alpha, 
       draw->AddLine({at.x + dx * ring * 0.75f, at.y + dy * ring * 0.75f},
                     {at.x + dx * ring * 1.3f, at.y + dy * ring * 1.3f}, color, 2.0f * scale);
     }
+  }
+  if (car.friendly) {
+    draw->AddCircle(at, 15.0f * scale, Rgba(60, 200, 95, alpha), 24, 3.0f * scale);
   }
   for (int i = 0; i < car.heat; ++i) {
     const float x = at.x + (float(i) - float(car.heat - 1) * 0.5f) * 7.0f * scale;

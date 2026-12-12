@@ -353,7 +353,7 @@ bool RaceRivals::Add(int car) {
   }
   float& points = PointsOf(car);
   points = std::max(points, options_.threshold);
-  if (cars_.size() >= kMax || Is(car)) {
+  if (cars_.size() >= most_ || Is(car)) {
     return false;
   }
   cars_.push_back(car);
@@ -369,9 +369,12 @@ std::optional<RivalChange> RaceRivals::Note(int car, float points) {
   if (Is(car) || total < options_.threshold) {
     return std::nullopt;
   }
-  if (cars_.size() < kMax) {
+  if (cars_.size() < most_) {
     cars_.push_back(car);
     return RivalChange{car, -1, total};
+  }
+  if (!takeover_) {
+    return std::nullopt;
   }
   // Full: the quieter rival gives way to a driver with clearly more going on.
   auto quieter = std::min_element(cars_.begin(), cars_.end(), [&](int a, int b) {

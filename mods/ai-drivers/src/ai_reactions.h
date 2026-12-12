@@ -39,6 +39,7 @@ struct CareerMark {
   int heat = 0;        // the grudge, 0 to 3
   bool target = false;
   int upgrades = 0;    // steps ahead of the player's garage
+  bool friendly = false;  // the player's friend this race
 };
 std::optional<CareerMark> CareerMarkFor(uint32_t dynamics);
 

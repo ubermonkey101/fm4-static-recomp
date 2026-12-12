@@ -1097,6 +1097,28 @@ void RememberDriver(size_t car, const std::string& name) {
               record->races, record->player_ahead);
 }
 
+// The briefing's word on a driver, into this race; a Quick Race's rivals and friend are its own.
+// Once the player is away: until then the picks can change.
+void TakePlan(size_t car) {
+  if (car >= g_race.career.size() || car >= g_race.names.size() || g_race.names[car].empty()) {
+    return;
+  }
+  g_race.career[car] = aicareer::PlanFor(OriginalName(g_race.names[car]));
+  if (!g_race.racing || !g_race.quick || !g_race.career[car]) {
+    return;
+  }
+  const DriverPlan& plan = *g_race.career[car];
+  if (plan.target && g_race.rivals.Add(int(car))) {
+    g_race.director.SetRaceRival(car, true);
+    REXLOG_INFO("AI rivals: #{} {} is a rival from the Quick Race briefing", car, plan.label);
+  } else if (plan.friendly && g_race.friends.Add(int(car))) {
+    g_race.bonded[car] = 1;
+    g_race.next_compliment[car] = g_clock + 25.0;
+    REXLOG_INFO("AI friends: #{} {} is the player's friend from the Quick Race briefing", car,
+                plan.label);
+  }
+}
+
 // The player's conduct into their reputation.
 void UpdateReputation() {
   for (const ConductEvent& event : g_race.director.TakeConduct()) {
@@ -1204,9 +1226,7 @@ void ReadPlayer(const uint8_t* base, uint32_t at) {
             g_race.personalities[i] = personality;
           }
           RememberDriver(i, name);
-          if (i < g_race.career.size()) {
-            g_race.career[i] = aicareer::PlanFor(OriginalName(name));
-          }
+          TakePlan(i);
         }
         REXLOG_INFO("AI reactions: car #{} is driven by \"{}\" (CPlayer {:08X}){}", i, name, at,
                     i > 0 ? std::format(", a {} (confidence {:.2f})",
@@ -1259,6 +1279,26 @@ void SearchNames(const uint8_t* base) {
   }
 }
 
+// A Quick Race's cars on the grid, named: its briefing can be made.
+void BriefQuickRace() {
+  // Cars behind the line are at the end of the lap before the first.
+  const auto progress = [](const CarState& car) {
+    return car.lap_fraction > 0.5f ? car.lap_fraction - 1.0f : car.lap_fraction;
+  };
+  std::vector<std::pair<std::string, int>> grid;
+  for (size_t i = 0; i < g_race.cars.size(); ++i) {
+    if (i > 0 && g_race.names[i].empty()) {
+      continue;
+    }
+    const auto ahead = std::ranges::count_if(g_race.cars, [&](const CarState& other) {
+      return progress(other) > progress(g_race.cars[i]);
+    });
+    grid.emplace_back(i == 0 ? std::string() : std::string(OriginalName(g_race.names[i])),
+                      int(ahead) + 1);
+  }
+  aicareer::QuickField(grid);
+}
+
 void StartRace(std::vector<uint32_t> ai_cars, std::vector<uint32_t> dynamics) {
   g_race.ai_cars = std::move(ai_cars);
   g_race.dynamics = std::move(dynamics);
@@ -1279,7 +1319,6 @@ void StartRace(std::vector<uint32_t> ai_cars, std::vector<uint32_t> dynamics) {
   g_race.stress.Reset(g_race.ai_cars.size());
   g_race.gaps.Reset();
   g_race.charge.Reset(g_race.ai_cars.size());
-  g_race.rivals.Reset();
   g_race.rival_settings.assign(g_race.ai_cars.size(), DriveSettings{});
   g_race.friends.Reset();
   g_race.tone.assign(g_race.ai_cars.size(), 0.0f);
@@ -1305,7 +1344,9 @@ void StartRace(std::vector<uint32_t> ai_cars, std::vector<uint32_t> dynamics) {
   g_gate.Reset();
   LoadMemory();
   // The Quick Race setup gave this race its lap count; a career event does not.
-  g_race.quick = g_race_laps.load(std::memory_order_relaxed) > 0;
+  // A restarted Quick Race has none: its grid tells.
+  g_race.quick = g_race_laps.load(std::memory_order_relaxed) > 0 || aicareer::Quick();
+  g_race.rivals.Reset();
   // The career's reputation, or a neutral one for a Quick Race.
   g_reputation.set_score(g_race.quick ? 0.0f : g_paddock.reputation);
   REXLOG_INFO("AI reactions: {}", g_race.quick
@@ -2748,6 +2789,9 @@ void TickRace(uint8_t* base, double step_seconds, const GuestCall& call) {
   }
   UpdateCamera(base, g_race.cars[0].position, Speed(g_race.cars[0]));
   SearchNames(base);
+  if (g_race.name_cursor == 0 && !g_race.racing && g_race.quick && aicareer::QuickWaits()) {
+    BriefQuickRace();
+  }
   UpdateFloating();
   if (!g_race.racing) {
     // The cars settling on the grid touch: nothing counts before the player sets off.
@@ -2789,8 +2833,11 @@ void TickRace(uint8_t* base, double step_seconds, const GuestCall& call) {
       g_meter.ShowStart(WallSeconds(), g_reputation.score());
     }
     // The briefing's last word on the targets is in now.
+    if (g_race.quick && aicareer::Active()) {
+      g_race.rivals.Reset(size_t(kMaxTargets), false);  // a Quick Race's are its briefing's
+    }
     for (size_t i = 1; i < g_race.career.size() && i < g_race.names.size(); ++i) {
-      g_race.career[i] = aicareer::PlanFor(OriginalName(g_race.names[i]));
+      TakePlan(i);
     }
     aicareer::SetOff(WallSeconds());
     ShowOverlay(true);
@@ -2929,11 +2976,18 @@ std::optional<CareerMark> CareerMarkFor(uint32_t dynamics) {
   }
   const auto it = std::ranges::find(g_race.dynamics, dynamics);
   const size_t car = size_t(it - g_race.dynamics.begin());
-  if (it == g_race.dynamics.end() || car >= g_race.career.size() || !g_race.career[car]) {
+  if (it == g_race.dynamics.end() || car >= g_race.career.size()) {
     return std::nullopt;
   }
-  const DriverPlan& plan = *g_race.career[car];
-  return CareerMark{plan.heat, plan.target, std::max(0, plan.garage_gap)};
+  CareerMark mark;
+  mark.friendly = g_race.friends.Is(int(car));
+  if (g_race.career[car]) {
+    const DriverPlan& plan = *g_race.career[car];
+    mark.heat = plan.heat;
+    mark.target = plan.target;
+    mark.upgrades = std::max(0, plan.garage_gap);
+  }
+  return mark;
 }
 
 namespace {

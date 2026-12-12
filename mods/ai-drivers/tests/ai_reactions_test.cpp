@@ -1332,6 +1332,12 @@ TEST_CASE("At most two rivals a race, and their changes are stronger", "[ai_reac
   REQUIRE(!rivals.Add(2));
   REQUIRE(rivals.Is(7));
   REQUIRE(!rivals.Is(2));
+  // A Quick Race's three stay the three, whatever happens.
+  rivals.Reset(3, false);
+  REQUIRE((rivals.Add(1) && rivals.Add(2) && rivals.Add(3)));
+  REQUIRE(!rivals.Note(5, 100.0f));
+  REQUIRE(!rivals.Is(5));
+  rivals.Reset();
   DriveSettings fear;
   fear.pace = 0.92f;
   fear.clearance = 1.5f;

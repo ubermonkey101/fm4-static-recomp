@@ -199,3 +199,35 @@
 1f3c3 There are names above yours on the board. Go and get them.
 1f4cb Somebody else is leading the season. For now.
 1f43a You're in the hunt. The leaders have started checking the board.
+
+# ===== Quick Race ===============================================================================
+
+[quick.briefing any]
+1f3c1 No trophies today. Just a few drivers who want to beat you in particular.
+1f440 Some of them were pointing at your car on the way to the grid.
+1f94a Somebody in the paddock started a rumor about you. A few drivers believed it.
+1f5e1 Open track, full grid, and helmets turning your way.
+[quick.friend any]
+1f91d {name} gave you a nod on the grid. You've got one friend out there.
+1f44c {name} owes you a favor and means to pay it back today.
+1f91d {name} told the crew to leave you room. That's a friend.
+[quick.rival any]
+1f5e1 {name} asked which car was yours, then smiled.
+1f525 {name} has picked you out of the whole grid.
+1f4a2 {name} doesn't care who wins, as long as it isn't you.
+[quick.other any]
+1f697 {name} is only here to drive.
+1f3c1 {name} has no quarrel with you. Yet.
+1f440 {name} hasn't looked your way once.
+[quick.sweep any]
+1f3c6 They went home quiet. Nobody's pointing at your car now.
+1f3af You beat everyone who had it in for you.
+1f525 They came for you, and you left them all behind.
+[quick.some any]
+1f3af You shut some of them up. Not all of them.
+1f44c Part of the job done. The rest are still talking.
+1f440 Somebody is laughing in the paddock, and somebody isn't.
+[quick.none any]
+1f6ab They all got the better of you. They'll be telling this one for a while.
+1f4a2 Every one of them finished ahead, and waved.
+1f327 Not your day. They'll want to race you again.

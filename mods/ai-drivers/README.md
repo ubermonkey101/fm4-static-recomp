@@ -42,7 +42,7 @@ Everything the AI drivers do because of the player, as one mod: one switch on th
   mistakes; `--fm4_ai_band_*`, `--fm4_ai_mistake_*`), and a table of each driver now: its gap, the
   rubber band's and the mod's settings, the braking and cornering skill held in the car against
   the game's roll, its torque, and how often the game changed them back.
-- **Career season** (`--fm4_ai_career`, on; career races only, a Quick Race stays neutral): the career is
+- **Career season** (`--fm4_ai_career`, on; career races only): the career is
   one long season against the same named drivers. A briefing card beside the pre-race menu, a 6 s
   start banner, a results card beside the post-race menu and a line on the winnings screen each say
   it in the paddock's words first (`assets/career-lines.txt`), then list every change in plain
@@ -67,6 +67,11 @@ Everything the AI drivers do because of the player, as one mod: one switch on th
   - Kept in `data/profiles/<profile>/career-season.txt`, with a log of the last 20 races. A race
     counts when its winnings are paid: restarting or quitting changes nothing. Delete the file to
     start a new season.
+
+- **Quick Race briefing** (`--fm4_ai_quick_race`, on): the same card before a Quick Race. Three drivers
+  at random are the rivals (the usual rival driving, dagger and reticle; the D-pad swaps them) and one
+  more is the player's friend (moves over, compliments, handshake, a green ring on the radar). The
+  results card says who was beaten. No credits, and neither the season nor the drivers' memory changes.
 
 ## Files
 
