@@ -11,6 +11,9 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <optional>
+#include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -58,6 +61,15 @@ void OpenBriefing();
 double MenuIdle(double idle_seconds);
 // The finished race's own winnings, before they are paid.
 void NoteWinnings(uint32_t amount);
+// The race's results object (the winnings at +0x54): the season's money goes into its rows.
+void NoteResults(uint8_t* base, uint32_t results);
+// The earnings screen's row labels for the season's money, while it is up: DIFFICULTY becomes
+// the target's line and RACE FEATS the rival bonus.
+// Play Career's RIVALS (online Rivals mode) is the OTHER DRIVERS page instead.
+bool OtherDriversPage();
+// GO RACE's menu came up (its RIVALS label was asked for): the pad is followed on it.
+void GoRaceMenuShown();
+std::optional<std::u16string> EarningsLabel(uint16_t key, std::u16string_view text);
 // After XInputGetState: an open briefing has the whole pad.
 void PadRead(uint8_t* base, uint32_t state, uint32_t result);
 

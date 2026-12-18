@@ -16,6 +16,7 @@
 #include <initializer_list>
 #include <mutex>
 #include <numbers>
+#include <map>
 #include <optional>
 #include <span>
 #include <string>
@@ -2398,6 +2399,8 @@ void Fm4RaceResults(PPCRegister& r30) {
   FM4_HOOK_CENSUS();
   const uint8_t* const base = rex::system::kernel_state()->memory()->virtual_membase();
   fm4_static_recomp::aicareer::NoteWinnings(LoadGuestWord(base, r30.u32 + 0x54));
+  fm4_static_recomp::aicareer::NoteResults(
+      rex::system::kernel_state()->memory()->virtual_membase(), r30.u32);
 }
 
 // The string table lookup (table, key): PC OPTIONS for the entry's key, the AI drivers'
@@ -2446,7 +2449,9 @@ bool Fm4GraphicsOptionText(PPCContext& ctx, uint8_t* base, PPCRegister& r1, PPCR
   }
   const bool driver_name = fm4_static_recomp::aireactions::IsDriverNameKey(key) &&
                            fm4_static_recomp::aireactions::CustomNames();
-  if (!source && !log && !driver_name) {
+  // The AI drivers' season: the earnings rows' labels, and RIVALS on Play Career's GO RACE.
+  const bool career_label = key == 0x98 || key == 0x5507 || key == 0x8C6;
+  if (!source && !log && !driver_name && !career_label) {
     return false;
   }
   nested = true;
@@ -2464,6 +2469,25 @@ bool Fm4GraphicsOptionText(PPCContext& ctx, uint8_t* base, PPCRegister& r1, PPCR
     const std::lock_guard lock(g_string_log_mutex);
     if (g_string_log.Shown(found, now)) {
       REXLOG_INFO("{}", fm4_static_recomp::StringLogLine(found));
+    }
+  }
+  if (career_label) {
+    std::optional<std::u16string> label = fm4_static_recomp::aicareer::EarningsLabel(key, found);
+    if (!label && key == 0x8C6 && found == u"RIVALS" &&
+        fm4_static_recomp::aicareer::OtherDriversPage()) {
+      label = u"OTHER DRIVERS";
+      fm4_static_recomp::aicareer::GoRaceMenuShown();
+    }
+    if (label) {
+      static std::mutex mutex;
+      static std::map<std::u16string, uint32_t> texts;
+      const std::lock_guard lock(mutex);
+      uint32_t& address = texts[*label];
+      if (!address) {
+        address = GuestText(*label);
+      }
+      r3.u64 = address;
+      return true;
     }
   }
   if (driver_name) {
