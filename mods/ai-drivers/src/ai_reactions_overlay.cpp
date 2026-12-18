@@ -490,21 +490,27 @@ class ReactionsOverlay final : public rex::ui::ImGuiDialog {
     }
   }
 
+  // The target's reticle: a ring with four ticks, and a dot in the middle when `dot`. It reaches
+  // about 2 r from (x, y).
+  static void DrawReticle(ImDrawList* draw, float x, float y, float r, int alpha, bool dot) {
+    const ImU32 color = IM_COL32(255, 255, 255, alpha);
+    const float ring = r * 1.45f;
+    draw->AddCircle({x, y}, ring, IM_COL32(0, 0, 0, alpha / 2), 28, r * 0.42f);
+    draw->AddCircle({x, y}, ring, color, 28, r * 0.22f);
+    for (const auto& [dx, dy] : {std::pair{1.0f, 0.0f}, {-1.0f, 0.0f}, {0.0f, 1.0f}, {0.0f, -1.0f}}) {
+      draw->AddLine({x + dx * ring * 0.75f, y + dy * ring * 0.75f},
+                    {x + dx * ring * 1.35f, y + dy * ring * 1.35f}, color, r * 0.22f);
+    }
+    if (dot) {
+      draw->AddCircleFilled({x, y}, r * 0.28f, color, 12);
+    }
+  }
+
   // The season's icons over a car: the reticle round the mark, flames and a wrench beside it.
   void DrawCareerIcons(ImDrawList* draw, const FloatingEmote& emote, float x, float y, float r,
                        int alpha) {
     if (emote.target) {
-      const ImU32 color = IM_COL32(255, 255, 255, alpha);
-      const float ring = r * 1.45f;
-      draw->AddCircle({x, y}, ring, IM_COL32(0, 0, 0, alpha / 2), 28, r * 0.42f);
-      draw->AddCircle({x, y}, ring, color, 28, r * 0.22f);
-      for (const auto& [dx, dy] : {std::pair{1.0f, 0.0f}, {-1.0f, 0.0f}, {0.0f, 1.0f}, {0.0f, -1.0f}}) {
-        draw->AddLine({x + dx * ring * 0.75f, y + dy * ring * 0.75f},
-                      {x + dx * ring * 1.35f, y + dy * ring * 1.35f}, color, r * 0.22f);
-      }
-      if (emote.target_marker) {
-        draw->AddCircleFilled({x, y}, r * 0.28f, color, 12);
-      }
+      DrawReticle(draw, x, y, r, alpha, emote.target_marker);
     }
     const int icons = emote.heat + (emote.upgraded ? 1 : 0);
     const float icon = r * 1.1f;
@@ -739,7 +745,7 @@ class ReactionsOverlay final : public rex::ui::ImGuiDialog {
   // Words over the race with nothing behind them, centred, the icon after them.
   void DrawPlain(ImGuiIO& io, ImFont* font, ImDrawList* draw, const aicareer::Card& card) {
     const float scale = io.DisplaySize.y / 1080.0f;
-    const float px = std::round(48.0f * scale);
+    const float px = std::round(96.0f * scale);
     Text* const text = TextFor(Face::kCondensed, px);
     float y = card.y * io.DisplaySize.y;
     const int alpha = int(255.0f * card.alpha);
@@ -764,8 +770,14 @@ class ReactionsOverlay final : public rex::ui::ImGuiDialog {
         }
         x += wide + icon * 0.35f;
         for (const std::string& code : cell.icons) {
-          DrawImage(draw, code, false, {x, y + (px - icon) * 0.5f},
-                    {x + icon, y + (px + icon) * 0.5f}, alpha);
+          if (code == "reticle") {
+            // The mark the target has over its car, as big as the words.
+            const float r = icon * 0.25f;
+            DrawReticle(draw, x + icon * 0.5f, y + px * 0.5f, r, alpha, true);
+          } else {
+            DrawImage(draw, code, false, {x, y + (px - icon) * 0.5f},
+                      {x + icon, y + (px + icon) * 0.5f}, alpha);
+          }
           x += icon * 1.25f;
         }
       }
