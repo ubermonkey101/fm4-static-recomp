@@ -96,6 +96,7 @@ struct FloatingEmote {
   bool friendly = false;      // said by a friend: the bubble gets the friend's look
   bool friend_marker = false; // a friend of the player's this race: a small mark all race
   // The career season's: icons only.
+  bool name_label = false;     // only the name: the driver right ahead or behind
   bool target_marker = false;  // a bounty target: a reticle all race
   int heat = 0;                // the grudge's flames
   bool target = false;

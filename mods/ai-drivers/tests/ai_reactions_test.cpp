@@ -1843,3 +1843,15 @@ TEST_CASE("Player-facing replies are spaced out; contact and crashes always show
   brush.to_player = false;
   REQUIRE(!UrgentForPlayer(brush));
 }
+
+TEST_CASE("A faster crash costs more, and a kind word is not followed by a sour one",
+          "[ai_reactions]") {
+  REQUIRE(Reputation::Change(Conduct::kRam, 5.0f) == Reputation::Change(Conduct::kRam));
+  REQUIRE(Reputation::Change(Conduct::kRam, 15.0f) == 3 * Reputation::Change(Conduct::kRam));
+  REQUIRE(Reputation::Change(Conduct::kHardRam, 1.0f) == 0.5f * Reputation::Change(Conduct::kHardRam));
+  REQUIRE(Warm(Cause::kFriendLetBy));
+  REQUIRE(Sour(Cause::kDefend));
+  REQUIRE(Sour(Cause::kFocus));
+  REQUIRE_FALSE(Sour(Cause::kPlayerRammed));  // contact is always answered
+  REQUIRE_FALSE(IdleTalk(Cause::kComingForYou, true));  // anyone may warn the player
+}

@@ -20,6 +20,11 @@ Everything the AI drivers do because of the player, as one mod: one switch on th
   friend compliments the player in its own voice, answers a clean pass with praise, and usually
   moves over when the player closes in (green frame, handshake). Wronged enough, it is a friend no
   longer. Rivals and friends have their names beside their marks, over the cars and on the radar.
+- **How rivals and friends drive:** a rival weaves to defend whenever the player is close behind,
+  and keeps at it for a while; a friend never defends against the player. No sour line follows
+  straight after a warm one unless there was contact. The cars directly ahead and behind carry a
+  name label (with CLOSING IN when the one behind is charging). A faster crash costs more reputation.
+- **One lap more** (`--fm4_ai_extra_lap`, on): every lapped race, career or Quick Race.
 - **Memory (career only):** grudges, rivalries and the player's reputation carry between career
   races (`data/profiles/<profile>/ai-drivers.txt`). A Quick Race starts neutral and saves nothing.
 - **One-word names** (`--fm4_ai_custom_names`, on): all 109 named AI drivers go by a short name that
@@ -50,24 +55,27 @@ Everything the AI drivers do because of the player, as one mod: one switch on th
   the game's roll, its torque, and how often the game changed them back.
 - **Career season** (`--fm4_ai_career`, on; career races only): the career is
   one long season against the same named drivers. A BRIEFING button on top of the pre-race
-  menu, a 6 s start banner and a DEBRIEF button on top of the post-race menu each say it in
+  menu (highlighted by default), a start-of-race objective line and the debrief on the post-race
+  screen (always shown, with CONTINUE highlighted) each say it in
   the paddock's words first (`assets/career-lines.txt`), then what it means in plain words
   (`src/ai_gist`). The cards look like the game's own menus. Every number behind them is in the F3
   **Career** section, and nothing is computed per frame.
   - **Points and ratings:** 25-18-15-12-10-8-6-4-2-1, and a rating from 1500 that gives each
     driver's expected place.
-  - **Grid by standing** (`--fm4_ai_career_grid`): the championship upside down, the player included.
-  - **One target:** pick one driver to beat for a bounty (one is suggested, so the briefing can be
-    skipped). In the briefing up/down goes through the drivers, A makes one the target and B goes
-    back to the menu, where START RACE and CONTINUE stay the first choice. Stronger drivers and grudges pay more, a rival x1.5, a friend
-    x0.5 (they help the player), a win 10 % of first prize on top; the credits are real and are added
-    when the race is booked (CONTINUE).
+  - **Grid by standing** (`--fm4_ai_career_grid`): the championship's order, the leader on pole, the player included.
+  - **One target:** pick one driver to beat. None is picked for you: down starts at the top of the
+    list, up at the bottom, A makes one the target, closes the briefing and moves the menu to START
+    RACE. Without a target there is no target pay.
+  - **Money** (all in the F3 sliders): finishing pays about a third of what a race usually pays;
+    beating the target from 3rd makes up the rest, from 1st about 10 % more than usual, and a rival
+    target beaten from 1st about 20 % more. A friend target pays half. It is added when the race is
+    booked (CONTINUE).
   - **Estimated finish:** the likeliest place and a range, from where the player finished in past career
     races (the latest count most, and the drivers' memory covers those from before the season), how
     often they beat each of these drivers, and the ratings. With few races the card says so. Momentum
     and bounties go by the same place.
   - On the cards an emoji means one thing: a dagger a rival, a handshake a friend, each with a RIVAL or
-    FRIEND tag and a red or green row. The target is white. The race and the radar use the same colours.
+    FRIEND tag; rival rows are red, and the target has the target mark. The race and the radar use the same colours.
   - **Grudges** (0 to 3 flames): beaten closely or hit, a driver comes back harder; it cools off.
   - **A field that learns:** every race raises the field level; drivers the player beats study them.
   - **Momentum** (-3 to +3) and driver **form**: beat expectations and the field wakes up, do worse and
@@ -75,8 +83,8 @@ Everything the AI drivers do because of the player, as one mod: one switch on th
   - **Rival upgrades:** teams upgrade on their own, when the player does, and pull ahead when the
     player does not; a driver in a better car has a wrench.
   - In the race, icons only: a white reticle on the target, flames, a wrench, on the bubbles and the radar.
-  - **Debrief:** from its button, before CONTINUE pays: the race's winnings, the bounty, a
-    rival's bonus, the win bonus and the total; the championship; and what the race changed.
+  - **Debrief:** on the post-race menu: the winnings, the championship, and what the race changed,
+    with rivalries and friendships highlighted. A rivalry or friendship never ends mid race.
   - **News:** in later races the drivers bring those changes up when they are near the player (a
     grudge, new parts, a rivalry or friendship, a bounty, the player's run): one thing each, at most
     five a race, `news.*` in `assets/ai-lines.txt`. Kept for three races.

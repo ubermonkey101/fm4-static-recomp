@@ -216,10 +216,15 @@ enum class Conduct : uint8_t { kCleanPass, kRam, kHardRam, kDirtyPass, kGiveBack
 // Talk that answers nothing the player did: only rivals and friends do that. `to_player` false is
 // between other drivers.
 bool IdleTalk(Cause cause, bool to_player);
+// Kind words, sour ones, and the sour ones that answer only being chased.
+bool Warm(Cause cause);
+bool Sour(Cause cause);
+bool Pressure(Cause cause);
 struct ConductEvent {
   double time = 0;
   int car = -1;
   Conduct conduct = Conduct::kCleanPass;
+  float closing = 0;  // m/s, of a ram
 };
 
 // --- Personalities --------------------------------------------------------------------------

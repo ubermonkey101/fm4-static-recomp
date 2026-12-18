@@ -11,14 +11,15 @@ namespace fm4_static_recomp::aireactions {
 
 // --- Reputation -----------------------------------------------------------------------------
 
-float Reputation::Change(Conduct conduct) {
+float Reputation::Change(Conduct conduct, float closing) {
+  const float speed = closing > 0 ? std::clamp(closing / 5.0f, 0.5f, 4.0f) : 1.0f;
   switch (conduct) {
     case Conduct::kCleanPass:
       return 2.0f;
     case Conduct::kRam:
-      return -3.0f;
+      return -3.0f * speed;
     case Conduct::kHardRam:
-      return -6.0f;
+      return -6.0f * speed;
     case Conduct::kDirtyPass:
       return -8.0f;
     case Conduct::kGiveBack:
@@ -44,9 +45,9 @@ std::string_view Reputation::Label(float score) {
 
 void Reputation::set_score(float score) { score_ = std::clamp(score, -100.0f, 100.0f); }
 
-float Reputation::Apply(Conduct conduct) {
+float Reputation::Apply(Conduct conduct, float closing) {
   const float before = score_;
-  set_score(score_ + Change(conduct));
+  set_score(score_ + Change(conduct, closing));
   return score_ - before;
 }
 

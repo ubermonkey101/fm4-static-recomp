@@ -122,3 +122,15 @@ TEST_CASE("A saved count out of range is ignored", "[gameplay_page]") {
   ui::ApplySavedGameplaySettings(page.config);
   CHECK(QuickRaceLapsSetting() == 0);
 }
+
+TEST_CASE("one lap more goes into Quick Race setup's query, in the same length", "[ai_season]") {
+  std::string query = "SELECT QuickRaceLapCount, QuickRaceLapCountKinect FROM Tracks WHERE Id=240";
+  const size_t length = query.size();
+  REQUIRE(fm4_static_recomp::ExtraLapSetupQuery(query.data(), length));
+  CHECK(query.size() == length);
+  CHECK(query == "SELECT QuickRaceLapCount+(QuickRaceLapCount>0), 0 FROM Tracks WHERE Id=240");
+  std::string drag = "SELECT QuickRaceLapCount, QuickRaceLapCountKinect FROM Tracks WHERE Id=72";
+  CHECK_FALSE(fm4_static_recomp::ExtraLapSetupQuery(drag.data(), drag.size()));
+  CHECK(fm4_static_recomp::LaplessTrack(146));
+  CHECK_FALSE(fm4_static_recomp::LaplessTrack(240));
+}

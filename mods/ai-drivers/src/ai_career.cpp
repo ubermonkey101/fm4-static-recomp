@@ -1,6 +1,7 @@
 // Copyright (c) 2026, i2kiselev
 // BSD 3-Clause License: see LICENSE in the repository root.
 #include "ai_career.h"
+#include "quick_race_laps.h"
 
 #include <algorithm>
 #include <atomic>
@@ -37,9 +38,11 @@ REXCVAR_DEFINE_BOOL(fm4_ai_career, true, "Forza Motorsport 4",
 REXCVAR_DEFINE_BOOL(fm4_ai_quick_race, true, "Forza Motorsport 4",
                     "AI drivers, Quick Race (Rev 1): a briefing with three rivals and one friend, "
                     "picked at random, and one target to beat; nothing is kept and nothing is paid");
+REXCVAR_DEFINE_BOOL(fm4_ai_extra_lap, true, "Forza Motorsport 4",
+                    "Every lapped race, career or Quick Race, runs one lap longer (Rev 1)");
 REXCVAR_DEFINE_BOOL(fm4_ai_career_grid, true, "Forza Motorsport 4",
-                    "Career season: the grid is the championship upside down (the leader starts "
-                    "last, the player included)");
+                    "Career season: the grid is the championship's order (the leader starts on "
+                    "pole, the player included)");
 REXCVAR_DEFINE_BOOL(fm4_ai_career_cards, true, "Forza Motorsport 4",
                     "Career season: show the briefing before a race and the results card after "
                     "it; without them the suggested target is used");
@@ -64,13 +67,13 @@ FM4_SEASON_NUMBER(garage_patience, 3, "races without a player upgrade before riv
 FM4_SEASON_NUMBER(garage_lead, 4, "upgrade steps rivals pull ahead by");
 FM4_SEASON_NUMBER(garage_torque, 4.0, "torque per upgrade step ahead of the player, in percent");
 FM4_SEASON_NUMBER(garage_skill, 0.5, "skill per upgrade step ahead of the player, in percent");
-FM4_SEASON_NUMBER(bounty_share, 10.0, "the base bounty, in percent of first prize");
-FM4_SEASON_NUMBER(bounty_floor, 0.5, "the smallest bounty, times the base");
-FM4_SEASON_NUMBER(bounty_most, 10.0, "the largest bounty before a grudge, times the base");
-FM4_SEASON_NUMBER(bounty_grudge, 25.0, "bounty per grudge level, in percent");
-FM4_SEASON_NUMBER(bounty_rival, 1.5, "the bounty on a rival, times this");
-FM4_SEASON_NUMBER(bounty_friend, 0.5, "the bounty on a friend, times this");
-FM4_SEASON_NUMBER(win_share, 10.0, "the win bonus, in percent of first prize");
+FM4_SEASON_NUMBER(finish_share, 33.3, "what finishing alone pays, in percent of the game's winnings");
+FM4_SEASON_NUMBER(second_pay, 105, "beating the target from 2nd pays this percent of the winnings");
+FM4_SEASON_NUMBER(first_pay, 110, "beating the target from 1st pays this percent of the winnings");
+FM4_SEASON_NUMBER(rival_bonus, 10.0, "on top for a rival target, in percent of the winnings");
+FM4_SEASON_NUMBER(friend_pay, 50, "what a friend target adds, in percent of the usual");
+FM4_SEASON_NUMBER(usual_winnings, 2.6, "the winnings estimate before a race, in first prizes");
+FM4_SEASON_NUMBER(bounty_floor, 0.5, "an easy target below the podium pays at least this share");
 FM4_SEASON_NUMBER(skill_cap, 1.15, "the most all skill changes together multiply by");
 FM4_SEASON_NUMBER(torque_cap, 2.5, "the most the torque changes multiply by");
 
@@ -98,6 +101,7 @@ struct RaceRow {
 // Grid entries and CPlayer (SPIKE-ai-emotes.md, S2): the start slot byte.
 constexpr uint32_t kEntrySize = 12;
 constexpr uint32_t kSettingsLaps = 0x244;  // in the race settings, a grid entry's third word
+constexpr uint32_t kSettingsTrack = 0x4;
 constexpr uint32_t kGridSlot = 0x30C8;
 // The race's menu scenes by vtable (Rev 1, seen at run time): CPreRace and CPostRace.
 constexpr uint32_t kPreRaceVtable = 0x82043F3C;
@@ -164,20 +168,20 @@ constexpr Slider kSliders[] = {
      &SeasonTuning::garage_torque},
     {nullptr, "Skill per step ahead", FM4_SEASON_SLIDER(garage_skill), 0, 3, "+%.1f%%", 0.01f,
      &SeasonTuning::garage_skill},
-    {"Bounties", "Base bounty (of first prize)", FM4_SEASON_SLIDER(bounty_share), 0, 50,
-     "%.0f%%", 0.01f, &SeasonTuning::bounty_share},
-    {nullptr, "Smallest bounty", FM4_SEASON_SLIDER(bounty_floor), 0, 2, "x%.2f", 1,
+    {"Money", "For finishing", FM4_SEASON_SLIDER(finish_share), 0, 100, "%.0f%%", 0.01f,
+     &SeasonTuning::finish_share},
+    {nullptr, "Target beaten, 2nd", FM4_SEASON_SLIDER(second_pay), 100, 150, "%.0f%%", 0.01f,
+     &SeasonTuning::second_pay},
+    {nullptr, "Target beaten, 1st", FM4_SEASON_SLIDER(first_pay), 100, 150, "%.0f%%", 0.01f,
+     &SeasonTuning::first_pay},
+    {nullptr, "Rival target bonus", FM4_SEASON_SLIDER(rival_bonus), 0, 50, "+%.0f%%", 0.01f,
+     &SeasonTuning::rival_bonus},
+    {nullptr, "Friend target adds", FM4_SEASON_SLIDER(friend_pay), 0, 100, "%.0f%%", 0.01f,
+     &SeasonTuning::friend_pay},
+    {nullptr, "Winnings estimate", FM4_SEASON_SLIDER(usual_winnings), 1, 5, "x%.1f prize", 1,
+     &SeasonTuning::usual_winnings},
+    {nullptr, "Easy target, at least", FM4_SEASON_SLIDER(bounty_floor), 0, 1, "x%.2f", 1,
      &SeasonTuning::bounty_floor},
-    {nullptr, "Largest bounty", FM4_SEASON_SLIDER(bounty_most), 1, 50, "x%.0f", 1,
-     &SeasonTuning::bounty_most},
-    {nullptr, "More per grudge level", FM4_SEASON_SLIDER(bounty_grudge), 0, 100, "+%.0f%%", 0.01f,
-     &SeasonTuning::bounty_grudge},
-    {nullptr, "On a rival", FM4_SEASON_SLIDER(bounty_rival), 1, 5, "x%.2f", 1,
-     &SeasonTuning::bounty_rival},
-    {nullptr, "On a friend", FM4_SEASON_SLIDER(bounty_friend), 0, 1, "x%.2f", 1,
-     &SeasonTuning::bounty_friend},
-    {nullptr, "Win bonus (of first prize)", FM4_SEASON_SLIDER(win_share), 0, 50, "%.0f%%", 0.01f,
-     &SeasonTuning::win_share},
     {"Caps on everything together", "Skill cap", FM4_SEASON_SLIDER(skill_cap), 1, 1.4f, "x%.2f",
      1, &SeasonTuning::skill_cap},
     {nullptr, "Torque cap", FM4_SEASON_SLIDER(torque_cap), 1, 3, "x%.1f", 1,
@@ -219,7 +223,8 @@ Season g_season;
 // From the game's SQL, for the race being set up.
 int g_next_event = 0;  // the event whose race the game sets up, 0 for none
 int g_next_race = 0;
-int g_next_laps = 0;  // as the race runs them: World Tour shortens its races
+int g_next_laps = 0;  // as the game sets the race up, before the extra lap: World Tour shortens
+std::atomic<int> g_run_laps{0};  // as the race runs them
 bool g_drawn = false;              // the grid used g_next_ids: the next draw starts a new list
 std::vector<int> g_next_ids;       // AIPlayers.Id in the order the game marked them used
 int g_parts = 0;                   // parts bought since the car's row was last written
@@ -243,7 +248,10 @@ std::map<uint32_t, Scene> g_scenes;
 bool g_prerace = false, g_postrace = false;
 
 // The briefing's picker.
-size_t g_picker = 0;                  // in g_listed
+constexpr size_t kNoPick = size_t(-1);
+size_t g_picker = kNoPick;            // in g_listed; none until up or down
+bool g_step_down = false;             // the menu's cursor goes to the button below BRIEFING
+int g_step_reads = 0;
 std::vector<size_t> g_listed;         // drivers, in start order
 std::map<size_t, SpokenLine> g_about;  // what the paddock says of a driver, once picked
 SpokenLine g_briefing_line, g_odds_line, g_result_line;
@@ -257,7 +265,7 @@ std::vector<CardRow> g_bond_rows;  // rivalries and friendships the race began o
 
 // What the menu's own BRIEFING or DEBRIEF button opened. It has the pad until it closes, and
 // until the button that closed it is let go.
-enum class Panel { kNone, kBriefing, kDebrief };
+enum class Panel { kNone, kBriefing };
 Panel g_panel = Panel::kNone;
 enum class PanelPad { kOff, kOpen, kClosing };
 std::atomic<PanelPad> g_panel_pad{PanelPad::kOff};
@@ -472,21 +480,22 @@ struct Bonded {
            : friendly ? std::vector<std::string>{"1f91d"}
                       : std::vector<std::string>{};
   }
-  uint32_t color(uint32_t other) const { return rival ? kRed : friendly ? kGreen : other; }
+  // Only a rival stands out: the target's mark must not have to compete with a friend's.
+  uint32_t color(uint32_t other) const { return rival ? kRed : other; }
   std::string words() const { return rival ? ", your rival" : friendly ? ", your friend" : ""; }
   // RIVAL or FRIEND
   CardCell Tag(float x) const {
-    return {x, rival ? "RIVAL" : "FRIEND", color(kWhite), icons(), false, true};
+    return {x, rival ? "RIVAL" : "FRIEND", color(kGray), icons(), false, true};
   }
 };
 
-CardCell TargetTag(float x) { return {x, "TARGET", kWhite, {}, false, true}; }
+CardCell TargetTag(float x) { return {x, "TARGET", kWhite, {"1f3af"}, false, true}; }
 
 // A driver's tags on a row of the grid.
 void AddTags(CardRow& row, const DriverPlan& d) {
   if (const Bonded bond(d); bond) {
     row.cells.push_back(bond.Tag(0.20f));
-    row.tint = bond.color(kWhite);
+    row.tint = bond.rival ? kRed : 0;
   }
   if (d.target) {
     row.cells.push_back(TargetTag(0.30f));
@@ -516,11 +525,10 @@ CardRow Glance(const RacePlan& plan) {
     const Bonded bond(*d);
     row.cells.push_back(Stat(0.44f, "TARGET", d->label, bond.color(kWhite), bond.icons()));
     if (!plan.quick) {
-      row.cells.push_back(Stat(0.66f, "TARGET PAYS", Credits(d->bounty)));
+      row.cells.push_back(Stat(0.72f, "TARGET ADDS ABOUT", Credits(d->bounty)));
     }
-  }
-  if (!plan.quick) {
-    row.cells.push_back(Stat(0.84f, "WIN BONUS", Credits(plan.win_bonus)));
+  } else {
+    row.cells.push_back(Stat(0.44f, "TARGET", "None yet", kDim));
   }
   return row;
 }
@@ -594,7 +602,7 @@ void AddBonds(std::vector<CardRow>& rows, const RacePlan& plan) {
     rows.push_back(Line(Kind::kText,
                         std::format("Your friend: {}. Often moves over for you{}", friends,
                                     plan.quick ? "." : ", so pays less as your target."),
-                        kGreen, {"1f91d"}));
+                        kGray, {"1f91d"}));
   }
 }
 
@@ -701,7 +709,9 @@ void BuildBriefing() {
   if (g_picker < g_listed.size()) {
     const DriverPlan& d = plan.drivers[g_listed[g_picker]];
     rows.push_back(Flavor(About(g_listed[g_picker])));
-    rows.push_back(Gist(std::format("Finish ahead of {} for {}{}.", d.label, Credits(d.bounty),
+    rows.push_back(Gist(std::format("Finish ahead of {} to add about {}{}. Finishing alone pays "
+                                    "about a third of a race's money.",
+                                    d.label, Credits(d.bounty),
                                     d.rival      ? ", rival bonus included"
                                     : d.friendly ? ", less than usual because they help you"
                                                  : "")));
@@ -765,7 +775,6 @@ void BuildQuickDebrief() {
   }
   rows.push_back(Gap());
   rows.push_back(Gist("A Quick Race: no credits, and nothing is kept."));
-  rows.push_back(Prompts({{"B", "BACK"}}));
   g_debrief = {std::move(card)};
 }
 
@@ -779,39 +788,26 @@ void BuildDebrief() {
   left.rows.push_back({Kind::kStats,
                        {Stat(0.0f, "FINISHED", std::format("{} of {}", Ordinal(out.place), out.cars)),
                         Stat(0.5f, "ESTIMATED", Ordinal(out.expected))}});
-  left.rows.push_back(Header({{0.0f, "WINNINGS"}}));
-  const auto money = [&](std::string what, int64_t credits, uint32_t color = kGray,
-                         std::vector<std::string> icons = {}) {
-    left.rows.push_back({Kind::kTable, {{0.0f, std::move(what), color, std::move(icons)},
-                                        {1.0f, Credits(credits), kWhite, {}, true}}});
-  };
   if (g_winnings) {
-    money("Race", *g_winnings);
-  }
-  if (!out.bounties.empty()) {
-    const BountyResult& target = out.bounties.front();
-    const Bonded bond(target);
-    // A rival's bonus has its own line.
-    const int base = target.rival && target.bond_times > 1
-                         ? int(std::lround(target.credits / double(target.bond_times) / 10.0)) * 10
-                         : target.credits;
-    money(std::format("{} {}", target.hit ? "Target beaten:" : "Target missed:", target.label), base,
-          bond.color(kGray), bond.icons());
-    if (target.credits > base) {
-      money("Rival bonus", target.credits - base, kRed);
-    } else if (target.hit && target.friendly) {
-      left.rows.push_back(Gist("Less than usual: a friend helps you."));
+    // What the race pays, until the game's own earnings screen lists it.
+    const RaceMoney paid = PayFor(*g_winnings, out, g_tuning);
+    const auto money = [&](std::string what, int64_t credits, uint32_t color = kGray,
+                           std::vector<std::string> icons = {}) {
+      left.rows.push_back({Kind::kTable, {{0.0f, std::move(what), color, std::move(icons)},
+                                          {1.0f, Credits(credits), kWhite, {}, true}}});
+    };
+    left.rows.push_back(Header({{0.0f, "WINNINGS"}}));
+    money("Finishing", paid.finish);
+    if (!out.bounties.empty()) {
+      const BountyResult& target = out.bounties.front();
+      const Bonded bond(target);
+      money(std::format("{} {}", target.hit ? "Target beaten:" : "Target missed:", target.label),
+            paid.target, bond.color(kGray), bond.icons());
+      if (paid.rival) {
+        money("Rival bonus", paid.rival, kRed);
+      }
     }
   }
-  if (out.win_bonus) {
-    money("Win bonus", out.win_bonus);
-  }
-  left.rows.push_back(Gap());
-  left.rows.push_back({Kind::kStats,
-                       {Stat(0.0f, g_winnings ? "TOTAL" : "ON TOP OF THE RACE'S",
-                             Credits(int64_t(g_winnings.value_or(0)) + out.credits))}});
-  left.rows.push_back(Gist("Paid when you continue."));
-  left.rows.push_back(Gap());
   left.rows.push_back(Header({{0.0f, "CHAMPIONSHIP"}}));
   left.rows.push_back(Flavor(Say(out.standing_after == 1   ? "standings.lead"
                                   : out.standing_after <= 5 ? "standings.chase"
@@ -827,7 +823,10 @@ void BuildDebrief() {
 
   Card right{0.586f, 0.045f, 0.387f, 0.91f};
   right.rows.push_back(Title("WHAT CHANGED", "FOR THE NEXT RACE"));
-  right.rows.insert(right.rows.end(), g_bond_rows.begin(), g_bond_rows.end());
+  if (!g_bond_rows.empty()) {
+    right.rows.push_back(Header({{0.0f, "RIVALS AND FRIENDS"}}));
+    right.rows.insert(right.rows.end(), g_bond_rows.begin(), g_bond_rows.end());
+  }
   for (const aireactions::ChangeGist& change : aireactions::GistOf(out.changes)) {
     right.rows.push_back(Flavor(Say(change.situation, change.label, change.n)));
     right.rows.push_back(Gist(change.text));
@@ -836,7 +835,6 @@ void BuildDebrief() {
   if (right.rows.size() == 1) {
     right.rows.push_back(Gist("Nothing this time."));
   }
-  right.rows.push_back(Prompts({{"B", "BACK"}}));
   g_debrief = {std::move(left), std::move(right)};
 }
 
@@ -855,7 +853,7 @@ void ClosePanel() {
   if (g_panel == Panel::kNone) {
     return;
   }
-  REXLOG_INFO("AI career: the {} is closed", g_panel == Panel::kBriefing ? "briefing" : "debrief");
+  REXLOG_INFO("AI career: the briefing is closed");
   g_panel = Panel::kNone;
   g_panel_seen.store(HostSeconds());
   PanelPad open = PanelPad::kOpen;
@@ -934,7 +932,7 @@ void MakePlan(const std::vector<int>& ids) {
     prize = std::max(500, int(std::lround(double(prize) * laps / table_laps / 100.0)) * 100);
   }
   RacePlan plan = g_season.Plan(field, g_tuning, known ? race->event : g_next_event, g_next_race,
-                                laps, prize, RacesIn(past));
+                                g_next_laps > 0 ? RunLaps() : laps, prize, RacesIn(past));
   KeepPicks(plan);
   g_plan = std::move(plan);
 }
@@ -954,12 +952,7 @@ void ListDrivers() {
   }
   std::ranges::sort(g_listed, {}, [](size_t i) { return g_plan.drivers[i].grid; });
   g_odds_line = Odds(g_plan);
-  g_picker = 0;
-  for (size_t i = 0; i < g_listed.size(); ++i) {
-    if (g_plan.drivers[g_listed[i]].target) {
-      g_picker = i;
-    }
-  }
+  g_picker = kNoPick;
 }
 
 void LogEstimate() {
@@ -986,6 +979,8 @@ void LogPlan(bool by_name, bool same_order, const std::string& list) {
 }
 
 }  // namespace
+
+bool PostRaceCards();
 
 bool Enabled() {
   return REXCVAR_GET(fm4_ai_career) && REXCVAR_GET(fm4_ai_reactions) &&
@@ -1121,9 +1116,15 @@ void AssignGrid(uint8_t* base, uint32_t begin, uint32_t end, bool quick) {
   }
   g_drawn = true;
   const uint32_t settings = Word(base, begin + 8);
-  const uint32_t laps =
+  uint32_t laps =
       InGuest(settings, kSettingsLaps + 4) ? Word(base, settings + kSettingsLaps) : 0;
-  g_next_laps = laps <= 200 ? int(laps) : 0;
+  // The settings hold the laps as raced, the extra one included (game_hooks.cpp puts it into
+  // the lap queries); the prizes go by the distance without it.
+  g_run_laps.store(laps <= 200 ? int(laps) : 0);
+  const bool longer = ExtraLap() && laps > 1 && laps <= 200 &&
+                      !LaplessTrack(int(Word(base, settings + kSettingsTrack)));
+  g_next_laps = laps <= 200 ? int(laps) - longer : 0;
+  REXLOG_INFO("AI career: the race runs {} laps", g_run_laps.load());
   g_quick_waits.store(quick && QuickEnabled() && end - begin > kEntrySize);
   const bool solo = std::ranges::find(kSoloEvents, g_next_event) != std::end(kSoloEvents);
   if (!Enabled() || quick || solo || (g_next_event == 0 && g_next_race == 0) ||
@@ -1231,6 +1232,44 @@ void AssignGrid(uint8_t* base, uint32_t begin, uint32_t end, bool quick) {
   BuildBriefing();
 }
 
+int RunLaps() { return g_run_laps.load(std::memory_order_relaxed); }
+
+bool ExtraLap() { return REXCVAR_GET(fm4_ai_extra_lap); }
+
+bool LengthenRaceQuery(char* sql, size_t length) {
+  if (!ExtraLap()) {
+    return false;
+  }
+  constexpr std::string_view kById = "SELECT TrackId,NumLaps,TimeOfDayIndex FROM Races WHERE Id=";
+  constexpr std::string_view kByTrack = "SELECT Id,NumLaps FROM Races WHERE TrackId=";
+  const std::string_view text(sql, length);
+  const RaceRow* race = nullptr;
+  if (text.starts_with(kById)) {
+    const int id = std::atoi(sql + kById.size());
+    const auto at = std::ranges::find(kRaces, id, &RaceRow::id);
+    race = at != std::end(kRaces) ? &*at : nullptr;
+  } else if (text.starts_with(kByTrack)) {
+    const size_t event_at = text.find("EventId=");
+    if (event_at != std::string_view::npos) {
+      const int track = std::atoi(sql + kByTrack.size());
+      const int event = std::atoi(sql + event_at + 8);
+      const auto at = std::ranges::find_if(kRaces, [&](const RaceRow& row) {
+        return row.event == event && row.track == track;
+      });
+      race = at != std::end(kRaces) ? &*at : nullptr;
+    }
+  }
+  const size_t laps_at = text.find("NumLaps");
+  if (!race || race->laps == 0 || LaplessTrack(race->track) || laps_at == std::string_view::npos) {
+    return false;
+  }
+  // The column becomes the number, as wide as its name: the statement keeps its length.
+  std::string number = std::to_string(race->laps + 1);
+  number.resize(7, ' ');
+  std::memcpy(sql + laps_at, number.data(), 7);
+  return true;
+}
+
 bool QuickWaits() { return g_quick_waits.load(std::memory_order_relaxed); }
 
 void QuickField(const std::vector<std::pair<std::string, int>>& grid) {
@@ -1252,7 +1291,7 @@ void QuickField(const std::vector<std::pair<std::string, int>>& grid) {
   }
   std::ranges::sort(field, {}, &FieldEntry::name);
   static std::mt19937 random{std::random_device{}()};
-  RacePlan plan = QuickPlan(field, g_next_laps, random);
+  RacePlan plan = QuickPlan(field, RunLaps(), random);
   KeepPicks(plan);
   g_plan = std::move(plan);
   g_plan.cars = int(grid.size());
@@ -1310,7 +1349,7 @@ void Tick(const uint8_t* base) {
   }
   g_prerace = pre;
   g_postrace = post;
-  if ((g_panel == Panel::kBriefing && !pre) || (g_panel == Panel::kDebrief && !post)) {
+  if (g_panel == Panel::kBriefing && !pre) {
     ClosePanel();  // its menu is gone
   }
 }
@@ -1324,16 +1363,12 @@ bool HasBriefing() {
          (g_quick_waits.load() || (Active() && g_phase == Phase::kGrid && g_briefing));
 }
 
-bool HasDebrief() {
-  const std::lock_guard lock(g_mutex);
-  return REXCVAR_GET(fm4_ai_career_cards) && g_phase == Phase::kFinished;
-}
-
 void OpenBriefing() {
   const std::lock_guard lock(g_mutex);
   if (g_panel != Panel::kNone || g_phase != Phase::kGrid || !g_briefing || g_quick_waits.load()) {
     return;
   }
+  g_picker = kNoPick;
   BuildBriefing();
   if (g_briefing) {
     OpenPanel(Panel::kBriefing);
@@ -1341,19 +1376,13 @@ void OpenBriefing() {
   }
 }
 
-void OpenDebrief() {
-  const std::lock_guard lock(g_mutex);
-  if (g_panel != Panel::kNone || g_phase != Phase::kFinished) {
-    return;
-  }
-  if (g_debrief.empty()) {
-    g_plan.quick ? BuildQuickDebrief() : BuildDebrief();
-  }
-  OpenPanel(Panel::kDebrief);
-  REXLOG_INFO("AI career: the debrief is open");
-}
-
 double MenuIdle(double idle_seconds) {
+  {
+    const std::lock_guard lock(g_mutex);
+    if (PostRaceCards()) {
+      return 0.0;  // the menu stays, with the debrief beside it
+    }
+  }
   return g_panel_pad.load(std::memory_order_relaxed) != PanelPad::kOff
              ? 0.0
              : std::min(idle_seconds, HostSeconds() - g_panel_seen.load(std::memory_order_relaxed));
@@ -1364,14 +1393,23 @@ void NoteWinnings(uint32_t amount) {
   if (Active() && g_winnings != amount) {
     REXLOG_INFO("AI career: the race's winnings are {} CR", amount);
     g_winnings = amount;
-    if (g_panel != Panel::kDebrief) {
-      g_debrief.clear();
-    }
+    g_debrief.clear();
   }
 }
 
 void PadRead(uint8_t* base, uint32_t state, uint32_t result) {
-  if (g_panel_pad.load(std::memory_order_relaxed) == PanelPad::kOff || result != 0) {
+  if (result != 0) {
+    return;
+  }
+  if (g_panel_pad.load(std::memory_order_relaxed) == PanelPad::kOff) {
+    // A short press of down, for the menu behind a briefing that picked a target.
+    if (g_step_reads > 0) {
+      const std::lock_guard lock(g_mutex);
+      if (g_step_reads > 0) {
+        --g_step_reads;
+        base[state + 5] |= 2;
+      }
+    }
     return;
   }
   const std::lock_guard lock(g_mutex);
@@ -1390,14 +1428,11 @@ void PadRead(uint8_t* base, uint32_t state, uint32_t result) {
   g_pad_previous = buttons;
   if (g_panel_pad.load() == PanelPad::kClosing) {
     if (buttons == 0) {
+      if (std::exchange(g_step_down, false)) {
+        g_step_reads = 6;
+      }
       g_panel_pad.store(PanelPad::kOff);
       g_panel_seen.store(HostSeconds());
-    }
-    return;
-  }
-  if (g_panel == Panel::kDebrief) {
-    if (pressed & (kA | kB | kStart)) {
-      ClosePanel();
     }
     return;
   }
@@ -1409,19 +1444,24 @@ void PadRead(uint8_t* base, uint32_t state, uint32_t result) {
     return;
   }
   if (pressed & kUp) {
-    g_picker = (g_picker + g_listed.size() - 1) % g_listed.size();
+    g_picker = g_picker == kNoPick || g_picker == 0 ? g_listed.size() - 1 : g_picker - 1;
   }
   if (pressed & kDown) {
-    g_picker = (g_picker + 1) % g_listed.size();
+    g_picker = g_picker == kNoPick ? 0 : (g_picker + 1) % g_listed.size();
   }
-  if (pressed & kA) {
+  if ((pressed & kA) && g_picker < g_listed.size()) {
     const DriverPlan& d = g_plan.drivers[g_listed[g_picker]];
-    if (g_plan.PickTarget(g_listed[g_picker])) {
-      REXLOG_INFO("AI career: {} is the target{}", d.label,
-                  d.rival ? " (a rival)" : d.friendly ? " (a friend)" : "");
-    }
+    g_plan.PickTarget(g_listed[g_picker]);
+    REXLOG_INFO("AI career: {} is the target{}", d.label,
+                d.rival ? " (a rival)" : d.friendly ? " (a friend)" : "");
+    // Chosen: the briefing closes and the menu moves on to the button below it.
+    g_picker = kNoPick;
+    BuildBriefing();
+    g_step_down = true;
+    ClosePanel();
+    return;
   }
-  if (pressed & (kUp | kDown | kA)) {
+  if (pressed & (kUp | kDown)) {
     BuildBriefing();
   }
 }
@@ -1476,27 +1516,14 @@ void SetOff(double wall_seconds) {
     return;
   }
   g_phase = Phase::kRacing;
-  Card card{0.19f, 0.115f, 0.4f, 0.2f};  // beside the reputation, over the feed
-  card.rows.push_back(Flavor(Say(g_plan.momentum > 0   ? "start.hot"
-                                 : g_plan.momentum < 0 ? "start.cold"
-                                                       : "start.even")));
-  CardRow glance{Kind::kStats, {Stat(0.0f, "ESTIMATED FINISH", Ordinal(g_plan.estimate.place))}};
+  g_banner.reset();
   if (const DriverPlan* const d = g_plan.Target()) {
-    const Bonded bond(*d);
-    glance.cells.push_back(Stat(0.36f, "TARGET", d->label, bond.color(kWhite), bond.icons()));
-    if (!g_plan.quick) {
-      glance.cells.push_back(Stat(0.72f, "PAYS", Credits(d->bounty)));
-    }
+    Card card{0.0f, 0.22f, 1.0f, 0.1f};
+    card.plain = true;
+    card.rows.push_back(Line(Kind::kTitle, "Objective: beat " + d->label, kWhite, {"1f3af"}));
+    g_banner = std::move(card);
+    g_banner_at = wall_seconds;
   }
-  card.rows.push_back(std::move(glance));
-  if (const std::string rivals = NamesOf(g_plan, &DriverPlan::rival); !rivals.empty()) {
-    card.rows.push_back(Line(Kind::kText, "Rivals: " + rivals, kRed, {"1f5e1"}));
-  }
-  if (const std::string ally = NamesOf(g_plan, &DriverPlan::friendly); !ally.empty()) {
-    card.rows.push_back(Line(Kind::kText, "Friend: " + ally, kGreen, {"1f91d"}));
-  }
-  g_banner = std::move(card);
-  g_banner_at = wall_seconds;
 }
 
 bool WantsFinish() {
@@ -1551,14 +1578,11 @@ void Finish(std::vector<FinishEntry> order) {
   REXLOG_INFO("AI career: finished P{} of {} (expected P{}):{}", g_outcome.place, g_outcome.cars,
               g_outcome.expected, list);
   for (const BountyResult& bounty : g_outcome.bounties) {
-    REXLOG_INFO("AI career:   target {} {}: {} CR", bounty.label, bounty.hit ? "beaten" : "missed",
-                bounty.credits);
+    REXLOG_INFO("AI career:   target {} {}", bounty.label, bounty.hit ? "beaten" : "missed");
   }
   for (const SeasonChange& change : g_outcome.changes) {
     REXLOG_INFO("AI career:   {}", change.text);
   }
-  REXLOG_INFO("AI career:   {} CR on top of the winnings once the race is booked",
-              g_outcome.credits);
 }
 
 uint32_t Payout(uint32_t amount) {
@@ -1572,14 +1596,16 @@ uint32_t Payout(uint32_t amount) {
     REXLOG_INFO("AI career: a Quick Race: {} CR from the game, nothing added or kept", amount);
     return amount;
   }
+  const RaceMoney money = PayFor(amount, g_outcome, g_tuning);
+  g_next.Book(money);
+  const uint32_t total = uint32_t(money.total());
+  REXLOG_INFO("AI career: race booked: of {} CR winnings, {} CR for finishing + {} CR target + {} "
+              "CR rival = {} CR", amount, money.finish, money.target, money.rival, total);
   g_season = std::move(g_next);
   g_next = Season{};
   g_phase = Phase::kPaid;
   g_active.store(false);
   Save();
-  const uint32_t total = amount + uint32_t(std::max(0, g_outcome.credits));
-  REXLOG_INFO("AI career: race booked: {} CR winnings + {} CR bounties = {} CR", amount,
-              g_outcome.credits, total);
   return total;
 }
 
@@ -1635,10 +1661,13 @@ void TellBonds(std::vector<BondNotice> notices, double wall_seconds) {
                                                                     : "unfriend",
                      notice.bond.name);
     }
-    rows.push_back(Line(Kind::kTable, title, color,
-                        notice.bond.kind == BondKind::kNewRival    ? std::vector<std::string>{"1f5e1"}
-                        : notice.bond.kind == BondKind::kNewFriend ? std::vector<std::string>{"1f91d"}
-                                                                   : std::vector<std::string>{}));
+    CardRow heading = Line(Kind::kTable, title, color,
+                           notice.bond.kind == BondKind::kNewRival    ? std::vector<std::string>{"1f5e1"}
+                           : notice.bond.kind == BondKind::kNewFriend ? std::vector<std::string>{"1f91d"}
+                                                                      : std::vector<std::string>{});
+    heading.tint = color;
+    heading.selected = true;  // a status change stands out
+    rows.push_back(std::move(heading));
     rows.push_back(Flavor(line));
     rows.push_back(Gist(effect + "."));
     rows.push_back(Gap());
@@ -1672,9 +1701,18 @@ void RaceOver() {
 // The notice stays off the post-race menu: the debrief has it there.
 bool NoticeAlone() { return !g_postrace; }
 
+// The debrief is up whenever the post-race menu is, until the race is left.
+bool PostRaceCards() {
+  return g_postrace && REXCVAR_GET(fm4_ai_career_cards) &&
+         (g_phase == Phase::kFinished || g_phase == Phase::kPaid);
+}
+
 std::vector<Card> VisibleCards(double wall_seconds) {
   const std::lock_guard lock(g_mutex);
-  if (g_panel == Panel::kDebrief) {
+  if (PostRaceCards()) {
+    if (g_debrief.empty()) {
+      g_plan.quick ? BuildQuickDebrief() : BuildDebrief();
+    }
     return g_debrief;
   }
   std::vector<Card> cards;
@@ -1696,7 +1734,7 @@ std::vector<Card> VisibleCards(double wall_seconds) {
 
 bool Showing(double wall_seconds) {
   const std::lock_guard lock(g_mutex);
-  return g_panel != Panel::kNone || (g_banner && wall_seconds - g_banner_at < kBannerSeconds) ||
+  return PostRaceCards() || g_panel != Panel::kNone || (g_banner && wall_seconds - g_banner_at < kBannerSeconds) ||
          (g_notice && NoticeAlone() && wall_seconds - g_notice_at < kNoticeSeconds);
 }
 
@@ -1712,7 +1750,7 @@ void DrawSection() {
   const int standing = g_season.StandingOf("");
   ImGui::TextWrapped("%s", (standing == 1 ? lead : chase).text.c_str());
   const int level = std::min(g_season.field_level, tuning.field_levels);
-  ImGui::Text("%d races. You are %s with %d points. Bounties earned: %s.", g_season.races,
+  ImGui::Text("%d races. You are %s with %d points. Target money earned: %s.", g_season.races,
               Ordinal(standing).c_str(), g_season.player.points,
               Credits(g_season.bounty_bank).c_str());
   ImGui::Text("Field level %d: every driver %s skill.", level,
@@ -1765,18 +1803,16 @@ void DrawSection() {
     ImGui::TextWrapped("Momentum %s %+d: %s. %s.", std::string(MomentumLabel(g_plan.momentum)).c_str(),
                        g_plan.momentum, MomentumEffect(g_plan.momentum, g_tuning).c_str(),
                        FieldText(g_plan).c_str());
-    ImGui::TextWrapped("%s %s", (RivalEffect() + " (rivals).").c_str(),
-                       std::format("Base bounty {}, win bonus {}.", Credits(g_plan.base_bounty),
-                                   Credits(g_plan.win_bonus)).c_str());
+    ImGui::TextWrapped("%s", (RivalEffect() + " (rivals).").c_str());
     for (const DriverPlan& d : g_plan.drivers) {
-      ImGui::BulletText("%s%s: rating %.0f, expected %s, form %s. %s. Torque x%.2f.%s Bounty %s: "
-                        "strength x%.2f, grudge x%.2f, rival or friend x%.2f.",
+      ImGui::BulletText("%s%s: rating %.0f, expected %s, form %s. %s. Torque x%.2f.%s Target adds "
+                        "about %s (strength x%.2f).",
                         d.label.c_str(), d.target ? " (target)" : "", d.rating,
                         Ordinal(d.expected).c_str(), FormText(d.form).c_str(),
                         Receipt(d, g_plan.field_level).c_str(), d.torque,
                         d.heat ? std::format(" Grudge {}: {}.", d.heat, GrudgeEffect(d.heat, g_tuning)).c_str()
                                : "",
-                        Credits(d.bounty).c_str(), d.bounty_strength, d.bounty_grudge, d.bounty_bond);
+                        Credits(d.bounty).c_str(), d.bounty_strength);
       if (d.friendly) {
         ImGui::Text("    %s.", FriendEffect(d.name).c_str());
       }
