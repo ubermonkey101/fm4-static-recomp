@@ -67,7 +67,7 @@ Everything the AI drivers do because of the player, as one mod: one switch on th
     list, up at the bottom, A makes one the target, closes the briefing and moves the menu to START
     RACE. Without a target there is no target pay.
   - **Money** (all in the F3 sliders): finishing pays about a third of what a race usually pays;
-    beating the target from 3rd makes up the rest, from 1st about 10 % more than usual, and a rival
+    beating the target from 3rd makes up the rest (12 % more for every place the target should finish ahead of you, 12 % less behind, 0.5 to 1.6 times), from 1st about 10 % more than usual, and a rival
     target beaten from 1st about 20 % more. A friend target pays half. It is added when the race is
     booked (CONTINUE).
   - **Estimated finish:** the likeliest place and a range, from where the player finished in past career

@@ -93,8 +93,9 @@ TEST_CASE("A rival pays more and a friend less", "[ai_season]") {
   RacePlan plan = season.Plan(field, tuning, 72, 2930, 3, 4900);
   REQUIRE(plan.drivers[1].rival);
   REQUIRE(Near(plan.drivers[1].bounty_bond, 1.5));
-  REQUIRE(Near(plan.drivers[1].bounty_times, 3.0));  // x2 for two places, x1.5
-  REQUIRE(plan.drivers[1].bounty == 9770);  // two thirds of 2.6 prizes, +10%
+  REQUIRE(Near(plan.drivers[1].bounty_times, 1.24 * 1.5));  // +12% a place ahead, x1.5
+  // Two thirds of 2.6 prizes, +24% for the strength, and 10% of 2.6 prizes for a rival.
+  REQUIRE(std::abs(plan.drivers[1].bounty - (4900 * 2.6 * (2.0 / 3.0) * 1.24 + 4900 * 2.6 * 0.1)) <= 20);
   REQUIRE(Near(plan.drivers[2].bounty_bond, 0.5));
   REQUIRE(std::abs(plan.drivers[2].bounty - Plan(season).drivers[2].bounty / 2) <= 10);
   REQUIRE(Near(plan.drivers[3].bounty_bond, 1.0));
@@ -155,18 +156,18 @@ TEST_CASE("The estimated finish follows past races", "[ai_season]") {
   REQUIRE(season.Estimate({}).place == 1);
 }
 
-TEST_CASE("A bounty doubles for every two places ahead, and has a floor", "[ai_season]") {
+TEST_CASE("A bounty pays 12 % more for every place ahead, and has a floor", "[ai_season]") {
   Season season;
   const SeasonTuning tuning;
   RacePlan plan = Plan(season);
   REQUIRE(plan.base_bounty == 490);
-  REQUIRE(Near(plan.drivers[1].bounty_times, 2.0));  // P2 to the player's P4
-  REQUIRE(plan.drivers[1].bounty == 8490);
-  REQUIRE(Near(plan.drivers[6].bounty_times, 0.5));  // P8: the floor
+  REQUIRE(Near(plan.drivers[1].bounty_times, 1.24));  // P2 to the player's P4
+  REQUIRE(std::abs(plan.drivers[1].bounty - 4900 * 2.6 * (2.0 / 3.0) * 1.24) <= 20);
+  REQUIRE(plan.drivers[6].bounty_times <= 0.55);  // P8: about the floor
   season.drivers["P.Muller"].heat = 2;
   plan = Plan(season);
-  REQUIRE(Near(plan.drivers[1].bounty_times, 3.0));  // +25% a level
-  // A championship's 12 cars with the player expected last: one first prize at most.
+  REQUIRE(Near(plan.drivers[1].bounty_times, 1.24 * 1.5));  // +25% a level
+  // A championship's 12 cars with the player expected last: 1.6 times the usual at most.
   std::vector<FieldEntry> field;
   for (int i = 0; i < 11; ++i) {
     field.push_back({std::string("X.") + char('A' + i), "X", 100 + i});
@@ -175,7 +176,7 @@ TEST_CASE("A bounty doubles for every two places ahead, and has a floor", "[ai_s
   season.player.rating = 1000;
   season.races = 1;
   plan = season.Plan(field, tuning, 605, 2797, 2, 5000);
-  REQUIRE(Near(plan.drivers[0].bounty_times, 10.0));
+  REQUIRE(Near(plan.drivers[0].bounty_times, 1.6));
 }
 
 TEST_CASE("A Quick Race has three rivals and a friend at random, and pays nothing", "[ai_season]") {
@@ -238,9 +239,12 @@ TEST_CASE("Finishing pays a third, beating the target the rest and more from the
     return PayFor(winnings, raced.Finish(plan, Order(place), tuning), tuning);
   };
   REQUIRE(money(1, 9000).finish == 3000);
-  REQUIRE(money(1, 9000).total() == 9900);
-  REQUIRE(money(2, 9000).total() == 9450);
-  REQUIRE(money(3, 9000).total() == 9000);
+  // The weakest target pays its share (about half) of the rest.
+  const double share = plan.drivers[6].bounty_strength;
+  REQUIRE(share < 0.6);
+  REQUIRE(money(1, 9000).total() == 3000 + int(std::lround(6900 * share / 10.0)) * 10);
+  REQUIRE(money(2, 9000).total() == 3000 + int(std::lround(6450 * share / 10.0)) * 10);
+  REQUIRE(money(3, 9000).total() == 3000 + int(std::lround(6000 * share / 10.0)) * 10);
   REQUIRE(money(8, 9000).total() == 3000);  // the target finished ahead
   REQUIRE(money(1, 9000).rival == 0);
 
@@ -248,8 +252,9 @@ TEST_CASE("Finishing pays a third, beating the target the rest and more from the
   const RaceOutcome outcome = raced.Finish(plan, Order(1), tuning);
   REQUIRE(raced.bounty_bank == 0);
   raced.Book(PayFor(9000, outcome, tuning));
-  REQUIRE(raced.bounty_bank == 6900);
-  REQUIRE(raced.log.back().targets.front().credits == 6900);
+  const int paid = int(std::lround(6900 * share / 10.0)) * 10;
+  REQUIRE(raced.bounty_bank == paid);
+  REQUIRE(raced.log.back().targets.front().credits == paid);
 }
 
 TEST_CASE("Ratings follow the finish and stay balanced", "[ai_season]") {
