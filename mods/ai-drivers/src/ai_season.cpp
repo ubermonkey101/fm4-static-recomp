@@ -378,15 +378,15 @@ RacePlan Season::Plan(const std::vector<FieldEntry>& field, const SeasonTuning& 
     d.catch_up = std::pow(t.grudge_catch_up, float(d.heat));
 
     const double ahead = plan.player_expected - d.expected;  // places they should finish ahead
-    // A 12-car field has gaps of 11 places: 45 times the base without the limit.
-    const double gap = std::min(std::exp2(ahead / 2.0), double(t.bounty_most));
-    d.bounty_strength = float(std::max(double(t.bounty_floor), gap));
+    // Each place they should finish ahead of the player is worth 12 % more, each one behind 12 % less:
+    // around the usual pay over a field, and no more than 1.6 times it.
+    d.bounty_strength = float(std::clamp(1.0 + 0.12 * ahead, double(t.bounty_floor), 1.6));
     d.bounty_grudge = 1 + t.bounty_grudge * float(d.heat);
     d.bounty_bond = d.rival ? t.bounty_rival : d.friendly ? t.bounty_friend : 1.0f;
     d.bounty_times = d.bounty_strength * d.bounty_grudge * d.bounty_bond;
     // What beating them from 3rd adds to finishing: the rest of the usual pay.
     const double usual = prize * double(t.usual_winnings);
-    d.bounty = RoundCredits(usual * (1.0 - t.finish_share) *
+    d.bounty = RoundCredits(usual * (1.0 - t.finish_share) * double(d.bounty_strength) *
                                 (d.friendly ? double(t.friend_pay) : 1.0) +
                             (d.rival ? usual * t.rival_bonus : 0.0));
     plan.drivers.push_back(std::move(d));
@@ -447,10 +447,8 @@ RaceMoney PayFor(int64_t winnings, const RaceOutcome& out, const SeasonTuning& t
   const BountyResult& target = out.bounties.front();
   const double times = out.place == 1 ? t.first_pay : out.place == 2 ? t.second_pay : 1.0f;
   double rest = std::max(0.0, usual * times - money.finish);
-  // Below the podium an easy target is worth less.
-  if (out.place > 3) {
-    rest *= std::clamp(double(target.strength), double(t.bounty_floor), 1.0);
-  }
+  // A stronger target pays more, a weaker one less.
+  rest *= std::clamp(double(target.strength), double(t.bounty_floor), 1.6);
   if (target.friendly) {
     rest *= t.friend_pay;
   }
