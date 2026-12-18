@@ -69,7 +69,9 @@ Everything the AI drivers do because of the player, as one mod: one switch on th
   - **Money** (all in the F3 sliders): finishing pays about a third of what a race usually pays;
     beating the target from 3rd makes up the rest (12 % more for every place the target should finish ahead of you, 12 % less behind, 0.5 to 1.6 times), from 1st about 10 % more than usual, and a rival
     target beaten from 1st about 20 % more. A friend target pays half. It is added when the race is
-    booked (CONTINUE).
+    booked (CONTINUE), and the game's own earnings screen after it shows it: the place's row the
+    finishing pay, DIFFICULTY becomes "TARGET BEATEN: NAME" (or missed), RACE FEATS the rival bonus,
+    no damage, and the total paid.
   - **Estimated finish:** the likeliest place and a range, from where the player finished in past career
     races (the latest count most, and the drivers' memory covers those from before the season), how
     often they beat each of these drivers, and the ratings. With few races the card says so. Momentum
@@ -81,8 +83,13 @@ Everything the AI drivers do because of the player, as one mod: one switch on th
   - **Momentum** (-3 to +3) and driver **form**: beat expectations and the field wakes up, do worse and
     it relaxes.
   - **Rival upgrades:** teams upgrade on their own, when the player does, and pull ahead when the
-    player does not; a driver in a better car has a wrench.
+    player does not; a driver in a better car has a wrench. A team's steps stop at the top of the
+    class the player's car is in, and its car's PI (the pause menu's list) shows the steps it got.
   - In the race, icons only: a white reticle on the target, flames, a wrench, on the bubbles and the radar.
+  - **OTHER DRIVERS** (`--fm4_ai_other_drivers`): Play Career's GO RACE has it in place of RIVALS
+    (online only): every driver of the season by the championship, how they feel about the player
+    (rival, friend, grudge), their form and their car against the player's. Up and down scroll, B
+    goes back.
   - **Debrief:** on the post-race menu: the winnings, the championship, and what the race changed,
     with rivalries and friendships highlighted. A rivalry or friendship never ends mid race.
   - **News:** in later races the drivers bring those changes up when they are near the player (a

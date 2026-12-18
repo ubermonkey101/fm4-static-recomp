@@ -6,7 +6,9 @@
 #include <algorithm>
 #include <atomic>
 #include <bit>
+#include <cctype>
 #include <charconv>
+#include <chrono>
 #include <cmath>
 #include <cstdlib>
 #include <cstring>
@@ -38,6 +40,10 @@ REXCVAR_DEFINE_BOOL(fm4_ai_career, true, "Forza Motorsport 4",
 REXCVAR_DEFINE_BOOL(fm4_ai_quick_race, true, "Forza Motorsport 4",
                     "AI drivers, Quick Race (Rev 1): a briefing with three rivals and one friend, "
                     "picked at random, and one target to beat; nothing is kept and nothing is paid");
+REXCVAR_DEFINE_BOOL(fm4_ai_other_drivers, true, "Forza Motorsport 4",
+                    "Play Career: GO RACE's RIVALS is the OTHER DRIVERS page (the season's drivers)");
+REXCVAR_DEFINE_INT32(fm4_ai_spike_pi_steps, 0, "Forza Motorsport 4",
+                     "Diagnostics: every car shows this many upgrade steps more PI");
 REXCVAR_DEFINE_BOOL(fm4_ai_extra_lap, true, "Forza Motorsport 4",
                     "Every lapped race, career or Quick Race, runs one lap longer (Rev 1)");
 REXCVAR_DEFINE_BOOL(fm4_ai_career_grid, true, "Forza Motorsport 4",
@@ -103,6 +109,11 @@ constexpr uint32_t kEntrySize = 12;
 constexpr uint32_t kSettingsLaps = 0x244;  // in the race settings, a grid entry's third word
 constexpr uint32_t kSettingsTrack = 0x4;
 constexpr uint32_t kGridSlot = 0x30C8;
+constexpr uint32_t kPlayerPi = 0x3278;  // the car's performance index, raw (0 to 1)
+// The race's car list the menus show (sub_824A2BB8 fills it from CPlayer: class at +0x3274, PI,
+// names): its pointer, then entries from +784 to +788, each with its CPlayer at +16 and the
+// copied record at +20 {class, PI, ...}.
+constexpr uint32_t kCarListPointer = 0x82DC3844;
 // The race's menu scenes by vtable (Rev 1, seen at run time): CPreRace and CPostRace.
 constexpr uint32_t kPreRaceVtable = 0x82043F3C;
 constexpr uint32_t kPostRaceVtable = 0x82044444;
@@ -119,6 +130,11 @@ uint32_t Word(const uint8_t* base, uint32_t address) {
 
 float Float(const uint8_t* base, uint32_t address) {
   return std::bit_cast<float>(Word(base, address));
+}
+
+void SetFloat(uint8_t* base, uint32_t address, float value) {
+  const uint32_t word = std::byteswap(std::bit_cast<uint32_t>(value));
+  std::memcpy(base + address, &word, 4);
 }
 
 // Every season number: its slider and where it goes.
@@ -234,6 +250,16 @@ Phase g_phase = Phase::kNone;
 std::atomic<bool> g_active{false};
 std::atomic<bool> g_new_grid{false};
 std::atomic<bool> g_quick{false};  // the last grid was a Quick Race's
+// The race's results object, and the earnings screen's lines for the season's money.
+uint8_t* g_results_base = nullptr;
+uint32_t g_results = 0;
+std::string g_earnings_target;  // "Target beaten: NAME", empty when the rows are the game's
+std::chrono::steady_clock::time_point g_earnings_until;
+constexpr uint16_t kDifficultyKey = 0x98;  // InGame's IDS_Difficulty
+constexpr uint16_t kFeatsKey = 0x5507;     // InGame's IDS_RaceFeats
+// The results object's rows: the place's pay, damage, race feats, the total, difficulty.
+constexpr uint32_t kResultPlace = 0x48, kResultDamage = 0x4C, kResultFeats = 0x50,
+                   kResultTotal = 0x54, kResultDifficulty = 0x70;
 std::atomic<bool> g_quick_waits{false};  // and its briefing waits for the drivers' names
 bool g_briefed = false;  // the briefing came up by itself on this race's pre-race menu
 SeasonTuning g_tuning;  // as of the plan
@@ -266,7 +292,15 @@ std::vector<CardRow> g_bond_rows;  // rivalries and friendships the race began o
 
 // What the menu's own BRIEFING or DEBRIEF button opened. It has the pad until it closes, and
 // until the button that closed it is let go.
-enum class Panel { kNone, kBriefing };
+enum class Panel { kNone, kBriefing, kDrivers };
+// The OTHER DRIVERS page (Play Career's GO RACE, in place of RIVALS): the menu it is on, the item
+// the pad is on (0 WORLD TOUR, 1 EVENT LIST, 2 OTHER DRIVERS), and the page's first row.
+bool g_gorace_menu = false;
+int g_gorace_item = 0;
+uint16_t g_menu_previous = 0;
+size_t g_drivers_scroll = 0;
+std::optional<Card> g_drivers_page;
+constexpr size_t kDriversShown = 14;
 Panel g_panel = Panel::kNone;
 enum class PanelPad { kOff, kOpen, kClosing };
 std::atomic<PanelPad> g_panel_pad{PanelPad::kOff};
@@ -854,7 +888,7 @@ void ClosePanel() {
   if (g_panel == Panel::kNone) {
     return;
   }
-  REXLOG_INFO("AI career: the briefing is closed");
+  REXLOG_INFO("AI career: the {} is closed", g_panel == Panel::kDrivers ? "drivers page" : "briefing");
   g_panel = Panel::kNone;
   g_panel_seen.store(HostSeconds());
   PanelPad open = PanelPad::kOpen;
@@ -982,6 +1016,7 @@ void LogPlan(bool by_name, bool same_order, const std::string& list) {
 }  // namespace
 
 bool PostRaceCards();
+void BuildDriversPage();
 
 bool Enabled() {
   return REXCVAR_GET(fm4_ai_career) && REXCVAR_GET(fm4_ai_reactions) &&
@@ -1095,6 +1130,67 @@ void NoteSql(const uint8_t* base, uint32_t sql) {
 
 // --- The grid ---
 
+// The menus' copy of a car's performance index.
+void ShowPi(uint8_t* base, uint32_t player, float pi) {
+  const uint32_t list = Word(base, kCarListPointer);
+  if (!InGuest(list, 792)) {
+    return;
+  }
+  const uint32_t begin = Word(base, list + 784), end = Word(base, list + 788);
+  if (end < begin || end - begin > 4 * 64 || !InGuest(begin, end - begin)) {
+    return;
+  }
+  for (uint32_t at = begin; at < end; at += 4) {
+    const uint32_t entry = Word(base, at);
+    if (InGuest(entry, 28) && Word(base, entry + 16) == player) {
+      SetFloat(base, entry + 24, pi);
+      return;
+    }
+  }
+}
+
+// The teams' upgrades stay inside the event's class: a car gets only the steps that fit under the
+// top of the class the player's car is in, and its performance index shows them.
+template <typename Cars>
+void CapUpgrades(uint8_t* base, const Cars& cars) {
+  float player_pi = 0;
+  for (const auto& car : cars) {
+    if (car.id == 0) {
+      player_pi = Float(base, car.player + kPlayerPi);
+    }
+  }
+  if (!(player_pi > 0.01f && player_pi <= 1.0f)) {
+    REXLOG_INFO("AI career: no performance index for your car ({:.3f}); upgrades not capped",
+                player_pi);
+    return;
+  }
+  const float cap = ClassCapPi(player_pi);
+  for (const auto& car : cars) {
+    const auto d = std::ranges::find(g_plan.drivers, car.id, &DriverPlan::id);
+    if (car.id == 0 || d == g_plan.drivers.end()) {
+      continue;
+    }
+    const float pi = Float(base, car.player + kPlayerPi);
+    if (!(pi > 0.01f && pi <= 1.0f)) {
+      continue;
+    }
+    const int wanted = d->garage_gap;
+    const int fits = StepsUnderCap(pi, cap);
+    if (wanted > fits) {
+      SetGarageGap(*d, fits, g_tuning);
+    }
+    const float shown = std::min(cap, pi + kPiPerStep * float(d->garage_gap));
+    if (d->garage_gap > 0) {
+      SetFloat(base, car.player + kPlayerPi, shown);
+      ShowPi(base, car.player, shown);
+    }
+    if (wanted > 0) {
+      REXLOG_INFO("AI career: {} PI {} -> {} ({} of {} upgrade steps, class top {})", d->label,
+                  DisplayPi(pi), DisplayPi(shown), d->garage_gap, wanted, DisplayPi(cap));
+    }
+  }
+}
+
 void AssignGrid(uint8_t* base, uint32_t begin, uint32_t end, bool quick) {
   g_new_grid.store(true);
   const std::lock_guard lock(g_mutex);
@@ -1128,6 +1224,19 @@ void AssignGrid(uint8_t* base, uint32_t begin, uint32_t end, bool quick) {
   g_next_laps = laps <= 200 ? int(laps) - longer : 0;
   REXLOG_INFO("AI career: the race runs {} laps", g_run_laps.load());
   g_quick_waits.store(quick && QuickEnabled() && end - begin > kEntrySize);
+  if (REXCVAR_GET(fm4_ai_spike_pi_steps) > 0) {
+    // Diagnostics: every car, the human's too, shows this many upgrade steps more.
+    for (uint32_t entry = begin; entry < end; entry += kEntrySize) {
+      const uint32_t player = Word(base, entry);
+      const float pi = InGuest(player, kPlayerPi + 4) ? Float(base, player + kPlayerPi) : 0;
+      if (pi > 0.01f && pi < 1.0f) {
+        const float shown = pi + kPiPerStep * float(REXCVAR_GET(fm4_ai_spike_pi_steps));
+        SetFloat(base, player + kPlayerPi, shown);
+        ShowPi(base, player, shown);
+        REXLOG_INFO("AI career: diagnostics: PI {} -> {}", DisplayPi(pi), DisplayPi(shown));
+      }
+    }
+  }
   const bool solo = std::ranges::find(kSoloEvents, g_next_event) != std::end(kSoloEvents);
   if (!Enabled() || quick || solo || (g_next_event == 0 && g_next_race == 0) ||
       !g_season.readable()) {
@@ -1190,6 +1299,7 @@ void AssignGrid(uint8_t* base, uint32_t begin, uint32_t end, bool quick) {
   }
   std::ranges::sort(ids);
   MakePlan(ids);
+  CapUpgrades(base, cars);
 
   // The grid: the championship upside down.
   std::ranges::sort(cars, {}, &Car::slot);
@@ -1401,6 +1511,35 @@ double MenuIdle(double idle_seconds) {
              : std::min(idle_seconds, HostSeconds() - g_panel_seen.load(std::memory_order_relaxed));
 }
 
+bool OtherDriversPage() { return REXCVAR_GET(fm4_ai_other_drivers) && Enabled(); }
+
+void NoteResults(uint8_t* base, uint32_t results) {
+  const std::lock_guard lock(g_mutex);
+  g_results_base = base;
+  g_results = InGuest(results, 0x80) ? results : 0;
+}
+
+std::optional<std::u16string> EarningsLabel(uint16_t key, std::u16string_view text) {
+  const std::lock_guard lock(g_mutex);
+  if (g_earnings_target.empty() ||
+      std::chrono::steady_clock::now() > g_earnings_until || g_phase != Phase::kPaid) {
+    return std::nullopt;
+  }
+  const auto upper = [](std::string s) {
+    for (char& c : s) {
+      c = char(std::toupper(static_cast<unsigned char>(c)));
+    }
+    return std::u16string(s.begin(), s.end());
+  };
+  if (key == kDifficultyKey && text == u"DIFFICULTY") {
+    return upper(g_earnings_target);
+  }
+  if (key == kFeatsKey && text == u"RACE FEATS") {
+    return upper("Rival bonus");
+  }
+  return std::nullopt;
+}
+
 void NoteWinnings(uint32_t amount) {
   const std::lock_guard lock(g_mutex);
   if (Active() && g_winnings != amount) {
@@ -1412,6 +1551,38 @@ void NoteWinnings(uint32_t amount) {
 
 void PadRead(uint8_t* base, uint32_t state, uint32_t result) {
   if (result != 0) {
+    return;
+  }
+  if (g_panel_pad.load(std::memory_order_relaxed) == PanelPad::kOff && g_gorace_menu) {
+    // GO RACE's menu: the pad's item, and A on OTHER DRIVERS opens the page instead of RIVALS.
+    const std::lock_guard lock(g_mutex);
+    uint8_t* const pad = base + state;
+    constexpr uint16_t kMenuUp = 1, kMenuDown = 2, kMenuA = 0x1000, kMenuB = 0x2000;
+    uint16_t buttons = uint16_t(pad[4] << 8 | pad[5]);
+    const int16_t stick = int16_t(pad[10] << 8 | pad[11]);
+    if (std::abs(int(stick)) > 16000) {
+      buttons |= stick > 0 ? kMenuUp : kMenuDown;
+    }
+    const uint16_t pressed = buttons & ~g_menu_previous;
+    g_menu_previous = buttons;
+    if (pressed & kMenuUp) {
+      g_gorace_item = std::max(0, g_gorace_item - 1);
+    }
+    if (pressed & kMenuDown) {
+      g_gorace_item = std::min(2, g_gorace_item + 1);
+    }
+    if (pressed & kMenuB) {
+      g_gorace_menu = false;
+    } else if (pressed & kMenuA) {
+      g_gorace_menu = false;
+      if (g_gorace_item == 2 && OtherDriversPage()) {
+        std::memset(pad + 4, 0, 12);
+        g_drivers_scroll = 0;
+        BuildDriversPage();
+        OpenPanel(Panel::kDrivers);
+        REXLOG_INFO("AI career: the drivers page is open");
+      }
+    }
     return;
   }
   if (g_panel_pad.load(std::memory_order_relaxed) == PanelPad::kOff) {
@@ -1450,7 +1621,24 @@ void PadRead(uint8_t* base, uint32_t state, uint32_t result) {
     return;
   }
   if (pressed & kB) {
+    const bool drivers = g_panel == Panel::kDrivers;
     ClosePanel();
+    if (drivers) {
+      g_gorace_menu = true;  // back on GO RACE's menu, on OTHER DRIVERS
+      g_gorace_item = 2;
+    }
+    return;
+  }
+  if (g_panel == Panel::kDrivers) {
+    if (pressed & kUp) {
+      g_drivers_scroll = g_drivers_scroll > 0 ? g_drivers_scroll - 1 : 0;
+    }
+    if (pressed & kDown) {
+      ++g_drivers_scroll;
+    }
+    if (pressed & (kUp | kDown)) {
+      BuildDriversPage();
+    }
     return;
   }
   if (g_listed.empty()) {
@@ -1598,6 +1786,33 @@ void Finish(std::vector<FinishEntry> order) {
   }
 }
 
+// The earnings screen shows the season's money: the place's row the finishing pay, DIFFICULTY the
+// target's, RACE FEATS the rival bonus, no damage, and the total paid.
+void ShowMoney(const RaceMoney& money) {
+  g_earnings_target.clear();
+  uint8_t* const base = g_results_base;
+  if (!base || !g_results || !REXCVAR_GET(fm4_ai_career_cards) ||
+      Word(base, g_results + kResultTotal) != g_winnings) {
+    return;
+  }
+  const auto put = [&](uint32_t offset, int value) {
+    const uint32_t word = std::byteswap(uint32_t(value));
+    std::memcpy(base + g_results + offset, &word, 4);
+  };
+  put(kResultPlace, money.finish);
+  put(kResultDifficulty, money.target);
+  put(kResultFeats, money.rival);
+  put(kResultDamage, 0);
+  put(kResultTotal, money.total());
+  const BountyResult* const target = g_outcome.bounties.empty() ? nullptr : &g_outcome.bounties[0];
+  g_earnings_target = !target    ? std::string("No target")
+                      : target->hit ? "Target beaten: " + target->label
+                                    : "Target missed: " + target->label;
+  g_earnings_until = std::chrono::steady_clock::now() + std::chrono::minutes(3);
+  REXLOG_INFO("AI career: the earnings screen shows {} + {} ({}) + {} = {} CR", money.finish,
+              money.target, g_earnings_target, money.rival, money.total());
+}
+
 uint32_t Payout(uint32_t amount) {
   const std::lock_guard lock(g_mutex);
   if (g_phase != Phase::kFinished) {
@@ -1609,11 +1824,14 @@ uint32_t Payout(uint32_t amount) {
     REXLOG_INFO("AI career: a Quick Race: {} CR from the game, nothing added or kept", amount);
     return amount;
   }
-  const RaceMoney money = PayFor(amount, g_outcome, g_tuning);
+  // The game's own winnings, as the results had them: the rows below are rewritten to the season's.
+  const uint32_t winnings = g_winnings.value_or(amount);
+  const RaceMoney money = PayFor(winnings, g_outcome, g_tuning);
   g_next.Book(money);
   const uint32_t total = uint32_t(money.total());
   REXLOG_INFO("AI career: race booked: of {} CR winnings, {} CR for finishing + {} CR target + {} "
-              "CR rival = {} CR", amount, money.finish, money.target, money.rival, total);
+              "CR rival = {} CR", winnings, money.finish, money.target, money.rival, total);
+  ShowMoney(money);
   g_season = std::move(g_next);
   g_next = Season{};
   g_phase = Phase::kPaid;
@@ -1716,8 +1934,81 @@ bool NoticeAlone() { return !g_postrace; }
 
 // The debrief is up whenever the post-race menu is, until the race is left.
 bool PostRaceCards() {
+  // Not over the earnings screen that CONTINUE brings up, which shows the money itself.
   return g_postrace && REXCVAR_GET(fm4_ai_career_cards) &&
-         (g_phase == Phase::kFinished || g_phase == Phase::kPaid);
+         (g_phase == Phase::kFinished || (g_phase == Phase::kPaid && g_earnings_target.empty()));
+}
+
+// Every driver of the season, by the championship: how they feel about the player, their form,
+// and their car against the player's.
+void BuildDriversPage() {
+  Load();
+  const Paddock past = aireactions::PastMemory();
+  Card card{0.278f, 0.045f, 0.695f, 0.91f};
+  auto& rows = card.rows;
+  rows.push_back(Title("OTHER DRIVERS", g_season.races ? std::format("AFTER RACE {}", g_season.races)
+                                                       : std::string("NEW SEASON")));
+  rows.push_back(Gist("How every driver of the season feels about you, how they are going, and "
+                      "how their car compares with yours."));
+  rows.push_back(Header({{0.0f, "POS"}, {0.08f, "DRIVER"}, {0.32f, "PTS"}, {0.40f, "TOWARD YOU"},
+                         {0.70f, "FORM"}, {0.84f, "CAR"}}));
+  const std::vector<StandingRow> standings = g_season.Standings();
+  if (g_drivers_scroll + kDriversShown > standings.size()) {
+    g_drivers_scroll = standings.size() > kDriversShown ? standings.size() - kDriversShown : 0;
+  }
+  for (size_t i = g_drivers_scroll; i < standings.size() && i < g_drivers_scroll + kDriversShown;
+       ++i) {
+    const StandingRow& s = standings[i];
+    const std::string pos = s.racer->points > 0 || s.racer->starts > 0 ? Ordinal(int(i) + 1) : "-";
+    if (!s.driver) {
+      rows.push_back({Kind::kTable, {{0.0f, pos, kWhite},
+                                     {0.08f, "YOU", kWhite},
+                                     {0.32f, std::to_string(s.racer->points), kWhite},
+                                     {0.84f, std::format("+{}", g_season.player.garage), kWhite}}});
+      continue;
+    }
+    const FieldEntry entry = Entry(past, s.name);
+    DriverPlan d;
+    d.rival = entry.rival;
+    d.friendly = entry.friendly && !entry.rival;
+    const Bonded bond(d);
+    std::string feel = d.rival ? "Rival: races you harder"
+                       : d.friendly ? "Friend: often moves over"
+                                    : "Neutral";
+    if (s.driver->heat > 0) {
+      feel = std::format("{}{}Grudge {} of {}", d.rival || d.friendly ? feel : std::string(),
+                         d.rival || d.friendly ? ", " : "", s.driver->heat, kMaxHeat);
+    }
+    const int gap = s.driver->garage - g_season.player.garage;
+    const uint32_t color = bond.color(kGray);
+    CardRow row{Kind::kTable,
+                {{0.0f, pos, color},
+                 {0.08f, entry.label, color},
+                 {0.32f, std::to_string(s.racer->points), color},
+                 {0.40f, feel, s.driver->heat > 0 ? kRed : bond ? color : kDim, bond.icons()},
+                 {0.70f, FormText(s.racer->form), kDim},
+                 {0.84f, gap > 0 ? std::format("{} ahead", gap) : gap < 0 ? "Behind" : "Even",
+                  gap > 0 ? kWhite : kDim}}};
+    row.tint = bond.rival ? kRed : 0;
+    rows.push_back(std::move(row));
+  }
+  rows.push_back(Gap());
+  rows.push_back(Gist(std::format("{} to {} of {}. Form is places better (+) or worse than expected "
+                                  "in the last races; CAR is their upgrades against yours.",
+                                  g_drivers_scroll + 1,
+                                  std::min(standings.size(), g_drivers_scroll + kDriversShown),
+                                  standings.size())));
+  rows.push_back(Prompts({{"U", "SCROLL"}, {"B", "BACK"}}));
+  g_drivers_page = std::move(card);
+}
+
+void GoRaceMenuShown() {
+  const std::lock_guard lock(g_mutex);
+  // The menu asks for its labels again as the pad moves on it: only the first time is a new menu.
+  if (g_panel == Panel::kNone && !g_gorace_menu) {
+    g_gorace_menu = true;
+    g_gorace_item = 0;
+  }
 }
 
 std::vector<Card> VisibleCards(double wall_seconds) {
@@ -1731,6 +2022,9 @@ std::vector<Card> VisibleCards(double wall_seconds) {
   std::vector<Card> cards;
   if (g_panel == Panel::kBriefing && g_briefing) {
     cards.push_back(*g_briefing);
+  }
+  if (g_panel == Panel::kDrivers && g_drivers_page) {
+    cards.push_back(*g_drivers_page);
   }
   const auto fading = [&](const std::optional<Card>& card, double at, double seconds) {
     if (const float alpha = card ? FadeAlpha(wall_seconds - at, seconds) : 0.0f; alpha > 0) {

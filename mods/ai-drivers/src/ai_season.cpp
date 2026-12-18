@@ -194,6 +194,56 @@ bool RacePlan::PickTarget(size_t driver) {
   return true;
 }
 
+void SetGarageGap(DriverPlan& d, int gap, const SeasonTuning& t) {
+  d.garage_gap = std::max(0, gap);
+  d.upgrades = t.garage_skill * float(d.garage_gap);
+  d.skill_uncapped = (1 + d.learning) * (1 + d.studied) * (1 + d.momentum) * (1 + d.hot) *
+                     (1 + d.grudge) * (1 + d.upgrades);
+  d.skill_capped = d.skill_uncapped > t.skill_cap + 1e-5f;
+  d.skill = std::min(d.skill_uncapped, t.skill_cap);
+  const float torque = 1 + t.garage_torque * float(d.garage_gap);
+  d.torque_capped = torque > t.torque_cap + 1e-5f;
+  d.torque = std::min(torque, t.torque_cap);
+}
+
+float ClassCapPi(float pi) {
+  // CarClasses.MaxPerformanceIndex, F to R1, then U.
+  static constexpr float kCaps[] = {0.157f, 0.2224f, 0.282493f, 0.347f, 0.4177f,
+                                    0.53f,  0.6233f,  0.7245f,   0.796f, 0.938f};
+  for (const float cap : kCaps) {
+    if (pi <= cap + 1e-5f) {
+      return cap;
+    }
+  }
+  return 1.0f;
+}
+
+int DisplayPi(float pi) {
+  // The class boundaries as raw and shown numbers (CarClasses), shown linearly between them.
+  static constexpr std::pair<float, float> kPoints[] = {
+      {0.0f, 100.0f},     {0.157f, 200.0f},   {0.2224f, 275.0f}, {0.282493f, 350.0f},
+      {0.347f, 425.0f},   {0.4177f, 500.0f},  {0.53f, 600.0f},   {0.6233f, 700.0f},
+      {0.7245f, 800.0f},  {0.796f, 875.0f},   {0.938f, 998.0f},  {1.0f, 999.0f}};
+  if (pi <= 0) {
+    return 100;
+  }
+  for (size_t i = 1; i < std::size(kPoints); ++i) {
+    const auto [x1, y1] = kPoints[i];
+    if (pi <= x1) {
+      const auto [x0, y0] = kPoints[i - 1];
+      return int(std::lround(y0 + (y1 - y0) * (pi - x0) / (x1 - x0)));
+    }
+  }
+  return 999;
+}
+
+int StepsUnderCap(float pi, float cap) {
+  if (pi <= 0 || cap <= pi) {
+    return 0;
+  }
+  return int(std::floor((cap - pi) / kPiPerStep + 1e-4f));
+}
+
 RacePlan QuickPlan(const std::vector<FieldEntry>& field, int laps, std::mt19937& random) {
   RacePlan plan;
   plan.quick = true;
@@ -365,14 +415,7 @@ RacePlan Season::Plan(const std::vector<FieldEntry>& field, const SeasonTuning& 
     d.momentum = plan.momentum_skill;
     d.hot = FormOf(driver.form) * t.form_skill;
     d.grudge = t.grudge_skill * float(d.heat);
-    d.upgrades = t.garage_skill * float(d.garage_gap);
-    d.skill_uncapped = (1 + d.learning) * (1 + d.studied) * (1 + d.momentum) * (1 + d.hot) *
-                       (1 + d.grudge) * (1 + d.upgrades);
-    d.skill_capped = d.skill_uncapped > t.skill_cap + 1e-5f;
-    d.skill = std::min(d.skill_uncapped, t.skill_cap);
-    const float torque = 1 + t.garage_torque * float(d.garage_gap);
-    d.torque_capped = torque > t.torque_cap + 1e-5f;
-    d.torque = std::min(torque, t.torque_cap);
+    SetGarageGap(d, d.garage_gap, t);
     d.aggression = t.grudge_aggression * float(d.heat);
     d.room = t.grudge_room * float(d.heat);
     d.catch_up = std::pow(t.grudge_catch_up, float(d.heat));
