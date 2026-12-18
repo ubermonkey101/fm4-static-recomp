@@ -20,14 +20,16 @@ namespace fm4_static_recomp::aireactions {
 // From -100 (dirty) to +100 (clean). Racing incidents and the AI's own mistakes do not count.
 class Reputation {
  public:
-  static float Change(Conduct conduct);
+  // A ram costs by its closing speed (m/s): the listed cost at 5 m/s, down to half of it for a
+  // slow one and up to four times for a very fast one. 0: not known.
+  static float Change(Conduct conduct, float closing = 0);
   // CLEAN, FAIR, ROUGH or DIRTY.
   static std::string_view Label(float score);
 
   float score() const { return score_; }
   void set_score(float score);
   // Returns the change.
-  float Apply(Conduct conduct);
+  float Apply(Conduct conduct, float closing = 0);
 
  private:
   float score_ = 0.0f;

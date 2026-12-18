@@ -277,6 +277,8 @@ struct Race {
   int news_left = 0;
   std::vector<double> yield_until;      // by car: a friend's let-by decision holds until then
   std::vector<char> yielding;           // by car: a friend letting the player by now
+  std::vector<double> kind_until;       // by car: after a kind word, nothing sour until then
+  std::vector<double> rival_guard;      // by car: a rival keeps shutting the door until then
   std::mt19937 bond_rng{std::random_device{}()};
   Steering steering;
   Mistakes mistakes;
@@ -850,6 +852,28 @@ void HoldDrivers(uint8_t* base, const GuestCall& call) {
   }
 }
 
+bool NearPlayer(int car, float metres);
+
+// The driver's racecraft now, as it applies to the player: a friend never defends against them,
+// a rival always does while they are close behind, and for longer after.
+Craft CraftOf(size_t car) {
+  Craft craft = g_race.craft.Current(car, g_clock);
+  if (car >= g_race.rival_guard.size()) {
+    return craft;
+  }
+  const bool behind = g_race.order.Position(car) < g_race.order.Position(0);  // the player is
+  if (FriendOfPlayer(int(car))) {
+    return craft == Craft::kDefend && behind && NearPlayer(int(car), 60.0f) ? Craft::kNone : craft;
+  }
+  if (!g_race.rivals.Is(int(car)) || craft == Craft::kYield || craft == Craft::kHoldLine) {
+    return craft;
+  }
+  if (behind && NearPlayer(int(car), 30.0f)) {
+    g_race.rival_guard[car] = g_clock + 10.0;
+  }
+  return behind && g_clock < g_race.rival_guard[car] ? Craft::kDefend : craft;
+}
+
 void UpdateMoods(uint8_t* base, const GuestCall& call) {
   const Intensity k = CurrentIntensity();
   for (size_t car = 1; car < g_race.drivers.size(); ++car) {
@@ -859,7 +883,7 @@ void UpdateMoods(uint8_t* base, const GuestCall& call) {
     const Mood mood = g_race.moods.Get(car, g_clock);
     const Nerve nerve = g_race.nerves.Current(car, g_clock);
     const bool sloppy = g_race.fatigue.Sloppy(car, g_clock);
-    const Craft craft = g_race.craft.Current(car, g_clock);
+    const Craft craft = CraftOf(car);
     const DriveSettings pack =
         Scaled(car < g_race.pack.size() ? g_race.pack[car] : DriveSettings{}, k.pack);
     DriveSettings own = Combine(g_race.drivers[car]->base, pack);
@@ -901,7 +925,11 @@ void UpdateMoods(uint8_t* base, const GuestCall& call) {
     if (craft == Craft::kDefend) {
       settings = Combine(settings, SettingsFor(craft));
     }
-    DriveSettings nerves = Scaled(SettingsFor(nerve), k.nerves);
+    // A rival does not back down from the player while shutting the door.
+    DriveSettings nerves =
+        craft == Craft::kDefend && nerve == Nerve::kBackDown && g_race.rivals.Is(int(car))
+            ? DriveSettings{}
+            : Scaled(SettingsFor(nerve), k.nerves);
     if (nerves.pace < 1.0f && g_race.proximity.PressedBy(car) != 0) {
       nerves.pace = 1.0f;  // only the player's pressure costs a driver pace, not another AI's
     }
@@ -1170,7 +1198,7 @@ void TakeNews() {
 // The player's conduct into their reputation.
 void UpdateReputation() {
   for (const ConductEvent& event : g_race.director.TakeConduct()) {
-    const float change = g_reputation.Apply(event.conduct);
+    const float change = g_reputation.Apply(event.conduct, event.closing);
     REXLOG_INFO("AI reactions: t={:.2f} reputation {:+.0f} to {:.1f} ({}) for #{}",
                 event.time - g_race.started, change, g_reputation.score(),
                 Reputation::Label(g_reputation.score()), event.car);
@@ -1413,6 +1441,8 @@ void StartRace(std::vector<uint32_t> ai_cars, std::vector<uint32_t> dynamics) {
   g_race.player_news.clear();
   g_race.yield_until.assign(g_race.ai_cars.size(), 0.0);
   g_race.yielding.assign(g_race.ai_cars.size(), 0);
+  g_race.kind_until.assign(g_race.ai_cars.size(), 0.0);
+  g_race.rival_guard.assign(g_race.ai_cars.size(), 0.0);
   g_race.mistakes.Reset(g_race.ai_cars.size());
   g_race.heading.assign(g_race.ai_cars.size(), 0.0f);
   g_race.yaw.assign(g_race.ai_cars.size(), 0.0f);
@@ -1569,9 +1599,25 @@ uint32_t CarColor(int car) {
   return FallbackColor(size_t(car) < g_race.names.size() ? g_race.names[size_t(car)] : "", car);
 }
 
+// How long after a kind word a driver says and gestures nothing sour, contact aside.
+constexpr double kKindSeconds = 25.0;
+
+bool Kind(size_t car) { return car < g_race.kind_until.size() && g_clock < g_race.kind_until[car]; }
+
 void React(std::optional<Reaction> reaction) {
   if (!reaction) {
     return;
+  }
+  if (reaction->car > 0 && size_t(reaction->car) < g_race.kind_until.size()) {
+    if (Sour(reaction->cause) && reaction->to_player &&
+        (Kind(size_t(reaction->car)) || (FriendOfPlayer(reaction->car) && Pressure(reaction->cause)))) {
+      REXLOG_INFO("AI reactions: t={:.2f} P{} (#{}) keeps a sour word back: {}",
+                  g_clock - g_race.started, reaction->position, reaction->car, reaction->why);
+      return;
+    }
+    if (Warm(reaction->cause)) {
+      g_race.kind_until[size_t(reaction->car)] = g_clock + kKindSeconds;
+    }
   }
   if (reaction->car >= 0 && size_t(reaction->car) < g_race.names.size()) {
     reaction->name = g_race.names[size_t(reaction->car)];
@@ -1741,6 +1787,32 @@ void UpdateFloating() {
           mark.name = LabelOf(int(car));
           MarkCareer(mark, int(car));
           floating.push_back(std::move(mark));
+        }
+      }
+    }
+    // The driver right ahead of the player and right behind: their names, while close enough to
+    // matter. A car with a bubble or a mark has its name already.
+    if (overhead && g_race.racing) {
+      const int player = g_race.order.Position(0);
+      for (size_t car = 1; car < g_race.cars.size(); ++car) {
+        const int position = g_race.order.Position(car);
+        if ((position != player - 1 && position != player + 1) || !NearPlayer(int(car), 80.0f) ||
+            std::ranges::any_of(floating, [&](const FloatingEmote& emote) {
+              return !emote.marker && emote.position == position;
+            })) {
+          continue;
+        }
+        if (const auto at = place(int(car))) {
+          FloatingEmote label{false, Emoji::kAngry, position, *at};
+          label.name_label = true;
+          label.name = LabelOf(int(car));
+          if (position == player + 1 && (g_race.charge.Active(car, g_clock) ||
+                                         g_race.nerves.Current(car, g_clock) == Nerve::kLockIn)) {
+            label.name += " - CLOSING IN";
+          }
+          if (!label.name.empty()) {
+            floating.push_back(std::move(label));
+          }
         }
       }
     }
@@ -1924,7 +1996,8 @@ std::string LabelOf(int car) {
 // A gesture over a car: a bubble, no words. Only near the player, and not often.
 // `situation`: the lines' gesture.* section to pick the emoji from.
 void Gesture(int car, std::string_view situation, Emoji emoji, std::string_view why) {
-  if ((!RivalOfPlayer(car) && !FriendOfPlayer(car)) || !NearPlayer(car, 60.0f) || !g_race.field.AdmitGesture(g_clock)) {
+  if ((!RivalOfPlayer(car) && !FriendOfPlayer(car)) || !NearPlayer(car, 60.0f) ||
+      (Kind(size_t(car)) && situation != "gesture.fairfight") || !g_race.field.AdmitGesture(g_clock)) {
     return;
   }
   Reaction reaction;
@@ -2036,13 +2109,12 @@ std::string CarLabel(size_t car);
 
 // A friend wronged this much is none any longer.
 void LoseFriend(int car, std::string_view why) {
-  if (!FriendOfPlayer(car)) {
+  if (!FriendOfPlayer(car) || g_race.friend_lost[size_t(car)]) {
     return;
   }
-  g_race.friends.Remove(car);
-  g_race.yielding[size_t(car)] = 0;
+  // Nothing changes before the flag: the friendship ends with the race (RecordRace).
   g_race.friend_lost[size_t(car)] = 1;
-  REXLOG_INFO("AI friends: t={:.2f} {} is no longer the player's friend: {}",
+  REXLOG_INFO("AI friends: t={:.2f} {}'s friendship will end after the race: {}",
               g_clock - g_race.started, CarLabel(size_t(car)), why);
 }
 
@@ -2489,10 +2561,16 @@ void UpdateSteering(const uint8_t* base, double step_seconds) {
       input.chaser = g_race.cars[size_t(by)];
       input.chaser_index = by;
     }
-    // As the driving settings: backing down wins over defending.
-    const Craft craft = g_race.craft.Current(car, g_clock);
+    // As the driving settings: backing down wins over defending, but not for a rival.
+    const Craft craft = CraftOf(car);
     const Nerve nerve = g_race.nerves.Current(car, g_clock);
-    if (nerve == Nerve::kBackDown || craft == Craft::kYield) {
+    const bool guard = craft == Craft::kDefend && g_race.rivals.Is(int(car));
+    if (guard && g_race.order.Position(car) < g_race.order.Position(0) && NearPlayer(int(car), 30.0f)) {
+      input.has_chaser = true;  // the player, even when not yet close enough to press
+      input.chaser = g_race.cars[0];
+      input.chaser_index = 0;
+    }
+    if ((nerve == Nerve::kBackDown && !guard) || craft == Craft::kYield) {
       input.want = SteerMove::kAside;
     } else if (craft == Craft::kDefend) {
       input.want = SteerMove::kBlock;
@@ -2961,7 +3039,8 @@ void TickRace(uint8_t* base, double step_seconds, const GuestCall& call) {
   }
   // A Quick Race's laps come from its setup, a career race's from the season's table.
   const int setup_laps = g_race_laps.load(std::memory_order_relaxed);
-  if (const int laps = setup_laps > 0 ? setup_laps : aicareer::Laps();
+  const int run_laps = aicareer::RunLaps();  // with the extra lap
+  if (const int laps = run_laps > 0 ? run_laps : setup_laps > 0 ? setup_laps : aicareer::Laps();
       laps > 0 && g_race.order.Laps(0) >= laps) {
     FinishRace(base, call);
     return;

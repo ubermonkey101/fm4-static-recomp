@@ -570,6 +570,51 @@ std::string_view SituationFor(Cause cause) {
   }
 }
 
+bool Warm(Cause cause) {
+  switch (cause) {
+    case Cause::kCleanPass:
+    case Cause::kFriendCompliment:
+    case Cause::kFriendLetBy:
+    case Cause::kGiveBack:
+    case Cause::kFairFight:
+    case Cause::kBlueYield:
+    case Cause::kLetBy:
+      return true;
+    default:
+      return false;
+  }
+}
+
+bool Pressure(Cause cause) {
+  switch (cause) {
+    case Cause::kFocus:
+    case Cause::kFear:
+    case Cause::kBackDown:
+    case Cause::kDefend:
+    case Cause::kBlueHold:
+    case Cause::kStressed:
+      return true;
+    default:
+      return false;
+  }
+}
+
+// Contact (ramming, hits, a dirty pass) is not here: that is always answered.
+bool Sour(Cause cause) {
+  switch (cause) {
+    case Cause::kGrudgePass:
+    case Cause::kPayback:
+    case Cause::kFlareUp:
+    case Cause::kWallLaugh:
+    case Cause::kNoGiveBack:
+    case Cause::kLockIn:
+    case Cause::kComingForYou:
+      return true;
+    default:
+      return Pressure(cause);
+  }
+}
+
 bool IdleTalk(Cause cause, bool to_player) {
   switch (cause) {
     case Cause::kRadio:
@@ -579,7 +624,6 @@ bool IdleTalk(Cause cause, bool to_player) {
     case Cause::kMistake:
     case Cause::kFieldHit:
     case Cause::kFieldPayback:
-    case Cause::kComingForYou:
     case Cause::kFlareUp:
       return true;
     default:
@@ -806,7 +850,8 @@ std::optional<Reaction> Director::OnContact(const Contact& contact, const RaceOr
   ++memory.hits;
   Wrong(memory, time);
   memory.last_player_hit = time;
-  conduct_.push_back({time, ai, severity == 2 ? Conduct::kHardRam : Conduct::kRam});
+  conduct_.push_back(
+      {time, ai, severity == 2 ? Conduct::kHardRam : Conduct::kRam, contact.closing_speed});
   const int grudge = int(std::lround(memory.grudge));
   if (severity == 2) {
     if (memory.hits >= 3) {
@@ -971,6 +1016,8 @@ bool UrgentForPlayer(const Reaction& reaction) {
     case Cause::kAiHitPlayer:
     case Cause::kDirtyPass:
     case Cause::kWallLaugh:
+    case Cause::kComingForYou:  // the player should know who is coming
+    case Cause::kLockIn:
       return true;
     case Cause::kContact:
     case Cause::kRacingIncident:

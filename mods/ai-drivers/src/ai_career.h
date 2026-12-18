@@ -38,22 +38,27 @@ void AssignGrid(uint8_t* base, uint32_t begin, uint32_t end, bool quick);
 // A Quick Race's grid is written before its drivers have names: once they do, every car's original
 // name ("" the player) and start place.
 bool QuickWaits();
+// The laps the race set up last runs, the extra one included; 0: not known.
+int RunLaps();
+// Whether lapped races run one lap longer (fm4_ai_extra_lap).
+bool ExtraLap();
+// A career race's lap query (the Races table, by id or by track and event) with its laps one more,
+// as a number in the place of the column name; the text keeps its length. Whether it changed.
+bool LengthenRaceQuery(char* sql, size_t length);
 void QuickField(const std::vector<std::pair<std::string, int>>& grid);
 // The race's menu scenes (pre-race, post-race, pause) come and go.
 void SceneCreated(uint32_t scene);
 void SceneDestroyed(uint32_t scene);
-// The pre-race and post-race menus' own BRIEFING and DEBRIEF buttons: whether the menu being built
-// has one, and what A on it opens, beside the menu.
+// The pre-race menu's own BRIEFING button: whether the menu being built has one, and what A on it
+// opens, beside the menu. The debrief needs none: it is up with the post-race menu.
 bool HasBriefing();
-bool HasDebrief();
 void OpenBriefing();
-void OpenDebrief();
-// How long those menus have been idle (they fade away after 8 and 15 s): not at all while the
-// briefing or the debrief is open.
+// How long the race menus have been idle (they fade away after 8 and 15 s): not at all while the
+// briefing is open, or the debrief up.
 double MenuIdle(double idle_seconds);
 // The finished race's own winnings, before they are paid.
 void NoteWinnings(uint32_t amount);
-// After XInputGetState: an open briefing or debrief has the whole pad.
+// After XInputGetState: an open briefing has the whole pad.
 void PadRead(uint8_t* base, uint32_t state, uint32_t result);
 
 // --- From the AI drivers (ai_reactions.cpp, the game thread) ---
@@ -117,6 +122,7 @@ struct Card {
   // Shares of the screen; the card is as tall as its rows, at most `h`.
   float x = 0, y = 0, w = 0, h = 0;
   float alpha = 1;
+  bool plain = false;  // words only, centred: no panel
   std::vector<CardRow> rows;
 };
 bool Showing(double wall_seconds);

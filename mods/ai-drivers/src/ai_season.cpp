@@ -217,9 +217,6 @@ RacePlan QuickPlan(const std::vector<FieldEntry>& field, int laps, std::mt19937&
   for (size_t i = 0; i < drawn.size() && i < size_t(kQuickRivals); ++i) {
     plan.drivers[drawn[i]].rival = true;
   }
-  if (!drawn.empty()) {
-    plan.drivers[drawn.front()].suggested = plan.drivers[drawn.front()].target = true;
-  }
   return plan;
 }
 
@@ -321,7 +318,6 @@ RacePlan Season::Plan(const std::vector<FieldEntry>& field, const SeasonTuning& 
   plan.laps = laps;
   plan.prize = prize;
   plan.base_bounty = RoundCredits(prize * double(t.bounty_share));
-  plan.win_bonus = RoundCredits(prize * double(t.win_share));
   plan.field_level = std::clamp(field_level, 0, std::max(0, t.field_levels));
   plan.field_skill = t.field_skill * float(plan.field_level);
   plan.momentum = std::clamp(momentum, -kMaxMomentum, kMaxMomentum);
@@ -388,25 +384,14 @@ RacePlan Season::Plan(const std::vector<FieldEntry>& field, const SeasonTuning& 
     d.bounty_grudge = 1 + t.bounty_grudge * float(d.heat);
     d.bounty_bond = d.rival ? t.bounty_rival : d.friendly ? t.bounty_friend : 1.0f;
     d.bounty_times = d.bounty_strength * d.bounty_grudge * d.bounty_bond;
-    d.bounty = RoundCredits(plan.base_bounty * double(d.bounty_times));
+    // What beating them from 3rd adds to finishing: the rest of the usual pay.
+    const double usual = prize * double(t.usual_winnings);
+    d.bounty = RoundCredits(usual * (1.0 - t.finish_share) *
+                                (d.friendly ? double(t.friend_pay) : 1.0) +
+                            (d.rival ? usual * t.rival_bonus : 0.0));
     plan.drivers.push_back(std::move(d));
   }
 
-  // The target: expected one place ahead of the player. A rival or a grudge breaks the tie between
-  // two about as close; a friend is the last choice.
-  DriverPlan* best = nullptr;
-  double best_distance = 0;
-  for (DriverPlan& d : plan.drivers) {
-    const double distance = std::abs(d.expected - (plan.player_expected - 1)) - 0.3 * d.heat -
-                            (d.rival ? 1.5 : 0.0) + (d.friendly ? 100.0 : 0.0);
-    if (!best || distance < best_distance) {
-      best = &d;
-      best_distance = distance;
-    }
-  }
-  if (best) {
-    best->suggested = best->target = true;
-  }
   return plan;
 }
 
@@ -422,10 +407,10 @@ std::vector<std::string> Season::GridOrder(const std::vector<std::string>& order
   }
   std::ranges::stable_sort(slots, [](const Slot& a, const Slot& b) {
     if (a.points != b.points) {
-      return a.points < b.points;
+      return a.points > b.points;
     }
-    // Level on points: the worse last result starts further forward. No points: the game's order.
-    return a.points > 0 && a.last > b.last;
+    // Level on points: the better last result starts further forward. No points: the game's order.
+    return a.points > 0 && a.last > 0 && (b.last == 0 || a.last < b.last);
   });
   std::vector<std::string> out;
   for (Slot& slot : slots) {
@@ -450,6 +435,35 @@ int Season::StandingOf(std::string_view name) const {
   const auto rows = Standings();
   const auto it = std::ranges::find(rows, name, &StandingRow::name);
   return it == rows.end() ? 0 : int(it - rows.begin()) + 1;
+}
+
+RaceMoney PayFor(int64_t winnings, const RaceOutcome& out, const SeasonTuning& t) {
+  RaceMoney money;
+  const double usual = double(std::max<int64_t>(0, winnings));
+  money.finish = RoundCredits(usual * t.finish_share);
+  if (out.bounties.empty() || !out.bounties.front().hit) {
+    return money;
+  }
+  const BountyResult& target = out.bounties.front();
+  const double times = out.place == 1 ? t.first_pay : out.place == 2 ? t.second_pay : 1.0f;
+  double rest = std::max(0.0, usual * times - money.finish);
+  // Below the podium an easy target is worth less.
+  if (out.place > 3) {
+    rest *= std::clamp(double(target.strength), double(t.bounty_floor), 1.0);
+  }
+  if (target.friendly) {
+    rest *= t.friend_pay;
+  }
+  money.target = RoundCredits(rest);
+  money.rival = target.rival ? RoundCredits(usual * t.rival_bonus) : 0;
+  return money;
+}
+
+void Season::Book(const RaceMoney& money) {
+  bounty_bank += money.target + money.rival;
+  if (!log.empty() && !log.back().targets.empty()) {
+    log.back().targets.front().credits = money.target + money.rival;
+  }
 }
 
 void Season::PlayerUpgraded(int steps) {
@@ -514,18 +528,10 @@ RaceOutcome Season::Finish(const RacePlan& plan, const std::vector<FinishEntry>&
     }
     const auto at = places.find(d.name);
     BountyResult bounty{d.name, d.label, false, 0, at == places.end() ? 0 : at->second,
-                        d.rival, d.friendly, d.bounty_bond};
+                        d.rival, d.friendly, d.bounty_bond, d.bounty_strength};
     bounty.hit = at != places.end() && out.place < at->second;
-    bounty.credits = bounty.hit ? d.bounty : 0;
-    out.credits += bounty.credits;
     out.bounties.push_back(std::move(bounty));
   }
-  if (out.place == 1) {
-    out.win_bonus = plan.win_bonus;
-    out.credits += out.win_bonus;
-  }
-  bounty_bank += out.credits;
-
   // Ratings: every pair, from the ratings before the race.
   std::vector<double> before, after;
   for (const FinishEntry& entry : order) {

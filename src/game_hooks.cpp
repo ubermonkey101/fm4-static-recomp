@@ -1941,11 +1941,33 @@ void Fm4PadReadC(PPCRegister& r1, PPCRegister& r3) {
 
 // The AI drivers' career spikes (Rev 1; ai_career_spike.h): every SQL statement prepared (S1),
 // the start grid once ordered (S2/S4), the profile's credit adds (S3).
+// The lap queries of a career race and of Quick Race setup say one lap more, in place and in the
+// same length: the code that prepares a statement works out where it ends from where it began.
+static void LengthenRaceQuery(PPCRegister& r4) {
+  if (!r4.u32 || !fm4_static_recomp::aicareer::ExtraLap()) {
+    return;
+  }
+  auto* const memory = rex::system::kernel_state()->memory();
+  char* const text = reinterpret_cast<char*>(memory->virtual_membase() + r4.u32);
+  if (std::strncmp(text, "SELECT ", 7) != 0) {
+    return;
+  }
+  const size_t length = strnlen(text, 256);
+  if (fm4_static_recomp::aicareer::LengthenRaceQuery(text, length) ||
+      fm4_static_recomp::ExtraLapSetupQuery(text, length)) {
+    static std::atomic<int> logged{0};
+    if (logged.fetch_add(1) < 6) {
+      REXLOG_INFO("Race laps: one more: {}", std::string_view(text, length));
+    }
+  }
+}
+
 void Fm4SqlParse(PPCRegister& r4) {
   FM4_HOOK_CENSUS();
   uint8_t* const base = rex::system::kernel_state()->memory()->virtual_membase();
   fm4_static_recomp::aicareerspike::NoteSql(base, r4.u32);
   fm4_static_recomp::aicareer::NoteSql(base, r4.u32);
+  LengthenRaceQuery(r4);
 }
 
 void Fm4GridSlotsAssigned(PPCRegister& r30, PPCRegister& r31) {
@@ -2045,6 +2067,7 @@ void Fm4QuickRaceSetupLaps(PPCRegister& r3, PPCRegister& r29) {
     r3.u64 = uint32_t(laps);
   }
   fm4_static_recomp::aireactions::SetRaceLaps(laps);
+  REXLOG_INFO("Quick Race laps: the race is set up with {}", laps);
 }
 
 // Track select's list query (r4), before the game formats it: the copy whose LAPS column
@@ -2052,12 +2075,13 @@ void Fm4QuickRaceSetupLaps(PPCRegister& r3, PPCRegister& r29) {
 void Fm4QuickRaceTrackQuery(PPCRegister& r4) {
   FM4_HOOK_CENSUS();
   const int laps = fm4_static_recomp::QuickRaceLapsSetting();
-  if (!laps) {
+  const bool extra = fm4_static_recomp::aicareer::ExtraLap();
+  if (!laps && !extra) {
     return;
   }
   auto* const memory = rex::system::kernel_state()->memory();
   const auto query = fm4_static_recomp::QuickRaceLapsQuery(
-      reinterpret_cast<const char*>(memory->virtual_membase() + r4.u32), laps);
+      reinterpret_cast<const char*>(memory->virtual_membase() + r4.u32), laps, extra);
   if (!query) {
     return;
   }
@@ -2068,7 +2092,7 @@ void Fm4QuickRaceTrackQuery(PPCRegister& r4) {
   if (!address) {
     address = memory->SystemHeapAlloc(uint32_t(query->size() + 1));
     std::memcpy(memory->virtual_membase() + address, query->c_str(), query->size() + 1);
-    REXLOG_INFO("Quick Race laps: track select shows {}", laps);
+    REXLOG_INFO("Quick Race laps: track select shows {}{}", laps, extra ? " (one more)" : "");
   }
   r4.u64 = address;
 }
@@ -2376,7 +2400,7 @@ void AddRaceMenuItem(PPCContext& ctx, uint8_t* base, uint32_t stack, uint32_t me
 }
 
 // The menu being built starts with one of ours (the game thread).
-bool g_briefing_item = false, g_debrief_item = false;
+bool g_briefing_item = false;
 
 }  // namespace
 
@@ -2400,23 +2424,6 @@ void Fm4PreRaceMenuHeight(PPCRegister& r5) {
   }
 }
 
-// The menu (the scene r31, +356) is done, and back from a submenu its item is selected again
-// (+288). Else the first one is: START RACE (action 7), not BRIEFING.
-void Fm4PreRaceMenuSelect(PPCContext& ctx, uint8_t* base, PPCRegister& r1, PPCRegister& r31) {
-  FM4_HOOK_CENSUS();
-  if (!g_briefing_item || base[r31.u32 + 288]) {
-    return;
-  }
-  const uint32_t list = LoadGuestWord(base, r31.u32 + 356) + 108;
-  const uint32_t vtable = LoadGuestWord(base, list);
-  const uint32_t items = CallGuest(ctx, base, r1.u32, LoadGuestWord(base, vtable + 4), {list});
-  const uint32_t index = CallGuest(
-      ctx, base, r1.u32, LoadGuestWord(base, LoadGuestWord(base, items) + 20), {items, 7, 0});
-  if (index != 0xFFFFFFFF) {
-    CallGuest(ctx, base, r1.u32, LoadGuestWord(base, vtable + 20), {list, index});
-  }
-}
-
 // An item was picked (r3 = its action).
 bool Fm4PreRaceMenuAction(PPCRegister& r3) {
   FM4_HOOK_CENSUS();
@@ -2425,34 +2432,6 @@ bool Fm4PreRaceMenuAction(PPCRegister& r3) {
   }
   fm4_static_recomp::aicareer::OpenBriefing();
   return true;
-}
-
-// The post-race menu (r28), before its first item, CONTINUE: DEBRIEF on top.
-void Fm4PostRaceMenu(PPCContext& ctx, uint8_t* base, PPCRegister& r1, PPCRegister& r28,
-                     PPCRegister& r29) {
-  FM4_HOOK_CENSUS();
-  g_debrief_item = fm4_static_recomp::aicareer::HasDebrief();
-  if (g_debrief_item) {
-    AddRaceMenuItem(ctx, base, r1.u32, r28.u32, r1.u32 + 80, r1.u32 + 104, r29.u32,
-                    kDebriefStringKey);
-    REXLOG_INFO("AI career: DEBRIEF is on the post-race menu");
-  }
-}
-
-// The item the game selects (r4 = 0, CONTINUE).
-void Fm4PostRaceMenuSelect(PPCRegister& r4) {
-  FM4_HOOK_CENSUS();
-  if (g_debrief_item) {
-    r4.u64 = 1;
-  }
-}
-
-// The game ignores actions it does not know here.
-void Fm4PostRaceMenuAction(PPCRegister& r3) {
-  FM4_HOOK_CENSUS();
-  if (r3.u32 == kCareerAction) {
-    fm4_static_recomp::aicareer::OpenDebrief();
-  }
 }
 
 // How long either menu has been idle (f1), before it fades away.

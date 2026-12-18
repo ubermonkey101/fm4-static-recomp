@@ -360,6 +360,9 @@ class ReactionsOverlay final : public rex::ui::ImGuiDialog {
       const float y = emote.placement.y * height;
       const float size = emote.placement.size * height * emote.scale;
       const auto alpha = [&](float a) { return int(255.0f * a * emote.alpha); };
+      if (emote.name_label) {
+        continue;  // DrawMarkNames
+      }
       if (emote.marker) {
         const std::string label = "P" + std::to_string(emote.position);
         const float text_size = std::max(16.0f, size * 0.45f);
@@ -422,11 +425,13 @@ class ReactionsOverlay final : public rex::ui::ImGuiDialog {
     std::vector<Mark> marks;
     std::vector<ImVec4> taken;
     for (const FloatingEmote& emote : emotes) {
-      if (!emote.friend_marker && !emote.rival_marker && !emote.target_marker) {
+      if (!emote.friend_marker && !emote.rival_marker && !emote.target_marker && !emote.name_label) {
         continue;
       }
       const float size = emote.placement.size * height * emote.scale;
-      const float reach = std::max(9.0f, size * 0.22f) * (emote.target ? 1.95f : 1.2f);
+      const float reach = emote.name_label
+                              ? 0.0f
+                              : std::max(9.0f, size * 0.22f) * (emote.target ? 1.95f : 1.2f);
       const ImVec2 at{emote.placement.x * width, emote.placement.y * height - size * 0.95f};
       marks.push_back({&emote, at, reach});
       taken.push_back({at.x - reach * 0.7f, at.y - reach * 0.7f, at.x + reach * 0.7f, at.y + reach * 0.7f});
@@ -456,6 +461,9 @@ class ReactionsOverlay final : public rex::ui::ImGuiDialog {
       for (int step = 1; step <= 4; ++step) {
         places.push_back({right, middle - float(step) * h * 1.05f});
         places.push_back({left, middle - float(step) * h * 1.05f});
+      }
+      if (emote.name_label) {
+        places.insert(places.begin(), {centre, middle});  // over the car itself
       }
       ImVec2 spot = places.front();
       for (const ImVec2& place : places) {
@@ -517,6 +525,10 @@ class ReactionsOverlay final : public rex::ui::ImGuiDialog {
     const double now =
         std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count();
     for (const aicareer::Card& card : aicareer::VisibleCards(now)) {
+      if (card.plain) {
+        DrawPlain(io, font, draw, card);
+        continue;
+      }
       const float width = card.w * io.DisplaySize.x;
       const float most = card.h * io.DisplaySize.y;
       struct Style {
@@ -721,6 +733,43 @@ class ReactionsOverlay final : public rex::ui::ImGuiDialog {
         }
         y += lead;
       }
+    }
+  }
+
+  // Words over the race with nothing behind them, centred, the icon after them.
+  void DrawPlain(ImGuiIO& io, ImFont* font, ImDrawList* draw, const aicareer::Card& card) {
+    const float scale = io.DisplaySize.y / 1080.0f;
+    const float px = std::round(48.0f * scale);
+    Text* const text = TextFor(Face::kCondensed, px);
+    float y = card.y * io.DisplaySize.y;
+    const int alpha = int(255.0f * card.alpha);
+    for (const aicareer::CardRow& row : card.rows) {
+      for (const aicareer::CardCell& cell : row.cells) {
+        if (text) {
+          Prepare(*text, cell.text);
+        }
+        const float wide = text ? text->atlas->Measure(hostui::DecodeUtf8(cell.text))
+                                : font->CalcTextSizeA(px, 1e9f, 0.0f, cell.text.c_str()).x;
+        const float icon = px * 1.05f;
+        const float icons = float(cell.icons.size()) * icon * 1.25f;
+        float x = card.x * io.DisplaySize.x + (card.w * io.DisplaySize.x - wide - icons) * 0.5f;
+        const float baseline = y + (text ? text->atlas->ascent() : px);
+        const float shadow = std::max(1.0f, 2.0f * scale);
+        if (text) {
+          DrawGameText(draw, *text, cell.text, x + shadow, baseline + shadow,
+                       IM_COL32(0, 0, 0, alpha * 3 / 4));
+          DrawGameText(draw, *text, cell.text, x, baseline, IM_COL32(255, 255, 255, alpha));
+        } else {
+          draw->AddText(font, px, {x, y}, IM_COL32(255, 255, 255, alpha), cell.text.c_str());
+        }
+        x += wide + icon * 0.35f;
+        for (const std::string& code : cell.icons) {
+          DrawImage(draw, code, false, {x, y + (px - icon) * 0.5f},
+                    {x + icon, y + (px + icon) * 0.5f}, alpha);
+          x += icon * 1.25f;
+        }
+      }
+      y += px * 1.3f;
     }
   }
 

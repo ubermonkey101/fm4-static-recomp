@@ -46,7 +46,14 @@ struct SeasonTuning {
   float bounty_grudge = 0.25f;  // more per level of heat
   float bounty_rival = 1.5f;    // times this when the target is a rival
   float bounty_friend = 0.5f;   // and times this when it is a friend
-  float win_share = 0.10f;      // the win bonus, as a share of first prize
+  // The money. A race's usual pay is the game's own winnings; finishing alone pays a share of it,
+  // and beating the target the rest (and more from 2nd up).
+  float finish_share = 1.0f / 3.0f;  // of the game's winnings, for finishing
+  float second_pay = 1.05f;          // the usual pay times this, the target beaten from 2nd
+  float first_pay = 1.10f;           // and from 1st
+  float rival_bonus = 0.10f;         // of the usual pay, on top when the target is a rival
+  float friend_pay = 0.5f;           // the target's part, when it is a friend
+  float usual_winnings = 2.6f;       // the usual pay before the race, in first prizes (an estimate)
   // The caps on everything above together.
   float skill_cap = 1.15f;
   float torque_cap = 2.5f;
@@ -125,7 +132,7 @@ struct DriverPlan {
   float bounty_grudge = 1;    // this for the grudge
   float bounty_bond = 1;      // and this for a rival or a friend
   float bounty_times = 1;     // all three together
-  int bounty = 0;          // CR
+  int bounty = 0;          // CR, about: what beating them from 3rd would add
   bool suggested = false;
   bool target = false;
   bool rival = false;     // the player's rival, and friend: from earlier races, or in a Quick
@@ -174,7 +181,18 @@ struct BountyResult {
   int place = 0;
   bool rival = false, friendly = false;
   float bond_times = 1;  // what that did to the bounty
+  float strength = 1;    // how strong they were, against what was expected of the player
 };
+// What a career race pays, from the game's winnings for it.
+struct RaceMoney {
+  int finish = 0;  // for finishing
+  int target = 0;  // for beating the target
+  int rival = 0;   // on top, the target a rival
+  int total() const { return finish + target + rival; }
+};
+struct RaceOutcome;
+RaceMoney PayFor(int64_t winnings, const RaceOutcome& out, const SeasonTuning& tuning);
+
 struct RaceOutcome {
   int place = 0, cars = 0, expected = 0;
   int points = 0;
@@ -242,12 +260,14 @@ class Season {
   // Where the player may finish against `field`: the share of opponents ahead of them in past
   // races (the latest count most), the ratings, and the races against each of these drivers.
   FinishEstimate Estimate(const std::vector<FieldEntry>& field, const PastRaces& past = {}) const;
-  // The start order, the front first: `order` is the game's, "" the player. The fewest points
-  // start first; drivers with none keep the game's order.
+  // The start order, the front first: `order` is the game's, "" the player. The championship's
+  // leader starts on pole; drivers with no points keep the game's order.
   std::vector<std::string> GridOrder(const std::vector<std::string>& order) const;
   // A race's results into the season.
   RaceOutcome Finish(const RacePlan& plan, const std::vector<FinishEntry>& order,
                      const SeasonTuning& tuning);
+  // The race was paid: what the target brought.
+  void Book(const RaceMoney& money);
   // The player bought upgrades.
   void PlayerUpgraded(int steps);
 

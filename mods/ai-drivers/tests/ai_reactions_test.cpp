@@ -1856,3 +1856,15 @@ TEST_CASE("A car close by in view gets its emote, held on screen", "[ai_reaction
   REQUIRE(side);
   REQUIRE(side->x <= 1.0f - PlaceOptions{}.edge + 1e-5f);
 }
+
+TEST_CASE("A faster crash costs more, and a kind word is not followed by a sour one",
+          "[ai_reactions]") {
+  REQUIRE(Reputation::Change(Conduct::kRam, 5.0f) == Reputation::Change(Conduct::kRam));
+  REQUIRE(Reputation::Change(Conduct::kRam, 15.0f) == 3 * Reputation::Change(Conduct::kRam));
+  REQUIRE(Reputation::Change(Conduct::kHardRam, 1.0f) == 0.5f * Reputation::Change(Conduct::kHardRam));
+  REQUIRE(Warm(Cause::kFriendLetBy));
+  REQUIRE(Sour(Cause::kDefend));
+  REQUIRE(Sour(Cause::kFocus));
+  REQUIRE_FALSE(Sour(Cause::kPlayerRammed));  // contact is always answered
+  REQUIRE_FALSE(IdleTalk(Cause::kComingForYou, true));  // anyone may warn the player
+}
