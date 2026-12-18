@@ -9,7 +9,7 @@
 #include <string_view>
 
 // The lens effects mod (mods/lens-effects): barrel distortion, a glow around
-// bright pixels and a dirty lens, drawn by the ShiftGlue SDK's presenter on the scene without the HUD
+// bright pixels and a dirty lens, drawn by the ShiftGlue SDK's presenter on the scene without the HUD, only while the player drives
 // (linux/patches/sdk-0001-lens-effects.patch). The game's fm4_lens_* options, in percent, are
 // mapped onto the SDK's present_lens_* settings here.
 namespace fm4_static_recomp::lens {

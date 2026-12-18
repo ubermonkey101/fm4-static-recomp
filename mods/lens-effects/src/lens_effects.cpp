@@ -3,6 +3,7 @@
 #include "lens_effects.h"
 
 #include <algorithm>
+#include <atomic>
 #include <chrono>
 #include <cmath>
 #include <cstdlib>
@@ -122,9 +123,12 @@ State& GetState() {
 
 std::string Number(double value) { return std::format("{:.4f}", value); }
 
+// On track under the player's control: the lens is for racing, never menus and other screens.
+std::atomic<bool> g_racing{false};
+
 Options CurrentOptions() {
   Options options;
-  options.enabled = REXCVAR_GET(fm4_lens_effects);
+  options.enabled = REXCVAR_GET(fm4_lens_effects) && g_racing.load();
   options.distortion_percent = REXCVAR_GET(fm4_lens_distortion);
   options.fringe_percent = REXCVAR_GET(fm4_lens_fringe);
   options.sharp = REXCVAR_GET(fm4_lens_sharp);
@@ -216,6 +220,9 @@ void SaveChanges() {
 }
 
 void Tick(const uint8_t* base, double step_seconds, bool driving) {
+  if (g_racing.exchange(driving) != driving) {
+    Apply();
+  }
   {
     Unsaved& unsaved = GetUnsaved();
     const std::lock_guard lock(unsaved.mutex);
@@ -255,7 +262,7 @@ void DrawDebugSection() {
                        "linux/patches/sdk-0001-lens-effects.patch applied.");
     return;
   }
-  ImGui::TextWrapped("Drawn on the scene without the HUD, in races and replays; after the upscaler "
+  ImGui::TextWrapped("Drawn on the scene without the HUD, while you drive; after the upscaler "
                      "with DLSS or FSR 2, 3 or 4.");
   ImGui::SeparatorText("Settings (saved, as on the launcher's MODS page)");
   bool changed = false;

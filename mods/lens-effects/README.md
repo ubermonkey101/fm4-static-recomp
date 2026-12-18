@@ -36,7 +36,7 @@ launcher reads them again before it plays, saves or shows the page. The view is 
 
 The effects are drawn by the ShiftGlue SDK's Vulkan presenter
 (`linux/patches/sdk-0001-lens-effects.patch`), on the scene without the HUD, so they show only
-where the game draws a HUD over a scene (races and replays), never in menus.
+while you drive a race; menus, replays and pause stay plain.
 
 - **With DLSS, FSR 2, 3 or 4** (and Neural Rendering, if any): after the upscaler, before the HUD
   is put back and before RCAS sharpening. While distorting, the upscaler writes an image larger
