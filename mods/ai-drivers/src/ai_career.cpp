@@ -1520,7 +1520,7 @@ void SetOff(double wall_seconds) {
   if (const DriverPlan* const d = g_plan.Target()) {
     Card card{0.0f, 0.22f, 1.0f, 0.1f};
     card.plain = true;
-    card.rows.push_back(Line(Kind::kTitle, "Objective: beat " + d->label, kWhite, {"1f3af"}));
+    card.rows.push_back(Line(Kind::kTitle, "Objective: beat " + d->label, kWhite, {"reticle"}));
     g_banner = std::move(card);
     g_banner_at = wall_seconds;
   }
