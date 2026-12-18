@@ -235,6 +235,7 @@ std::atomic<bool> g_active{false};
 std::atomic<bool> g_new_grid{false};
 std::atomic<bool> g_quick{false};  // the last grid was a Quick Race's
 std::atomic<bool> g_quick_waits{false};  // and its briefing waits for the drivers' names
+bool g_briefed = false;  // the briefing came up by itself on this race's pre-race menu
 SeasonTuning g_tuning;  // as of the plan
 RacePlan g_plan;
 Season g_next;          // the season with the finished race in it
@@ -1097,6 +1098,7 @@ void NoteSql(const uint8_t* base, uint32_t sql) {
 void AssignGrid(uint8_t* base, uint32_t begin, uint32_t end, bool quick) {
   g_new_grid.store(true);
   const std::lock_guard lock(g_mutex);
+  g_briefed = false;  // a new race, or a restart: its menu opens with the briefing
   if (end <= begin || !InGuest(begin, end - begin) || end - begin > 64 * kEntrySize ||
       (end - begin) % kEntrySize != 0) {
     return;
@@ -1351,6 +1353,17 @@ void Tick(const uint8_t* base) {
   g_postrace = post;
   if (g_panel == Panel::kBriefing && !pre) {
     ClosePanel();  // its menu is gone
+  }
+  // The pre-race menu opens with the briefing up, once a race (B leaves it for the menu).
+  if (pre && !g_briefed && g_panel == Panel::kNone && g_phase == Phase::kGrid && g_briefing &&
+      !g_quick_waits.load() && REXCVAR_GET(fm4_ai_career_cards)) {
+    g_briefed = true;
+    g_picker = kNoPick;
+    BuildBriefing();
+    if (g_briefing) {
+      OpenPanel(Panel::kBriefing);
+      REXLOG_INFO("AI career: the briefing is open (the pre-race menu came up)");
+    }
   }
 }
 
