@@ -38,6 +38,8 @@ REXCVAR_DEFINE_BOOL(fm4_ai_career, true, "Forza Motorsport 4",
 REXCVAR_DEFINE_BOOL(fm4_ai_quick_race, true, "Forza Motorsport 4",
                     "AI drivers, Quick Race (Rev 1): a briefing with three rivals and one friend, "
                     "picked at random, and one target to beat; nothing is kept and nothing is paid");
+REXCVAR_DEFINE_INT32(fm4_ai_spike_pi_steps, 0, "Forza Motorsport 4",
+                     "Diagnostics: every car shows this many upgrade steps more PI");
 REXCVAR_DEFINE_BOOL(fm4_ai_extra_lap, true, "Forza Motorsport 4",
                     "Every lapped race, career or Quick Race, runs one lap longer (Rev 1)");
 REXCVAR_DEFINE_BOOL(fm4_ai_career_grid, true, "Forza Motorsport 4",
@@ -103,6 +105,11 @@ constexpr uint32_t kEntrySize = 12;
 constexpr uint32_t kSettingsLaps = 0x244;  // in the race settings, a grid entry's third word
 constexpr uint32_t kSettingsTrack = 0x4;
 constexpr uint32_t kGridSlot = 0x30C8;
+constexpr uint32_t kPlayerPi = 0x3278;  // the car's performance index, raw (0 to 1)
+// The race's car list the menus show (sub_824A2BB8 fills it from CPlayer: class at +0x3274, PI,
+// names): its pointer, then entries from +784 to +788, each with its CPlayer at +16 and the
+// copied record at +20 {class, PI, ...}.
+constexpr uint32_t kCarListPointer = 0x82DC3844;
 // The race's menu scenes by vtable (Rev 1, seen at run time): CPreRace and CPostRace.
 constexpr uint32_t kPreRaceVtable = 0x82043F3C;
 constexpr uint32_t kPostRaceVtable = 0x82044444;
@@ -119,6 +126,11 @@ uint32_t Word(const uint8_t* base, uint32_t address) {
 
 float Float(const uint8_t* base, uint32_t address) {
   return std::bit_cast<float>(Word(base, address));
+}
+
+void SetFloat(uint8_t* base, uint32_t address, float value) {
+  const uint32_t word = std::byteswap(std::bit_cast<uint32_t>(value));
+  std::memcpy(base + address, &word, 4);
 }
 
 // Every season number: its slider and where it goes.
@@ -1095,6 +1107,67 @@ void NoteSql(const uint8_t* base, uint32_t sql) {
 
 // --- The grid ---
 
+// The menus' copy of a car's performance index.
+void ShowPi(uint8_t* base, uint32_t player, float pi) {
+  const uint32_t list = Word(base, kCarListPointer);
+  if (!InGuest(list, 792)) {
+    return;
+  }
+  const uint32_t begin = Word(base, list + 784), end = Word(base, list + 788);
+  if (end < begin || end - begin > 4 * 64 || !InGuest(begin, end - begin)) {
+    return;
+  }
+  for (uint32_t at = begin; at < end; at += 4) {
+    const uint32_t entry = Word(base, at);
+    if (InGuest(entry, 28) && Word(base, entry + 16) == player) {
+      SetFloat(base, entry + 24, pi);
+      return;
+    }
+  }
+}
+
+// The teams' upgrades stay inside the event's class: a car gets only the steps that fit under the
+// top of the class the player's car is in, and its performance index shows them.
+template <typename Cars>
+void CapUpgrades(uint8_t* base, const Cars& cars) {
+  float player_pi = 0;
+  for (const auto& car : cars) {
+    if (car.id == 0) {
+      player_pi = Float(base, car.player + kPlayerPi);
+    }
+  }
+  if (!(player_pi > 0.01f && player_pi <= 1.0f)) {
+    REXLOG_INFO("AI career: no performance index for your car ({:.3f}); upgrades not capped",
+                player_pi);
+    return;
+  }
+  const float cap = ClassCapPi(player_pi);
+  for (const auto& car : cars) {
+    const auto d = std::ranges::find(g_plan.drivers, car.id, &DriverPlan::id);
+    if (car.id == 0 || d == g_plan.drivers.end()) {
+      continue;
+    }
+    const float pi = Float(base, car.player + kPlayerPi);
+    if (!(pi > 0.01f && pi <= 1.0f)) {
+      continue;
+    }
+    const int wanted = d->garage_gap;
+    const int fits = StepsUnderCap(pi, cap);
+    if (wanted > fits) {
+      SetGarageGap(*d, fits, g_tuning);
+    }
+    const float shown = std::min(cap, pi + kPiPerStep * float(d->garage_gap));
+    if (d->garage_gap > 0) {
+      SetFloat(base, car.player + kPlayerPi, shown);
+      ShowPi(base, car.player, shown);
+    }
+    if (wanted > 0) {
+      REXLOG_INFO("AI career: {} PI {} -> {} ({} of {} upgrade steps, class top {})", d->label,
+                  DisplayPi(pi), DisplayPi(shown), d->garage_gap, wanted, DisplayPi(cap));
+    }
+  }
+}
+
 void AssignGrid(uint8_t* base, uint32_t begin, uint32_t end, bool quick) {
   g_new_grid.store(true);
   const std::lock_guard lock(g_mutex);
@@ -1128,6 +1201,19 @@ void AssignGrid(uint8_t* base, uint32_t begin, uint32_t end, bool quick) {
   g_next_laps = laps <= 200 ? int(laps) - longer : 0;
   REXLOG_INFO("AI career: the race runs {} laps", g_run_laps.load());
   g_quick_waits.store(quick && QuickEnabled() && end - begin > kEntrySize);
+  if (REXCVAR_GET(fm4_ai_spike_pi_steps) > 0) {
+    // Diagnostics: every car, the human's too, shows this many upgrade steps more.
+    for (uint32_t entry = begin; entry < end; entry += kEntrySize) {
+      const uint32_t player = Word(base, entry);
+      const float pi = InGuest(player, kPlayerPi + 4) ? Float(base, player + kPlayerPi) : 0;
+      if (pi > 0.01f && pi < 1.0f) {
+        const float shown = pi + kPiPerStep * float(REXCVAR_GET(fm4_ai_spike_pi_steps));
+        SetFloat(base, player + kPlayerPi, shown);
+        ShowPi(base, player, shown);
+        REXLOG_INFO("AI career: diagnostics: PI {} -> {}", DisplayPi(pi), DisplayPi(shown));
+      }
+    }
+  }
   const bool solo = std::ranges::find(kSoloEvents, g_next_event) != std::end(kSoloEvents);
   if (!Enabled() || quick || solo || (g_next_event == 0 && g_next_race == 0) ||
       !g_season.readable()) {
@@ -1190,6 +1276,7 @@ void AssignGrid(uint8_t* base, uint32_t begin, uint32_t end, bool quick) {
   }
   std::ranges::sort(ids);
   MakePlan(ids);
+  CapUpgrades(base, cars);
 
   // The grid: the championship upside down.
   std::ranges::sort(cars, {}, &Car::slot);

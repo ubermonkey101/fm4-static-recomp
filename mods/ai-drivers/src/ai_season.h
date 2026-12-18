@@ -294,6 +294,15 @@ class Season {
   const SeasonDriver* Find(std::string_view name) const;
 };
 
+// A driver's upgrade steps ahead of the player, and the skill and torque they give.
+void SetGarageGap(DriverPlan& d, int gap, const SeasonTuning& tuning);
+// Performance index: the game's raw number (0 to 1, the car's +0x3278) per upgrade step, the
+// top of the class a car is in, the number the menus show, and the steps that fit under a cap.
+inline constexpr float kPiPerStep = 0.012f;
+float ClassCapPi(float pi);
+int DisplayPi(float pi);
+int StepsUnderCap(float pi, float cap);
+
 // A Quick Race: three drivers at random are the player's rivals and one more is their friend (a
 // small field has fewer rivals); the target is one of the rivals until the player picks. Nobody's
 // driving changes but by those roles.

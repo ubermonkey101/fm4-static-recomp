@@ -574,3 +574,24 @@ TEST_CASE("The career lines read cleanly and cover every situation", "[ai_season
     REQUIRE(std::filesystem::exists(mod / "assets/twemoji" / (emoji + ".png")));
   }
 }
+
+TEST_CASE("Team upgrades fit under the top of the player's class", "[ai_season]") {
+  CHECK(DisplayPi(0.2224f) == 275);
+  CHECK(DisplayPi(0.282493f) == 350);
+  CHECK(DisplayPi(0.25f) == 309);
+  CHECK(ClassCapPi(0.25f) == 0.282493f);
+  CHECK(ClassCapPi(0.2824f) == 0.282493f);
+  CHECK(ClassCapPi(0.30f) == 0.347f);
+  CHECK(StepsUnderCap(0.27f, 0.282493f) == 1);
+  CHECK(StepsUnderCap(0.282f, 0.282493f) == 0);
+  CHECK(StepsUnderCap(0.23f, 0.282493f) == 4);
+
+  SeasonTuning t;
+  DriverPlan d;
+  SetGarageGap(d, 3, t);
+  CHECK(d.torque > 1.1f);
+  SetGarageGap(d, 0, t);
+  CHECK(d.garage_gap == 0);
+  CHECK(d.torque == 1.0f);
+  CHECK(d.upgrades == 0.0f);
+}
